@@ -4,6 +4,7 @@
 #include "wf/schwarz.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cmath>
 #include <cstdint>
@@ -606,6 +607,53 @@ void invalid_arguments() {
     large.target[0] = large.target[3] = std::numeric_limits<double>::max();
     large.rejects(large.input);
 }
+void amg_csr_regression() {
+    // 32x32x32 uniform grid AMG parity and latency regression check.
+    Block b(32, 32, 32);
+    b.fixed[0] = 0.0;
+    for (std::size_t i = 0; i < b.field.size(); ++i) b.target[3 * i] = 1.0;
+    b.input.rtol = 1e-8;
+    b.input.maxiter = 500;
+    wf_field_report_v1 report{};
+    wf_field_preconditioner_v1 metadata{};
+    char error[256]{};
+    const auto start = std::chrono::steady_clock::now();
+    check(!wf_field_solve_preconditioned_v1(&b.input, WF_FIELD_AMG, b.field.data(),
+                                             b.field.size(), &report, &metadata, error),
+          error);
+    const auto elapsed_ms = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - start).count();
+    check(report.converged && report.iterations == 20, "32x32x32 AMG convergence parity");
+    check(report.residual_norm / report.residual_scale <= 1e-8, "32x32x32 AMG residual tolerance");
+    for (std::size_t i = 0; i < b.field.size(); ++i) {
+        check(std::abs(b.field[i] - static_cast<double>(i % 32)) < 1e-6, "32x32x32 AMG ramp parity");
+    }
+#if defined(NDEBUG) && !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_THREAD__)
+    // Baseline std::map traversal takes ~1700-1900 ms on 32x32x32; CSR path runs ~630 ms.
+    check(elapsed_ms < 1200.0, "32x32x32 AMG CSR latency regression");
+#else
+    (void)elapsed_ms;
+#endif
+
+    // Verify Schwarz aggregation coarse correction with CSR prolongators and reused scratch buffers.
+    Block s(12, 6, 6);
+    s.fixed[0] = 2.0;
+    for (std::size_t i = 0; i < s.field.size(); ++i) s.target[3 * i] = 1.0;
+    s.input.rtol = 1e-8;
+    s.input.maxiter = 50;
+    wf_schwarz_options_v1 options{6, 1, 2, 128, 200, 1e-10, 1e-6,
+                                  WF_SCHWARZ_AGGREGATION, WF_FIELD_AMG, 1, 1};
+    wf_schwarz_report_v1 sreport{};
+    check(!wf_schwarz_solve_v1(&s.input, &options, s.field.data(), s.field.size(),
+                               &sreport, nullptr, nullptr, error),
+          error);
+    check(sreport.reason == WF_SCHWARZ_CONVERGED && sreport.coarse_size > 0 &&
+          sreport.field_error_bound <= options.field_atol, "Schwarz aggregation CSR solve");
+    for (std::size_t i = 0; i < s.field.size(); ++i) {
+        check(std::abs(s.field[i] - (2.0 + static_cast<double>(i % 12))) <= sreport.field_error_bound,
+              "Schwarz aggregation ramp parity");
+    }
+}
 }  // namespace
 
 int main() {
@@ -622,4 +670,5 @@ int main() {
     accelerated();
     global_residual();
     invalid_arguments();
+    amg_csr_regression();
 }

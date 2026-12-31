@@ -662,6 +662,7 @@ public:
                 const auto& dims = probe.shape();
                 require_arg(dims.size() == 3, "evidence volume must be rank-3 ZYX");
                 shape_ = {dims[0], dims[1], dims[2]};
+                local_is_u8_ = probe.is_c_order_u8_3d();
                 const auto& ch = probe.chunks();
                 if (ch.size() == 3) {
                     for (std::size_t d = 0; d < 3; ++d) {
@@ -861,7 +862,7 @@ public:
             }
             if (!detail::surface_address_constrained() && n_unique > 0) {
                 const std::size_t est_elem_bytes =
-                    (!transform_ && zcache_ && zcache_->is_uint8()) ? 1ULL
+                    (!transform_ && ((zcache_ && zcache_->is_uint8()) || (!zcache_ && local_is_u8_))) ? 1ULL
                     : (transform_ ? sizeof(float) : sizeof(double));
                 const std::size_t est_brick_bytes =
                     brick_dim_[0] * brick_dim_[1] * brick_dim_[2] * est_elem_bytes;
@@ -950,6 +951,14 @@ private:
                 const std::size_t n = br->sz * br->sy * br->sx;
                 br->u8.resize(n);
                 zcache_->bytes(Shape{z0, y0, x0}, Shape{z1, y1, x1}, br->u8.data());
+                br->mem_bytes = n;
+            } else if (!transform_ && !zcache_ && local_is_u8_) {
+                if (!state.reader) {
+                    state.reader = std::make_unique<ArrayReader>(path_);
+                }
+                const std::size_t n = br->sz * br->sy * br->sx;
+                br->u8.resize(n);
+                state.reader->bytes(Shape{z0, y0, x0}, Shape{z1, y1, x1}, br->u8.data());
                 br->mem_bytes = n;
             } else {
                 if (!state.reader) {
@@ -1079,6 +1088,7 @@ private:
     Shape shape_{};
     std::array<std::size_t, 3> brick_dim_{32, 32, 32};
     mutable std::shared_ptr<SharedCache> shared_;
+    bool local_is_u8_ = false;
     bool valid_ = false;
 };
 

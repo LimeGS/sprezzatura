@@ -358,3 +358,217 @@ def test_zarr_v3_sharding_indexed(tmp_path, index_location):
     assert present[1].all()
     assert np.array_equal(values[1], data[1])
     assert np.array_equal(values[0, 0:2, :], data[0, 0:2, :])
+
+
+def _write_v3_sharded_array(
+    root: Path,
+    data: np.ndarray,
+    shard_shape: tuple[int, ...],
+    inner_shape: tuple[int, ...],
+    *,
+    level: str = "0",
+    index_location: str = "end",
+    skip_shards: set[tuple[int, ...]] | None = None,
+    skip_chunks: set[tuple[int, ...]] | None = None,
+    corrupt_index_shards: set[tuple[int, ...]] | None = None,
+    bad_bounds_chunks: dict[tuple[int, ...], tuple[int, int]] | None = None,
+) -> None:
+    directory = root / level
+    directory.mkdir(parents=True, exist_ok=True)
+    meta = {
+        "zarr_format": 3,
+        "node_type": "array",
+        "shape": list(data.shape),
+        "data_type": "uint8",
+        "chunk_grid": {"name": "regular", "configuration": {"chunk_shape": list(shard_shape)}},
+        "chunk_key_encoding": {"name": "default", "configuration": {"separator": "/"}},
+        "fill_value": 0,
+        "codecs": [
+            {
+                "name": "sharding_indexed",
+                "configuration": {
+                    "chunk_shape": list(inner_shape),
+                    "codecs": [{"name": "bytes", "configuration": {"endian": "little"}}],
+                    "index_codecs": [
+                        {"name": "bytes", "configuration": {"endian": "little"}},
+                        {"name": "crc32c"},
+                    ],
+                    "index_location": index_location,
+                },
+            }
+        ],
+    }
+    (directory / "zarr.json").write_text(json.dumps(meta))
+    per_shard = tuple(s // c for s, c in zip(shard_shape, inner_shape))
+    shard_grid = tuple(int(np.ceil(dim / s)) for dim, s in zip(data.shape, shard_shape))
+    idx_bytes = int(np.prod(per_shard)) * 16 + 4
+    for shard_idx in np.ndindex(*shard_grid):
+        if skip_shards and shard_idx in skip_shards:
+            continue
+        entries = []
+        payloads = []
+        cursor = idx_bytes if index_location == "start" else 0
+        for local_idx in np.ndindex(*per_shard):
+            chunk_idx = tuple(s * p + loc for s, p, loc in zip(shard_idx, per_shard, local_idx))
+            if bad_bounds_chunks and chunk_idx in bad_bounds_chunks:
+                entries.append(bad_bounds_chunks[chunk_idx])
+            elif skip_chunks and chunk_idx in skip_chunks:
+                entries.append(((1 << 64) - 1, (1 << 64) - 1))
+            else:
+                slices = tuple(slice(ci * c, (ci + 1) * c) for ci, c in zip(chunk_idx, inner_shape))
+                raw = data[slices].tobytes()
+                entries.append((cursor, len(raw)))
+                payloads.append(raw)
+                cursor += len(raw)
+        idx_raw = b"".join(off.to_bytes(8, "little") + n.to_bytes(8, "little") for off, n in entries)
+        checksum = zarr2._crc32c(idx_raw)
+        if corrupt_index_shards and shard_idx in corrupt_index_shards:
+            checksum ^= 1
+        idx_raw += checksum.to_bytes(4, "little")
+        shard_bytes = (idx_raw + b"".join(payloads)) if index_location == "start" else (b"".join(payloads) + idx_raw)
+        p = directory / "c" / Path(*(str(i) for i in shard_idx))
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(shard_bytes)
+
+
+def test_crc32c_vectors_and_table_fallback(monkeypatch):
+    vectors = [
+        (b"", 0x00000000),
+        (b"123456789", 0xE3069283),
+        (bytes(32), 0x8A9136AA),
+        (bytes(i & 0xFF for i in range(65536)), 0xA224AF3D),
+    ]
+    for payload, expected in vectors:
+        actual = zarr2._crc32c(payload)
+        assert type(actual) is int
+        assert actual == expected
+        assert zarr2._crc32c_table(payload) == expected
+
+    monkeypatch.setattr(zarr2, "_native_crc32c", None)
+    for payload, expected in vectors:
+        actual = zarr2._crc32c(payload)
+        assert type(actual) is int
+        assert actual == expected
+
+
+def test_v3_crc32c_and_shard_error_paths(tmp_path):
+    payload = b"hello zarr v3"
+    valid = payload + zarr2._crc32c(payload).to_bytes(4, "little")
+    codecs = ({"name": "bytes"}, {"name": "crc32c"})
+    assert zarr2._decode_v3(codecs, valid, len(payload)) == payload
+
+    with pytest.raises(zarr2.ZarrError, match="truncated Zarr v3 crc32c payload"):
+        zarr2._decode_v3(codecs, b"123", len(payload))
+    with pytest.raises(zarr2.ZarrError, match="Zarr v3 crc32c checksum mismatch"):
+        zarr2._decode_v3(codecs, valid[:-1] + bytes([valid[-1] ^ 0xFF]), len(payload))
+
+    # Corrupt shard index checksum
+    data = np.arange(16, dtype="uint8").reshape(2, 2, 4)
+    corrupt_root = tmp_path / "corrupt"
+    _write_v3_sharded_array(corrupt_root, data, (2, 2, 4), (1, 2, 2), corrupt_index_shards={(0, 0, 0)})
+    with pytest.raises(zarr2.ZarrError, match="Zarr shard index crc32c mismatch"):
+        zarr2.read_region(corrupt_root, (0, 0, 0), (2, 2, 4))
+
+    # Invalid shard entry bounds (past EOF and > 257 MiB)
+    for name, bad_entry in (("past_eof", (10_000, 4)), ("too_large", (0, (257 << 20) + 1))):
+        bounds_root = tmp_path / name
+        _write_v3_sharded_array(bounds_root, data, (2, 2, 4), (1, 2, 2), bad_bounds_chunks={(0, 0, 0): bad_entry})
+        with pytest.raises(zarr2.ZarrError, match="invalid Zarr shard entry bounds"):
+            zarr2.read_region(bounds_root, (0, 0, 0), (2, 2, 4))
+
+
+def test_sharded_read_region_verifies_index_once_per_shard(tmp_path, monkeypatch):
+    data = np.arange(2 * 4 * 12, dtype="uint8").reshape(2, 4, 12)
+    _write_v3_sharded_array(
+        tmp_path,
+        data,
+        shard_shape=(2, 4, 4),
+        inner_shape=(1, 2, 2),
+        skip_shards={(0, 0, 2)},
+        skip_chunks={(0, 1, 1)},
+    )
+    calls = 0
+    real_crc32c = zarr2._crc32c
+
+    def counting_crc32c(buf: bytes) -> int:
+        nonlocal calls
+        calls += 1
+        return real_crc32c(buf)
+
+    monkeypatch.setattr(zarr2, "_crc32c", counting_crc32c)
+    values, present = zarr2.read_region(tmp_path, (0, 0, 0), (2, 4, 12), level="0")
+
+    # 2 existing shards (8 inner chunks each) + 1 missing shard (8 inner chunks):
+    # only the 2 existing shards should have their index verified once each.
+    assert calls == 2
+    assert not present[:, :, 8:12].any()
+    assert not present[0, 2:4, 2:4].any()
+    assert present[1, :, 0:8].all()
+    assert np.array_equal(values[1, :, 0:8], data[1, :, 0:8])
+    assert np.array_equal(values[0, 0:2, 0:8], data[0, 0:2, 0:8])
+
+
+def test_sharded_read_region_closes_handles_on_error(tmp_path, monkeypatch):
+    data = np.arange(2 * 2 * 8, dtype="uint8").reshape(2, 2, 8)
+    _write_v3_sharded_array(
+        tmp_path,
+        data,
+        shard_shape=(2, 2, 4),
+        inner_shape=(1, 2, 2),
+        corrupt_index_shards={(0, 0, 1)},
+    )
+    opened: list = []
+    real_open = Path.open
+
+    def tracking_open(self: Path, *args, **kwargs):
+        fh = real_open(self, *args, **kwargs)
+        if "/c/" in self.as_posix():
+            opened.append(fh)
+        return fh
+
+    monkeypatch.setattr(Path, "open", tracking_open)
+    with pytest.raises(zarr2.ZarrError, match="Zarr shard index crc32c mismatch"):
+        zarr2.read_region(tmp_path, (0, 0, 0), (2, 2, 8), level="0")
+
+    assert len(opened) == 2
+    assert all(fh.closed for fh in opened)
+
+
+def test_sharded_read_region_caps_open_handles_and_reopens_without_reverifying(tmp_path, monkeypatch):
+    # 3 shards along X, each containing 2 inner chunks along Z.
+    # Iteration visits (z=0, x=0..2) then (z=1, x=0..2), forcing eviction and re-open when max_open=2.
+    data = np.arange(4 * 2 * 6, dtype="uint8").reshape(4, 2, 6)
+    _write_v3_sharded_array(tmp_path, data, shard_shape=(4, 2, 2), inner_shape=(2, 2, 2))
+    monkeypatch.setattr(zarr2, "_MAX_OPEN_SHARDS", 2)
+
+    crc_calls = 0
+    real_crc32c = zarr2._crc32c
+
+    def counting_crc32c(buf: bytes) -> int:
+        nonlocal crc_calls
+        crc_calls += 1
+        return real_crc32c(buf)
+
+    opened: list = []
+    max_open_seen = 0
+    real_open = Path.open
+
+    def tracking_open(self: Path, *args, **kwargs):
+        nonlocal max_open_seen
+        fh = real_open(self, *args, **kwargs)
+        if "/c/" in self.as_posix():
+            opened.append(fh)
+            open_now = sum(1 for item in opened if not item.closed)
+            max_open_seen = max(max_open_seen, open_now)
+        return fh
+
+    monkeypatch.setattr(zarr2, "_crc32c", counting_crc32c)
+    monkeypatch.setattr(Path, "open", tracking_open)
+
+    values, present = zarr2.read_region(tmp_path, (0, 0, 0), (4, 2, 6), level="0")
+    assert present.all()
+    assert np.array_equal(values, data)
+    assert crc_calls == 3
+    assert max_open_seen <= 2
+    assert len(opened) > 3
+    assert all(fh.closed for fh in opened)

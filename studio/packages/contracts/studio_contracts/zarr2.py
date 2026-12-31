@@ -8,19 +8,26 @@ volume into the API process. Mixed directories containing both ``.zarray`` and
 
 from __future__ import annotations
 
+import contextlib
 import ctypes as ct
 import json
 import math
 import re
 import sys
 import zlib
+from collections import OrderedDict
 from dataclasses import dataclass
 from functools import cache
 from itertools import product
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 import numpy as np
+
+try:
+    from google_crc32c import value as _native_crc32c
+except ImportError:  # pragma: no cover
+    _native_crc32c = None
 
 
 class ZarrError(ValueError):
@@ -60,13 +67,31 @@ _V3_DTYPES = {
 }
 
 
-def _crc32c(data: bytes) -> int:
-    crc = 0xFFFFFFFF
-    for b in data:
-        crc ^= b
+def _build_crc32c_table() -> tuple[int, ...]:
+    table: list[int] = []
+    for i in range(256):
+        crc = i
         for _ in range(8):
             crc = (crc >> 1) ^ (0x82F63B78 if (crc & 1) else 0)
+        table.append(crc)
+    return tuple(table)
+
+
+_CRC32C_TABLE = _build_crc32c_table()
+
+
+def _crc32c_table(data: bytes) -> int:
+    crc = 0xFFFFFFFF
+    table = _CRC32C_TABLE
+    for b in data:
+        crc = table[(crc ^ b) & 0xFF] ^ (crc >> 8)
     return (~crc) & 0xFFFFFFFF
+
+
+def _crc32c(data: bytes) -> int:
+    if _native_crc32c is not None:
+        return int(_native_crc32c(data)) & 0xFFFFFFFF
+    return _crc32c_table(data)
 
 
 def _read_v3_meta(payload: dict[str, Any]) -> ArrayMeta:
@@ -416,46 +441,130 @@ def _shard_coords(meta: ArrayMeta, index: tuple[int, ...]) -> tuple[tuple[int, .
     return shard_idx, flat
 
 
-def _read_sharded_chunk(directory: Path, meta: ArrayMeta, index: tuple[int, ...]) -> bytes | None:
+_MAX_OPEN_SHARDS = 64
+
+
+@dataclass
+class _CachedShard:
+    path: Path
+    fh: BinaryIO | None
+    size: int
+    raw_idx: bytes
+
+
+class _ShardCache:
+    """Request-scoped cache of verified shard indexes and open file handles."""
+
+    def __init__(self, max_open: int | None = None) -> None:
+        self._entries: dict[tuple[int, ...], _CachedShard | None] = {}
+        self._open_order: OrderedDict[tuple[int, ...], _CachedShard] = OrderedDict()
+        self._max_open = max(1, _MAX_OPEN_SHARDS if max_open is None else max_open)
+        self._stack = contextlib.ExitStack()
+
+    def __enter__(self) -> _ShardCache:
+        self._stack.__enter__()
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        try:
+            self._stack.__exit__(exc_type, exc, tb)
+        finally:
+            for entry in self._open_order.values():
+                entry.fh = None
+            self._open_order.clear()
+            self._entries.clear()
+
+    def _evict_if_needed(self) -> None:
+        while len(self._open_order) >= self._max_open:
+            _, oldest = self._open_order.popitem(last=False)
+            if oldest.fh is not None:
+                oldest.fh.close()
+                oldest.fh = None
+
+    def open_handle(self, shard_idx: tuple[int, ...], entry: _CachedShard) -> BinaryIO:
+        if entry.fh is not None:
+            self._open_order.move_to_end(shard_idx)
+            return entry.fh
+        if entry.path.resolve() != entry.path.absolute():
+            raise ZarrError("invalid Zarr shard path")
+        self._evict_if_needed()
+        fh = self._stack.enter_context(entry.path.open("rb"))
+        entry.fh = fh
+        self._open_order[shard_idx] = entry
+        return fh
+
+
+def _read_shard_index(fh: BinaryIO, file_size: int, idx_bytes: int, meta: ArrayMeta) -> bytes:
+    idx_offset = (file_size - idx_bytes) if meta.shard_index_location == "end" else 0
+    fh.seek(idx_offset)
+    raw_idx = fh.read(idx_bytes)
+    if len(raw_idx) != idx_bytes:
+        raise ZarrError("truncated Zarr shard index")
+    if meta.shard_index_crc32c:
+        stored = int.from_bytes(raw_idx[-4:], "little")
+        if _crc32c(raw_idx[:-4]) != stored:
+            raise ZarrError("Zarr shard index crc32c mismatch")
+    return raw_idx
+
+
+def _read_shard_entry(fh: BinaryIO, file_size: int, raw_idx: bytes, flat: int) -> bytes | None:
+    entry_off = flat * 16
+    off = int.from_bytes(raw_idx[entry_off : entry_off + 8], "little")
+    nbytes = int.from_bytes(raw_idx[entry_off + 8 : entry_off + 16], "little")
+    sentinel = (1 << 64) - 1
+    if off == sentinel and nbytes == sentinel:
+        return None
+    if nbytes > (257 << 20) or off + nbytes > file_size:
+        raise ZarrError("invalid Zarr shard entry bounds")
+    fh.seek(off)
+    payload = fh.read(nbytes)
+    if len(payload) != nbytes:
+        raise ZarrError("truncated Zarr shard chunk")
+    return payload
+
+
+def _read_sharded_chunk(
+    directory: Path,
+    meta: ArrayMeta,
+    index: tuple[int, ...],
+    *,
+    shard_cache: _ShardCache | None = None,
+) -> bytes | None:
     assert meta.shard_shape is not None
     per_shard = tuple(s // c for s, c in zip(meta.shard_shape, meta.chunks))
     total_inner = math.prod(per_shard)
     idx_bytes = total_inner * 16 + (4 if meta.shard_index_crc32c else 0)
     shard_idx, flat = _shard_coords(meta, index)
+    if shard_cache is not None and shard_idx in shard_cache._entries:
+        cached = shard_cache._entries[shard_idx]
+        if cached is None:
+            return None
+        fh = shard_cache.open_handle(shard_idx, cached)
+        return _read_shard_entry(fh, cached.size, cached.raw_idx, flat)
     shard_path = _chunk_path(directory, shard_idx, meta.separator, prefix_c=meta.prefix_c)
     if shard_path.resolve() != shard_path.absolute():
         raise ZarrError("invalid Zarr shard path")
     try:
         info = shard_path.stat()
     except FileNotFoundError:
+        if shard_cache is not None:
+            shard_cache._entries[shard_idx] = None
         return None
     except OSError as exc:
         raise ZarrError("invalid Zarr shard path") from exc
     if not shard_path.is_file() or info.st_size < idx_bytes:
         raise ZarrError("invalid Zarr shard")
-    with shard_path.open("rb") as fh:
-        idx_offset = (info.st_size - idx_bytes) if meta.shard_index_location == "end" else 0
-        fh.seek(idx_offset)
-        raw_idx = fh.read(idx_bytes)
-        if len(raw_idx) != idx_bytes:
-            raise ZarrError("truncated Zarr shard index")
-        if meta.shard_index_crc32c:
-            stored = int.from_bytes(raw_idx[-4:], "little")
-            if _crc32c(raw_idx[:-4]) != stored:
-                raise ZarrError("Zarr shard index crc32c mismatch")
-        entry_off = flat * 16
-        off = int.from_bytes(raw_idx[entry_off : entry_off + 8], "little")
-        nbytes = int.from_bytes(raw_idx[entry_off + 8 : entry_off + 16], "little")
-        sentinel = (1 << 64) - 1
-        if off == sentinel and nbytes == sentinel:
-            return None
-        if nbytes > (257 << 20) or off + nbytes > info.st_size:
-            raise ZarrError("invalid Zarr shard entry bounds")
-        fh.seek(off)
-        payload = fh.read(nbytes)
-        if len(payload) != nbytes:
-            raise ZarrError("truncated Zarr shard chunk")
-        return payload
+    if shard_cache is None:
+        with shard_path.open("rb") as fh:
+            raw_idx = _read_shard_index(fh, info.st_size, idx_bytes, meta)
+            return _read_shard_entry(fh, info.st_size, raw_idx, flat)
+    shard_cache._evict_if_needed()
+    fh = shard_cache._stack.enter_context(shard_path.open("rb"))
+    raw_idx = _read_shard_index(fh, info.st_size, idx_bytes, meta)
+    entry = _CachedShard(path=shard_path, fh=fh, size=info.st_size, raw_idx=raw_idx)
+    shard_cache._entries[shard_idx] = entry
+    shard_cache._open_order[shard_idx] = entry
+    return _read_shard_entry(fh, info.st_size, raw_idx, flat)
 
 
 def region_version(directory: Path, meta: ArrayMeta, start, stop) -> tuple:
@@ -507,62 +616,66 @@ def read_region(
     decoders = [] if meta.zarr_format == 3 else _decoders(meta, dtype, size)
     values = np.full(shape, meta.fill_value if meta.fill_value is not None else 0, dtype=dtype)
     present = np.zeros(shape, dtype=bool)
-    for index in _indices(meta, start, stop):
-        chunk_start = tuple(i * c for i, c in zip(index, meta.chunks))
-        chunk_stop = tuple(min(s, c * (i + 1)) for s, c, i in zip(meta.shape, meta.chunks, index))
-        overlap_start = tuple(max(chunk_start[a], start[a]) for a in range(len(start)))
-        overlap_stop = tuple(min(chunk_stop[a], stop[a]) for a in range(len(stop)))
-        if any(lo >= hi for lo, hi in zip(overlap_start, overlap_stop)):
-            continue
-        if meta.shard_shape is not None:
-            raw_chunk = _read_sharded_chunk(directory, meta, index)
-            if raw_chunk is None:
+    shard_ctx = _ShardCache() if meta.shard_shape is not None else contextlib.nullcontext(None)
+    with shard_ctx as shard_cache:
+        for index in _indices(meta, start, stop):
+            chunk_start = tuple(i * c for i, c in zip(index, meta.chunks))
+            chunk_stop = tuple(min(s, c * (i + 1)) for s, c, i in zip(meta.shape, meta.chunks, index))
+            overlap_start = tuple(max(chunk_start[a], start[a]) for a in range(len(start)))
+            overlap_stop = tuple(min(chunk_stop[a], stop[a]) for a in range(len(stop)))
+            if any(lo >= hi for lo, hi in zip(overlap_start, overlap_stop)):
                 continue
-            data: Any = raw_chunk
-        else:
-            chunk_path = _chunk_path(directory, index, meta.separator, prefix_c=meta.prefix_c)
-            if chunk_path.resolve() != chunk_path.absolute():
-                raise ZarrError("invalid Zarr chunk path")
-            try:
-                info = chunk_path.stat()
-            except FileNotFoundError:
-                continue
-            except OSError as exc:
-                raise ZarrError("invalid Zarr chunk path") from exc
-            if not chunk_path.is_file() or info.st_size > 257 << 20:
-                raise ZarrError("invalid Zarr chunk")
-            data = chunk_path.read_bytes()
-        if meta.zarr_format == 3:
-            try:
-                data = _decode_v3(meta.v3_codecs, data, size)
-            except ZarrError:
-                raise
-            except Exception as exc:
-                raise ZarrError("invalid encoded Zarr v3 chunk") from exc
-        else:
-            for decoder in decoders:
+            if meta.shard_shape is not None:
+                raw_chunk = _read_sharded_chunk(directory, meta, index, shard_cache=shard_cache)
+                if raw_chunk is None:
+                    continue
+                data: Any = raw_chunk
+            else:
+                chunk_path = _chunk_path(directory, index, meta.separator, prefix_c=meta.prefix_c)
+                if chunk_path.resolve() != chunk_path.absolute():
+                    raise ZarrError("invalid Zarr chunk path")
                 try:
-                    data = _decode(decoder, data, size)
+                    info = chunk_path.stat()
+                except FileNotFoundError:
+                    continue
+                except OSError as exc:
+                    raise ZarrError("invalid Zarr chunk path") from exc
+                if not chunk_path.is_file() or info.st_size > 257 << 20:
+                    raise ZarrError("invalid Zarr chunk")
+                data = chunk_path.read_bytes()
+            if meta.zarr_format == 3:
+                try:
+                    data = _decode_v3(meta.v3_codecs, data, size)
+                except ZarrError:
+                    raise
                 except Exception as exc:
-                    raise ZarrError("invalid encoded Zarr chunk") from exc
-                if memoryview(data).nbytes != size:
-                    raise ZarrError("wrong decoded Zarr chunk length")
-        if memoryview(data).nbytes != size:
-            raise ZarrError("expected a full padded Zarr chunk")
-        chunk = np.frombuffer(data, dtype=dtype).reshape(meta.chunks, order=meta.order)
-        source_slice = tuple(
-            slice(overlap_start[a] - chunk_start[a], overlap_stop[a] - chunk_start[a]) for a in range(len(start))
-        )
-        target_slice = tuple(slice(overlap_start[a] - start[a], overlap_stop[a] - start[a]) for a in range(len(start)))
-        selected = chunk[source_slice]
-        if dtype.kind == "b" and (selected.view(np.uint8) > 1).any():
-            raise ZarrError("invalid boolean array element")
-        if dtype.kind in "iu" and dtype.itemsize == 8:
-            with np.errstate(invalid="ignore"):
-                if not np.array_equal(selected, selected.astype(np.float64).astype(dtype)):
-                    raise ZarrError("array integer loses precision in binary64")
-        values[target_slice] = selected
-        present[target_slice] = True
+                    raise ZarrError("invalid encoded Zarr v3 chunk") from exc
+            else:
+                for decoder in decoders:
+                    try:
+                        data = _decode(decoder, data, size)
+                    except Exception as exc:
+                        raise ZarrError("invalid encoded Zarr chunk") from exc
+                    if memoryview(data).nbytes != size:
+                        raise ZarrError("wrong decoded Zarr chunk length")
+            if memoryview(data).nbytes != size:
+                raise ZarrError("expected a full padded Zarr chunk")
+            chunk = np.frombuffer(data, dtype=dtype).reshape(meta.chunks, order=meta.order)
+            source_slice = tuple(
+                slice(overlap_start[a] - chunk_start[a], overlap_stop[a] - chunk_start[a]) for a in range(len(start))
+            )
+            target_slice = tuple(
+                slice(overlap_start[a] - start[a], overlap_stop[a] - start[a]) for a in range(len(start))
+            )
+            selected = chunk[source_slice]
+            if dtype.kind == "b" and (selected.view(np.uint8) > 1).any():
+                raise ZarrError("invalid boolean array element")
+            if dtype.kind in "iu" and dtype.itemsize == 8:
+                with np.errstate(invalid="ignore"):
+                    if not np.array_equal(selected, selected.astype(np.float64).astype(dtype)):
+                        raise ZarrError("array integer loses precision in binary64")
+            values[target_slice] = selected
+            present[target_slice] = True
     return values, present
 
 

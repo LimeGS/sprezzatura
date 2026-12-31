@@ -1758,6 +1758,83 @@ inline CompactPackResult pack_winding_manifest_to_compact(
     return res;
 }
 
+class MappedCompactSlab {
+    struct Mapping {
+        void* ptr = MAP_FAILED;
+        size_t size = 0;
+        Mapping() = default;
+        Mapping(const Mapping&) = delete;
+        Mapping& operator=(const Mapping&) = delete;
+        ~Mapping() {
+            if (ptr != MAP_FAILED && size > 0) ::munmap(ptr, size);
+        }
+    };
+
+    std::string path_;
+    Mapping mapping_;
+    CompactHeader hdr_{};
+    const uint64_t* offs_ = nullptr;
+    const CompactRecord* recs_ = nullptr;
+
+public:
+    MappedCompactSlab(const std::string& path, const CompactSlabMeta& sm, size_t ny, size_t nx)
+        : path_(path) {
+        const int fd = ::open(path_.c_str(), O_RDONLY);
+        check(fd >= 0, "open compact slab failed: " + path_);
+        struct FdGuard {
+            int fd;
+            ~FdGuard() {
+                if (fd >= 0) ::close(fd);
+            }
+        } fd_guard{fd};
+        struct stat st{};
+        check(::fstat(fd, &st) == 0 && st.st_size >= static_cast<off_t>(sizeof(CompactHeader)),
+              "short compact slab: " + path_);
+        const size_t msz = static_cast<size_t>(st.st_size);
+        mapping_.ptr = ::mmap(nullptr, msz, PROT_READ, MAP_PRIVATE, fd, 0);
+        ::close(fd_guard.fd);
+        fd_guard.fd = -1;
+        check(mapping_.ptr != MAP_FAILED, "mmap compact slab failed: " + path_);
+        mapping_.size = msz;
+        const auto* base_p = static_cast<const unsigned char*>(mapping_.ptr);
+        std::memcpy(&hdr_, base_p, sizeof(hdr_));
+        const bool ok_hdr = (std::memcmp(hdr_.magic, "SPZOBS1\0", 8) == 0) &&
+                            hdr_.z0 == sm.z0 && hdr_.z1 == sm.z1 && hdr_.z1 > hdr_.z0 &&
+                            hdr_.ny == ny && hdr_.nx == nx;
+        check(ok_hdr, "corrupt compact slab header: " + path_);
+        const size_t snz = hdr_.z1 - hdr_.z0;
+        check(!(snz > (std::numeric_limits<size_t>::max() / sizeof(uint64_t)) - 1 ||
+                hdr_.nnz_obs > std::numeric_limits<size_t>::max() / sizeof(CompactRecord)),
+              "compact slab size overflow: " + path_);
+        const size_t off_bytes = (snz + 1) * sizeof(uint64_t);
+        const size_t rec_bytes = static_cast<size_t>(hdr_.nnz_obs) * sizeof(CompactRecord);
+        check(!(msz < sizeof(CompactHeader) ||
+                msz - sizeof(CompactHeader) < off_bytes ||
+                msz - sizeof(CompactHeader) - off_bytes < rec_bytes),
+              "truncated compact slab: " + path_);
+        offs_ = reinterpret_cast<const uint64_t*>(base_p + sizeof(CompactHeader));
+        recs_ = reinterpret_cast<const CompactRecord*>(base_p + sizeof(CompactHeader) + off_bytes);
+    }
+
+    ~MappedCompactSlab() = default;
+    MappedCompactSlab(const MappedCompactSlab&) = delete;
+    MappedCompactSlab& operator=(const MappedCompactSlab&) = delete;
+
+    const CompactHeader& header() const { return hdr_; }
+    const uint64_t* plane_offsets() const { return offs_; }
+    const CompactRecord* records() const { return recs_; }
+
+    void validate_plane_offsets(size_t ov0, size_t ov1) const {
+        check(ov0 >= hdr_.z0 && ov1 <= hdr_.z1 && ov0 <= ov1,
+              "invalid compact slab plane offsets: " + path_);
+        for (size_t z = ov0; z < ov1; ++z) {
+            const size_t lz = z - hdr_.z0;
+            check(offs_[lz] <= offs_[lz + 1] && offs_[lz + 1] <= hdr_.nnz_obs,
+                  "invalid compact slab plane offsets: " + path_);
+        }
+    }
+};
+
 inline void ingest_compact_manifest_band_into(
     const std::string& compact_dir, size_t z0, size_t z1, BandIngestResult& res) {
     const auto m = load_compact_manifest(compact_dir);
@@ -1788,49 +1865,13 @@ inline void ingest_compact_manifest_band_into(
     for (const auto& sm : m.slabs) {
         if (sm.z1 <= z0 || sm.z0 >= z1) continue;
         const std::string spath = compact_dir + "/" + sm.file;
-        const int fd = ::open(spath.c_str(), O_RDONLY);
-        check(fd >= 0, "open compact slab failed: " + spath);
-        struct stat st{};
-        check(::fstat(fd, &st) == 0 && st.st_size >= static_cast<off_t>(sizeof(CompactHeader)),
-              "short compact slab: " + spath);
-        const size_t msz = static_cast<size_t>(st.st_size);
-        void* map = ::mmap(nullptr, msz, PROT_READ, MAP_PRIVATE, fd, 0);
-        ::close(fd);
-        check(map != MAP_FAILED, "mmap compact slab failed: " + spath);
-        const auto* base_p = static_cast<const unsigned char*>(map);
-        CompactHeader hdr{};
-        std::memcpy(&hdr, base_p, sizeof(hdr));
-        const bool ok_hdr = (std::memcmp(hdr.magic, "SPZOBS1\0", 8) == 0) &&
-                            hdr.z0 == sm.z0 && hdr.z1 == sm.z1 && hdr.z1 > hdr.z0 &&
-                            hdr.ny == ny && hdr.nx == nx;
-        if (!ok_hdr) {
-            ::munmap(map, msz);
-            throw std::runtime_error("corrupt compact slab header: " + spath);
-        }
-        const size_t snz = hdr.z1 - hdr.z0;
-        if (snz > (std::numeric_limits<size_t>::max() / sizeof(uint64_t)) - 1 ||
-            hdr.nnz_obs > std::numeric_limits<size_t>::max() / sizeof(CompactRecord)) {
-            ::munmap(map, msz);
-            throw std::runtime_error("compact slab size overflow: " + spath);
-        }
-        const size_t off_bytes = (snz + 1) * sizeof(uint64_t);
-        const size_t rec_bytes = static_cast<size_t>(hdr.nnz_obs) * sizeof(CompactRecord);
-        if (msz < sizeof(CompactHeader) ||
-            msz - sizeof(CompactHeader) < off_bytes ||
-            msz - sizeof(CompactHeader) - off_bytes < rec_bytes) {
-            ::munmap(map, msz);
-            throw std::runtime_error("truncated compact slab: " + spath);
-        }
-        const auto* offs = reinterpret_cast<const uint64_t*>(base_p + sizeof(CompactHeader));
-        const auto* recs = reinterpret_cast<const CompactRecord*>(base_p + sizeof(CompactHeader) + off_bytes);
+        const MappedCompactSlab slab(spath, sm, ny, nx);
+        const auto* offs = slab.plane_offsets();
+        const auto* recs = slab.records();
         const size_t ov0 = std::max(z0, sm.z0);
         const size_t ov1 = std::min(z1, sm.z1);
+        slab.validate_plane_offsets(ov0, ov1);
         for (size_t z = ov0; z < ov1; ++z) {
-            const size_t lz = z - sm.z0;
-            if (!(offs[lz] <= offs[lz + 1] && offs[lz + 1] <= hdr.nnz_obs)) {
-                ::munmap(map, msz);
-                throw std::runtime_error("invalid compact slab plane offsets: " + spath);
-            }
             covered[z - z0] = 1u;
         }
         #pragma omp parallel for schedule(static)
@@ -1850,7 +1891,6 @@ inline void ingest_compact_manifest_band_into(
                 res.O[di] = 1u;
             }
         }
-        ::munmap(map, msz);
     }
     for (size_t z = 0; z < nz; ++z) {
         check(covered[z] != 0u, "compact manifest missing coverage at z=" + std::to_string(z0 + z));
@@ -1920,53 +1960,14 @@ inline BandIngestResult ingest_compact_manifest_downsampled(
         for (const auto& sm : m.slabs) {
             if (sm.z1 <= fz_beg || sm.z0 >= fz_end) continue;
             const std::string spath = compact_dir + "/" + sm.file;
-            const int fd = ::open(spath.c_str(), O_RDONLY);
-            check(fd >= 0, "open compact slab failed: " + spath);
-            struct stat st{};
-            check(::fstat(fd, &st) == 0 && st.st_size >= static_cast<off_t>(sizeof(CompactHeader)),
-                  "short compact slab: " + spath);
-            const size_t msz = static_cast<size_t>(st.st_size);
-            void* map = ::mmap(nullptr, msz, PROT_READ, MAP_PRIVATE, fd, 0);
-            ::close(fd);
-            check(map != MAP_FAILED, "mmap compact slab failed: " + spath);
-            const auto* base_p = static_cast<const unsigned char*>(map);
-            CompactHeader hdr{};
-            std::memcpy(&hdr, base_p, sizeof(hdr));
-            const bool ok_hdr = (std::memcmp(hdr.magic, "SPZOBS1\0", 8) == 0) &&
-                                hdr.z0 == sm.z0 && hdr.z1 == sm.z1 && hdr.z1 > hdr.z0 &&
-                                hdr.ny == ny && hdr.nx == nx;
-            if (!ok_hdr) {
-                ::munmap(map, msz);
-                throw std::runtime_error("corrupt compact slab header: " + spath);
-            }
-            const size_t snz = hdr.z1 - hdr.z0;
-            if (snz > (std::numeric_limits<size_t>::max() / sizeof(uint64_t)) - 1 ||
-                hdr.nnz_obs > std::numeric_limits<size_t>::max() / sizeof(CompactRecord)) {
-                ::munmap(map, msz);
-                throw std::runtime_error("compact slab size overflow: " + spath);
-            }
-            const size_t off_bytes = (snz + 1) * sizeof(uint64_t);
-            const size_t rec_bytes = static_cast<size_t>(hdr.nnz_obs) * sizeof(CompactRecord);
-            if (msz < sizeof(CompactHeader) ||
-                msz - sizeof(CompactHeader) < off_bytes ||
-                msz - sizeof(CompactHeader) - off_bytes < rec_bytes) {
-                ::munmap(map, msz);
-                throw std::runtime_error("truncated compact slab: " + spath);
-            }
-            const auto* offs = reinterpret_cast<const uint64_t*>(base_p + sizeof(CompactHeader));
-            const auto* recs = reinterpret_cast<const CompactRecord*>(base_p + sizeof(CompactHeader) + off_bytes);
+            const MappedCompactSlab slab(spath, sm, ny, nx);
+            const auto* offs = slab.plane_offsets();
+            const auto* recs = slab.records();
             const size_t ov0 = std::max(fz_beg, sm.z0);
             const size_t ov1 = std::min(fz_end, sm.z1);
+            slab.validate_plane_offsets(ov0, ov1);
             for (size_t z = ov0; z < ov1; ++z) {
-                const size_t lz = z - sm.z0;
-                if (!(offs[lz] <= offs[lz + 1] && offs[lz + 1] <= hdr.nnz_obs)) {
-                    ::munmap(map, msz);
-                    throw std::runtime_error("invalid compact slab plane offsets: " + spath);
-                }
-                if (covered[z - z0] != 0u) {
-                    ::munmap(map, msz);
-                    throw std::runtime_error("overlapping compact slabs at z=" + std::to_string(z));
-                }
+                check(covered[z - z0] == 0u, "overlapping compact slabs at z=" + std::to_string(z));
                 covered[z - z0] = 1u;
             }
             const size_t lcz0 = (ov0 - z0) / ds - cz_beg;
@@ -1994,7 +1995,6 @@ inline BandIngestResult ingest_compact_manifest_downsampled(
                     }
                 }
             }
-            ::munmap(map, msz);
         }
 
         #pragma omp parallel for schedule(static)
@@ -2097,47 +2097,12 @@ inline void write_compact_mask_npy(
         const size_t ov1 = std::min(z1, sm.z1);
         if (ov1 <= ov0) continue;
         const std::string spath = compact_dir + "/" + sm.file;
-        const int fd = ::open(spath.c_str(), O_RDONLY);
-        check(fd >= 0, "open compact slab failed: " + spath);
-        struct stat st{};
-        check(::fstat(fd, &st) == 0 && st.st_size >= static_cast<off_t>(sizeof(CompactHeader)),
-              "short compact slab: " + spath);
-        const size_t msz = static_cast<size_t>(st.st_size);
-        void* map = ::mmap(nullptr, msz, PROT_READ, MAP_PRIVATE, fd, 0);
-        ::close(fd);
-        check(map != MAP_FAILED, "mmap compact slab failed: " + spath);
-        const auto* base_p = static_cast<const unsigned char*>(map);
-        CompactHeader hdr{};
-        std::memcpy(&hdr, base_p, sizeof(hdr));
-        const bool ok_hdr = (std::memcmp(hdr.magic, "SPZOBS1\0", 8) == 0) &&
-                            hdr.z0 == sm.z0 && hdr.z1 == sm.z1 && hdr.z1 > hdr.z0 &&
-                            hdr.ny == ny && hdr.nx == nx;
-        if (!ok_hdr) {
-            ::munmap(map, msz);
-            throw std::runtime_error("corrupt compact slab header: " + spath);
-        }
-        const size_t snz = hdr.z1 - hdr.z0;
-        if (snz > (std::numeric_limits<size_t>::max() / sizeof(uint64_t)) - 1 ||
-            hdr.nnz_obs > std::numeric_limits<size_t>::max() / sizeof(CompactRecord)) {
-            ::munmap(map, msz);
-            throw std::runtime_error("compact slab size overflow: " + spath);
-        }
-        const size_t off_bytes = (snz + 1) * sizeof(uint64_t);
-        const size_t rec_bytes = static_cast<size_t>(hdr.nnz_obs) * sizeof(CompactRecord);
-        if (msz < sizeof(CompactHeader) ||
-            msz - sizeof(CompactHeader) < off_bytes ||
-            msz - sizeof(CompactHeader) - off_bytes < rec_bytes) {
-            ::munmap(map, msz);
-            throw std::runtime_error("truncated compact slab: " + spath);
-        }
-        const auto* offs = reinterpret_cast<const uint64_t*>(base_p + sizeof(CompactHeader));
-        const auto* recs = reinterpret_cast<const CompactRecord*>(base_p + sizeof(CompactHeader) + off_bytes);
+        const MappedCompactSlab slab(spath, sm, ny, nx);
+        const auto* offs = slab.plane_offsets();
+        const auto* recs = slab.records();
+        slab.validate_plane_offsets(ov0, ov1);
         for (size_t z = ov0; z < ov1; ++z) {
             const size_t lz = z - sm.z0;
-            if (!(offs[lz] <= offs[lz + 1] && offs[lz + 1] <= hdr.nnz_obs)) {
-                ::munmap(map, msz);
-                throw std::runtime_error("invalid compact slab plane offsets: " + spath);
-            }
             std::fill(plane.begin(), plane.end(), uint8_t(0));
             const uint64_t r0 = offs[lz], r1 = offs[lz + 1];
             for (uint64_t ri = r0; ri < r1; ++ri) {
@@ -2147,7 +2112,6 @@ inline void write_compact_mask_npy(
             out.write(reinterpret_cast<const char*>(plane.data()), static_cast<std::streamsize>(pl));
             check(bool(out), "write --stitch-mask plane failed: " + tmp_path);
         }
-        ::munmap(map, msz);
         next_z = ov1;
     }
     check(next_z == z1, "compact manifest missing coverage ending at z=" + std::to_string(z1));

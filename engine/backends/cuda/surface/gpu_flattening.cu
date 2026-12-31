@@ -832,15 +832,20 @@ extern "C" int wf_cuda_fibre_slim_v1(const wf_cuda_fibre_slim_in_v1* in,
                                     const int si = (aa_head - aa_p + i + kAaM) % kAaM;
                                     k_aa_axpy_sub<<<grid_2n, 256>>>(2 * n, gamma[i], d_dt[si].ptr, d_cand.ptr);
                                 }
-                                k_fa_energy<<<grid_f, 256>>>(nf, d_faces.ptr, d_grad.ptr, d_area2.ptr, d_cand.ptr,
-                                                             in->align_weight, d_ef.ptr, d_sv.ptr);
-                                const double aa_sv = run_reduce(nf, d_sv.ptr, d_r0, d_r1, 1);
-                                const double e_aa = run_reduce(nf, d_ef.ptr, d_r0, d_r1, 0);
-                                if (aa_sv > 0.0 && std::isfinite(e_aa) && e_aa < e_next) {
-                                    std::swap(d_uv.ptr, d_cand.ptr);
-                                    e_next = e_aa;
-                                    aa_rejects = 0;
-                                    aa_accepted = true;
+                                k_aa_sub<<<grid_2n, 256>>>(2 * n, d_cand.ptr, d_uv.ptr, d_du.ptr);
+                                k_flip_bound_du<<<grid_f, 256>>>(nf, d_faces.ptr, d_uv.ptr, d_du.ptr, 0, d_steps.ptr);
+                                const double aa_flip = run_reduce(nf, d_steps.ptr, d_r0, d_r1, 1);
+                                if (aa_flip >= 1.0) {
+                                    k_fa_energy<<<grid_f, 256>>>(nf, d_faces.ptr, d_grad.ptr, d_area2.ptr, d_cand.ptr,
+                                                                 in->align_weight, d_ef.ptr, d_sv.ptr);
+                                    const double aa_sv = run_reduce(nf, d_sv.ptr, d_r0, d_r1, 1);
+                                    const double e_aa = run_reduce(nf, d_ef.ptr, d_r0, d_r1, 0);
+                                    if (aa_sv > 0.0 && std::isfinite(e_aa) && e_aa < e_next) {
+                                        std::swap(d_uv.ptr, d_cand.ptr);
+                                        e_next = e_aa;
+                                        aa_rejects = 0;
+                                        aa_accepted = true;
+                                    }
                                 }
                             }
                         }

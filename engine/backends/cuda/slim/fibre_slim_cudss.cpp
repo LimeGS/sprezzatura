@@ -657,6 +657,8 @@ void run_fibre_slim_cudss(const wf_cuda_fibre_slim_in_v1& in, wf_cuda_fibre_slim
     };
     constexpr double kProx = 1e-5;
     wf::slim_probe::FibreStop stop(in.area2, nf);
+    const double ideal_e = 4.0 * std::max(std::accumulate(in.area2, in.area2 + nf, 0.0), 1e-12);
+    int small_rel_streak = 0;
     uint32_t iters_done = 0;
     bool converged = false;
 
@@ -683,6 +685,7 @@ void run_fibre_slim_cudss(const wf_cuda_fibre_slim_in_v1& in, wf_cuda_fibre_slim
         if (!(step > 0.0 && step <= 1.0)) step = 1.0;
 
         double e_next = e_cur;
+        double accepted_step = 0.0;
         bool accepted = false;
         for (int bt = 0; bt < 24 && step > 1e-12; ++bt) {
             mod.call_pairs(mod.trial, n, d_uv.ptr, d_du.ptr, step, d_cand.ptr);
@@ -690,6 +693,7 @@ void run_fibre_slim_cudss(const wf_cuda_fibre_slim_in_v1& in, wf_cuda_fibre_slim
             if (std::isfinite(e_next) && e_next < e_cur) {
                 if (use_aa) mod.call(mod.aa_sub, 2 * n, d_cand.ptr, d_uv.ptr, d_g_cur.ptr);
                 std::swap(d_uv.ptr, d_cand.ptr);
+                accepted_step = step;
                 accepted = true;
                 break;
             }
@@ -745,13 +749,18 @@ void run_fibre_slim_cudss(const wf_cuda_fibre_slim_in_v1& in, wf_cuda_fibre_slim
                                 const int si = (aa_head - aa_p + i + kAaM) % kAaM;
                                 mod.call(mod.aa_axpy_sub, 2 * n, gamma[i], d_dt[si].ptr, d_cand.ptr);
                             }
-                            double aa_sv = 0.0;
-                            const double e_aa = eval_energy(d_cand.ptr, &aa_sv);
-                            if (aa_sv > 0.0 && std::isfinite(e_aa) && e_aa < e_next) {
-                                std::swap(d_uv.ptr, d_cand.ptr);
-                                e_next = e_aa;
-                                aa_rejects = 0;
-                                aa_accepted = true;
+                            mod.call(mod.aa_sub, 2 * n, d_cand.ptr, d_uv.ptr, d_du.ptr);
+                            mod.call(mod.flip, nf, d_faces.ptr, d_uv.ptr, d_du.ptr, d_steps.ptr);
+                            const double aa_flip = gpu_reduce(d_steps.ptr, 1);
+                            if (aa_flip >= 1.0) {
+                                double aa_sv = 0.0;
+                                const double e_aa = eval_energy(d_cand.ptr, &aa_sv);
+                                if (aa_sv > 0.0 && std::isfinite(e_aa) && e_aa < e_next) {
+                                    std::swap(d_uv.ptr, d_cand.ptr);
+                                    e_next = e_aa;
+                                    aa_rejects = 0;
+                                    aa_accepted = true;
+                                }
                             }
                         }
                     }
@@ -762,7 +771,11 @@ void run_fibre_slim_cudss(const wf_cuda_fibre_slim_in_v1& in, wf_cuda_fibre_slim
                 }
             }
         }
-        converged = stop.accepted(iter, e_cur, e_next, in.rtol);
+        const double rel = (e_cur - e_next) / std::max(e_cur, 1.0);
+        if (rel <= in.rtol) ++small_rel_streak;
+        else small_rel_streak = 0;
+        converged = (e_next <= 16.0 * ideal_e && small_rel_streak >= 5 && accepted_step >= 0.05) ||
+                    (iter >= 200 && small_rel_streak >= 12 && accepted_step >= 0.05);
         e_cur = e_next;
         if (converged) break;
     }

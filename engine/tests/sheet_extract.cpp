@@ -7711,14 +7711,30 @@ void test_control19_flattening_p0_p1(const Path& dir) {
 
     // 19e: conformal-underflow appendix pocket detachment (0 faces lost) + sub-micron sliver floor.
     {
-        // Build a curved cylindrical scroll sheet with an internal hole, plus a narrow-neck
-        // large-area 3D balloon sleeve attached to the inner hole rim (violating the Euclidean
-        // isoperimetric inequality by > 10x so Tutte telescopes its distal hole to < 1e-4),
-        // and a 0.02 um clipping-sliver triangle along the +X border.
-        const int ny = 24, nx = 24;
-        const double z_max = 12000.0;
+        // Build a developable (K == 0) cylindrical sheet with a localized S-fold overhang
+        // along x (so Tier-1.5 Cylindrical rejects cleanly on >2% reversed atan2 faces), plus
+        // a closed blind narrow-neck 3D balloon sleeve attached to an inner 2x2 hole rim
+        // (violating the Euclidean isoperimetric inequality by >10x so Tutte compresses its
+        // tip below min_minor_sv < 2e-3), and a 0.02 um clipping-sliver triangle on +X.
+        const int ny = 64, nx = 64;
+        const double z_max = 15750.0;
         const double r0 = 9000.0;
-        const double dth = 12000.0 / r0;
+        const double ds = 250.0;
+        std::vector<double> px(static_cast<std::size_t>(nx), 0.0);
+        std::vector<double> py(static_cast<std::size_t>(nx), -r0);
+        std::vector<double> phi(static_cast<std::size_t>(nx), 0.0);
+        for (int x = 0; x < nx; ++x) {
+            const double u = static_cast<double>(x) / static_cast<double>(nx - 1);
+            if (u > 0.10 && u < 0.34) {
+                const double s = std::sin(kPi * (u - 0.10) / 0.24);
+                phi[static_cast<std::size_t>(x)] = 0.85 * kPi * s * s;
+            }
+            if (x > 0) {
+                const double pm = 0.5 * (phi[static_cast<std::size_t>(x - 1)] + phi[static_cast<std::size_t>(x)]);
+                px[static_cast<std::size_t>(x)] = px[static_cast<std::size_t>(x - 1)] + ds * std::cos(pm);
+                py[static_cast<std::size_t>(x)] = py[static_cast<std::size_t>(x - 1)] + ds * std::sin(pm);
+            }
+        }
         Mesh m;
         std::vector<Vec> nrm;
         std::vector<int> vid(static_cast<std::size_t>(ny * nx), -1);
@@ -7726,18 +7742,19 @@ void test_control19_flattening_p0_p1(const Path& dir) {
             const double v = static_cast<double>(y) / static_cast<double>(ny - 1);
             const double z = v * z_max;
             for (int x = 0; x < nx; ++x) {
-                const double u = static_cast<double>(x) / static_cast<double>(nx - 1);
-                const double th = (u - 0.5) * dth;
-                const double r = r0 + 180.0 * std::sin(2.0 * kPi * v);
+                if (x == 32 && y == 32) continue;
+                const auto ux = static_cast<std::size_t>(x);
+                const double nx_v = std::sin(phi[ux]);
+                const double ny_v = -std::cos(phi[ux]);
                 vid[static_cast<std::size_t>(y * nx + x)] = static_cast<int>(m.vertices.size());
-                m.vertices.push_back({r * std::cos(th), r * std::sin(th), z});
-                nrm.push_back({std::cos(th), std::sin(th), 0.0});
+                m.vertices.push_back({px[ux], py[ux], z});
+                nrm.push_back({nx_v, ny_v, 0.0});
             }
         }
-        // Leave a 1x1 cell square hole at (x=11..12, y=11..12) to attach the narrow-neck sleeve.
+        // Leave a 2x2 cell square hole at (x=31..32, y=31..32) to attach the narrow-neck sleeve.
         for (int y = 0; y + 1 < ny; ++y) {
             for (int x = 0; x + 1 < nx; ++x) {
-                if (x == 11 && y == 11) continue;
+                if ((x == 31 || x == 32) && (y == 31 || y == 32)) continue;
                 const auto a = static_cast<std::size_t>(vid[static_cast<std::size_t>(y * nx + x)]);
                 const auto b = static_cast<std::size_t>(vid[static_cast<std::size_t>(y * nx + x + 1)]);
                 const auto c = static_cast<std::size_t>(vid[static_cast<std::size_t>((y + 1) * nx + x + 1)]);
@@ -7746,13 +7763,18 @@ void test_control19_flattening_p0_p1(const Path& dir) {
                 m.faces.push_back({a, c, d});
             }
         }
-        // Attach a 4-edge neck rising radially outward (+X/+r) into a wide 2400x2400 um sleeve
-        // box with a tiny distal hole so total sleeve area >> neck_perimeter^2 / (4*pi).
-        const std::size_t r00 = static_cast<std::size_t>(vid[11 * nx + 11]);
-        const std::size_t r10 = static_cast<std::size_t>(vid[11 * nx + 12]);
-        const std::size_t r11 = static_cast<std::size_t>(vid[12 * nx + 12]);
-        const std::size_t r01 = static_cast<std::size_t>(vid[12 * nx + 11]);
-        const std::array<std::size_t, 4> base_ring{r00, r10, r11, r01};
+        // Attach an 8-edge neck rising radially outward (+r) into a wide 3000x3000 um sleeve
+        // box capped to a blind tip so total sleeve area >> neck_perimeter^2 / (4*pi).
+        const std::array<std::size_t, 8> base_ring{
+            static_cast<std::size_t>(vid[31 * nx + 31]),
+            static_cast<std::size_t>(vid[31 * nx + 32]),
+            static_cast<std::size_t>(vid[31 * nx + 33]),
+            static_cast<std::size_t>(vid[32 * nx + 33]),
+            static_cast<std::size_t>(vid[33 * nx + 33]),
+            static_cast<std::size_t>(vid[33 * nx + 32]),
+            static_cast<std::size_t>(vid[33 * nx + 31]),
+            static_cast<std::size_t>(vid[32 * nx + 31]),
+        };
         auto vadd = [](const Vec& p, const Vec& q) { return Vec{p[0] + q[0], p[1] + q[1], p[2] + q[2]}; };
         auto vsub = [](const Vec& p, const Vec& q) { return Vec{p[0] - q[0], p[1] - q[1], p[2] - q[2]}; };
         auto vscale = [](const Vec& p, double s) { return Vec{p[0] * s, p[1] * s, p[2] * s}; };
@@ -7764,51 +7786,41 @@ void test_control19_flattening_p0_p1(const Path& dir) {
             return l > 1e-18 ? Vec{p[0] / l, p[1] / l, p[2] / l} : fb;
         };
         auto add_ring = [&](double rad_off, double half_span, bool invert_nrm) -> std::vector<std::size_t> {
-            // 4 points around the center of the hole, expanding along (th, z) and r.
+            // 8 points around the perimeter of [-half_span, +half_span]^2.
             Vec center{0.0, 0.0, 0.0};
             for (std::size_t vi : base_ring) center = vadd(center, m.vertices[vi]);
-            center = vscale(center, 0.25);
+            center = vscale(center, 1.0 / 8.0);
             Vec rhat = vnorm({center[0], center[1], 0.0}, {1.0, 0.0, 0.0});
             Vec that{-rhat[1], rhat[0], 0.0};
             Vec zhat{0.0, 0.0, 1.0};
             const Vec rn = invert_nrm ? vscale(rhat, -1.0) : rhat;
-            const std::array<Vec, 4> c0{{
-                vadd(center, vadd(vscale(rhat, rad_off), vadd(vscale(that, -half_span), vscale(zhat, -half_span)))),
-                vadd(center, vadd(vscale(rhat, rad_off), vadd(vscale(that,  half_span), vscale(zhat, -half_span)))),
-                vadd(center, vadd(vscale(rhat, rad_off), vadd(vscale(that,  half_span), vscale(zhat,  half_span)))),
-                vadd(center, vadd(vscale(rhat, rad_off), vadd(vscale(that, -half_span), vscale(zhat,  half_span)))),
+            const std::array<std::pair<double, double>, 8> offs{{
+                {-half_span, -half_span}, {0.0, -half_span}, { half_span, -half_span}, { half_span, 0.0},
+                { half_span,  half_span}, {0.0,  half_span}, {-half_span,  half_span}, {-half_span, 0.0},
             }};
             std::vector<std::size_t> ring;
-            for (int k = 0; k < 4; ++k) {
+            ring.reserve(8);
+            for (int k = 0; k < 8; ++k) {
+                const auto [dt, dz] = offs[static_cast<std::size_t>(k)];
                 ring.push_back(m.vertices.size());
-                m.vertices.push_back(c0[static_cast<std::size_t>(k)]);
+                m.vertices.push_back(vadd(center, vadd(vscale(rhat, rad_off), vadd(vscale(that, dt), vscale(zhat, dz)))));
                 nrm.push_back(rn);
             }
             return ring;
         };
-        // Build 12 stacked square rings expanding into a tall 2400 um wide folded sleeve
-        // (inverted normals on rings >= 2 force Tier-2 Tutte as on real turn_-0098)
-        // capped by a pinched distal tip opening (tiny 30 um hole).
+        // Build 17 stacked 8-vertex rings widening immediately at ring 0 (so even ring 0
+        // has Tutte minor_sv < 5e-2 and all 280 sleeve faces detach cleanly at base_ring),
+        // capped at a blind tip.
         std::vector<std::size_t> prev(base_ring.begin(), base_ring.end());
-        const std::vector<std::pair<double, double>> prof{
-            {180.0, 260.0},
-            {420.0, 900.0},
-            {750.0, 1200.0},
-            {1100.0, 1200.0},
-            {1450.0, 1200.0},
-            {1800.0, 1200.0},
-            {2150.0, 1200.0},
-            {2500.0, 1200.0},
-            {2850.0, 1200.0},
-            {3150.0, 900.0},
-            {3400.0, 300.0},
-            {3600.0, 30.0},
-        };
+        std::vector<std::pair<double, double>> prof;
+        prof.reserve(17);
+        for (int i = 0; i < 16; ++i) prof.push_back({200.0 + 250.0 * static_cast<double>(i), 6500.0});
+        prof.push_back({4250.0, 30.0});
         for (std::size_t ri = 0; ri < prof.size(); ++ri) {
             const auto& [roff, hspan] = prof[ri];
             auto cur = add_ring(roff, hspan, ri >= 2);
-            for (int k = 0; k < 4; ++k) {
-                const int kn = (k + 1) % 4;
+            for (int k = 0; k < 8; ++k) {
+                const int kn = (k + 1) % 8;
                 m.faces.push_back({prev[static_cast<std::size_t>(k)],
                                    prev[static_cast<std::size_t>(kn)],
                                    cur[static_cast<std::size_t>(kn)]});
@@ -7817,6 +7829,22 @@ void test_control19_flattening_p0_p1(const Path& dir) {
                                    cur[static_cast<std::size_t>(k)]});
             }
             prev = std::move(cur);
+        }
+        // Close the distal tip into a blind balloon pocket (280 faces total, 16 <= 280 <= nf/16).
+        {
+            Vec center{0.0, 0.0, 0.0};
+            for (std::size_t vi : base_ring) center = vadd(center, m.vertices[vi]);
+            center = vscale(center, 1.0 / 8.0);
+            const Vec rhat = vnorm({center[0], center[1], 0.0}, {1.0, 0.0, 0.0});
+            const std::size_t v_tip = m.vertices.size();
+            m.vertices.push_back(vadd(center, vscale(rhat, 4300.0)));
+            nrm.push_back(vscale(rhat, -1.0));
+            for (int k = 0; k < 8; ++k) {
+                const int kn = (k + 1) % 8;
+                m.faces.push_back({prev[static_cast<std::size_t>(k)],
+                                   prev[static_cast<std::size_t>(kn)],
+                                   v_tip});
+            }
         }
         // Add a sub-micron (0.02 um) clipping-sliver triangle on the +X border.
         const std::size_t ba = static_cast<std::size_t>(vid[5 * nx + (nx - 1)]);

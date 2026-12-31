@@ -265,7 +265,7 @@ __global__ void k_traverse_lbvh(int nf, const LbvhNode* nodes, const Box2d* leaf
     const int a2 = leaf_faces[3 * idx + 2];
     const int min_k = idx + 1;
 
-    int stack[64];
+    int stack[128];
     int top = 0;
     stack[top++] = 0;
     unsigned long long local_pairs = 0;
@@ -279,9 +279,13 @@ __global__ void k_traverse_lbvh(int nf, const LbvhNode* nodes, const Box2d* leaf
             const int k = n.range_beg;
             if (k >= min_k) {
                 ++local_pairs;
-                if (local_pairs > pair_budget) {
-                    atomicExch(d_budget_flag, 1);
-                    return;
+                if ((local_pairs & 255ULL) == 0ULL) {
+                    if (*d_conflict_flag || *d_budget_flag) return;
+                    unsigned long long prev = atomicAdd(d_total_pairs, 256ULL);
+                    if (prev + 256ULL > pair_budget) {
+                        atomicExch(d_budget_flag, 1);
+                        return;
+                    }
                 }
                 if (d_conflict(a0, a1, a2,
                                leaf_faces[3 * k + 0], leaf_faces[3 * k + 1], leaf_faces[3 * k + 2],
@@ -291,6 +295,10 @@ __global__ void k_traverse_lbvh(int nf, const LbvhNode* nodes, const Box2d* leaf
                 }
             }
             continue;
+        }
+        if (top + 2 > 128) {
+            atomicExch(d_budget_flag, 1);
+            return;
         }
         const LbvhNode nl = nodes[n.left];
         const LbvhNode nr = nodes[n.right];
@@ -303,9 +311,10 @@ __global__ void k_traverse_lbvh(int nf, const LbvhNode* nodes, const Box2d* leaf
             stack[top++] = n.left;
         }
     }
-    if (local_pairs > 0) {
-        unsigned long long prev = atomicAdd(d_total_pairs, local_pairs);
-        if (prev + local_pairs > pair_budget) atomicExch(d_budget_flag, 1);
+    unsigned long long rem = local_pairs & 255ULL;
+    if (rem > 0ULL) {
+        unsigned long long prev = atomicAdd(d_total_pairs, rem);
+        if (prev + rem > pair_budget) atomicExch(d_budget_flag, 1);
     }
 }
 

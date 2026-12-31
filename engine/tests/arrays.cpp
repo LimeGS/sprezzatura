@@ -1,6 +1,8 @@
 #include "wf/arrays.hpp"
 #include "../src/workflow/arrays_detail.hpp"
 
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstdint>
@@ -8,6 +10,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <zlib.h>
 
 namespace {
@@ -457,6 +460,262 @@ void test_zarr_parallel_multichunk(const Path& root) {
     for (std::size_t i = 0; i < v3_exp.size(); ++i) {
         check(v3_got.data[i] == static_cast<double>(v3_exp[i]), "parallel Zarr v3 transpose value mismatch");
     }
+    {
+        ArrayReader v3_reader(v3);
+        check(v3_reader.is_c_order_u8_3d(), "Zarr v3 uint8 should satisfy is_c_order_u8_3d");
+        std::vector<unsigned char> v3_bytes(v3_exp.size(), 0);
+        v3_reader.bytes({0, 0, 0}, {4, 128, 128}, v3_bytes.data());
+        check(v3_bytes == v3_exp, "parallel zarr_bytes Zarr v3 transpose mismatch");
+    }
+}
+
+void test_zarr_bytes_cached_parallel(const Path& root) {
+    // 1. Predicate checks for is_c_order_u8_3d() across NPY, Fortran-order, non-u8, and rank-2 Zarr.
+    {
+        const auto npy_path = root / "pred_u8.npy";
+        save_array(npy_path, Array{{2, 2, 2}, {0, 1, 2, 3, 4, 5, 6, 7}}, "|u1");
+        check(!ArrayReader(npy_path).is_c_order_u8_3d(), "NPY must not satisfy is_c_order_u8_3d");
+
+        const auto f_dir = root / "pred_fortran.zarr";
+        std::filesystem::create_directory(f_dir);
+        write_bytes(f_dir / ".zarray",
+            R"({"zarr_format":2,"shape":[2,2,2],"chunks":[2,2,2],"dtype":"|u1","order":"F","filters":null,"fill_value":0,"compressor":null})");
+        write_bytes(f_dir / "0.0.0", std::string(8, '\0'));
+        check(!ArrayReader(f_dir).is_c_order_u8_3d(), "Fortran-order Zarr must not satisfy is_c_order_u8_3d");
+
+        const auto u16_dir = root / "pred_u16.zarr";
+        std::filesystem::create_directory(u16_dir);
+        write_bytes(u16_dir / ".zarray",
+            R"({"zarr_format":2,"shape":[2,2,2],"chunks":[2,2,2],"dtype":"<u2","order":"C","filters":null,"fill_value":0,"compressor":null})");
+        write_bytes(u16_dir / "0.0.0", std::string(16, '\0'));
+        check(!ArrayReader(u16_dir).is_c_order_u8_3d(), "uint16 Zarr must not satisfy is_c_order_u8_3d");
+
+        const auto r2_dir = root / "pred_rank2.zarr";
+        std::filesystem::create_directory(r2_dir);
+        write_bytes(r2_dir / ".zarray",
+            R"({"zarr_format":2,"shape":[4,4],"chunks":[2,2],"dtype":"|u1","order":"C","filters":null,"fill_value":0,"compressor":null})");
+        check(!ArrayReader(r2_dir).is_c_order_u8_3d(), "rank-2 Zarr must not satisfy is_c_order_u8_3d");
+
+        const auto bad_fill_dir = root / "pred_bad_fill.zarr";
+        std::filesystem::create_directory(bad_fill_dir);
+        write_bytes(bad_fill_dir / ".zarray",
+            R"({"zarr_format":2,"shape":[2,2,2],"chunks":[2,2,2],"dtype":"|u1","order":"C","filters":null,"fill_value":-1.25,"compressor":null})");
+        check(!ArrayReader(bad_fill_dir).is_c_order_u8_3d(),
+              "Zarr with non-uint8 fill_value must not satisfy is_c_order_u8_3d");
+    }
+
+    // 2. Multi-chunk C-order uint8 Zarr volume (8x128x128, 16 chunks of 2x64x64).
+    const auto vol = root / "cached_parallel_u8.zarr";
+    std::filesystem::create_directory(vol);
+    const std::string meta_zero =
+        R"({"zarr_format":2,"shape":[8,128,128],"chunks":[2,64,64],)"
+        R"("dtype":"|u1","order":"C","filters":null,"fill_value":0,"compressor":{"id":"zlib"}})";
+    write_bytes(vol / ".zarray", meta_zero);
+    std::vector<unsigned char> expected(8 * 128 * 128, 0);
+    for (std::size_t cz = 0; cz < 4; ++cz) {
+        for (std::size_t cy = 0; cy < 2; ++cy) {
+            for (std::size_t cx = 0; cx < 2; ++cx) {
+                std::string raw(2 * 64 * 64, '\0');
+                for (std::size_t lz = 0; lz < 2; ++lz) {
+                    for (std::size_t ly = 0; ly < 64; ++ly) {
+                        for (std::size_t lx = 0; lx < 64; ++lx) {
+                            const std::size_t z = cz * 2 + lz;
+                            const std::size_t y = cy * 64 + ly;
+                            const std::size_t x = cx * 64 + lx;
+                            const unsigned char val =
+                                static_cast<unsigned char>((z * 53 + y * 11 + x * 3 + 7) & 255);
+                            raw[(lz * 64 + ly) * 64 + lx] = static_cast<char>(val);
+                            expected[(z * 128 + y) * 128 + x] = val;
+                        }
+                    }
+                }
+                const std::string key = std::to_string(cz) + "." + std::to_string(cy) + "." + std::to_string(cx);
+                write_bytes(vol / key, compress(raw, MAX_WBITS));
+            }
+        }
+    }
+
+    // 3. Bit-identical output between crop() and bytes(), plus concurrent overlapping reads.
+    {
+        ArrayReader reader(vol);
+        check(reader.is_c_order_u8_3d(), "C-order rank-3 uint8 Zarr must satisfy is_c_order_u8_3d");
+        const auto cropped = reader.crop({1, 20, 15}, {7, 120, 125});
+        const std::size_t nz = 6, ny = 100, nx = 110;
+        std::vector<unsigned char> got(nz * ny * nx, 0);
+        reader.bytes({1, 20, 15}, {7, 120, 125}, got.data());
+        check(cropped.data.size() == got.size(), "crop/bytes size mismatch");
+        for (std::size_t i = 0; i < got.size(); ++i) {
+            check(static_cast<double>(got[i]) == cropped.data[i], "crop/bytes bit-identical mismatch");
+        }
+
+        // Concurrent overlapping bytes() reads across 6 threads sharing one ArrayReader.
+        ArrayReader shared_reader(vol);
+        std::atomic<bool> failed{false};
+        std::vector<std::thread> threads;
+        for (std::size_t t = 0; t < 6; ++t) {
+            threads.emplace_back([&, t]() {
+                try {
+                    for (std::size_t rep = 0; rep < 4; ++rep) {
+                        const std::size_t z0 = (t + rep) % 3;
+                        const std::size_t z1 = z0 + 6;
+                        const std::size_t y0 = (t * 7) % 32;
+                        const std::size_t y1 = y0 + 96;
+                        const std::size_t x0 = (rep * 9) % 24;
+                        const std::size_t x1 = x0 + 104;
+                        std::vector<unsigned char> buf((z1 - z0) * (y1 - y0) * (x1 - x0), 0);
+                        shared_reader.bytes({z0, y0, x0}, {z1, y1, x1}, buf.data());
+                        for (std::size_t z = z0; z < z1; ++z) {
+                            for (std::size_t y = y0; y < y1; ++y) {
+                                for (std::size_t x = x0; x < x1; ++x) {
+                                    const std::size_t dst =
+                                        ((z - z0) * (y1 - y0) + (y - y0)) * (x1 - x0) + (x - x0);
+                                    if (buf[dst] != expected[(z * 128 + y) * 128 + x]) {
+                                        failed.store(true);
+                                        return;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } catch (...) {
+                    failed.store(true);
+                }
+            });
+        }
+        for (auto& th : threads) th.join();
+        check(!failed.load(), "concurrent overlapping ArrayReader::bytes reads failed");
+
+        // Verify LRU cache hit deterministically: corrupt chunk 0.0.0 on disk (file remains present)
+        // and confirm shared_reader still serves the cached decoded bytes without re-reading disk.
+        const auto saved_chunk = [p = vol / "0.0.0"]() {
+            std::ifstream in(p, std::ios::binary);
+            return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        }();
+        write_bytes(vol / "0.0.0", "corrupt-not-zlib");
+        std::vector<unsigned char> hit_buf(2 * 64 * 64, 0);
+        shared_reader.bytes({0, 0, 0}, {2, 64, 64}, hit_buf.data());
+        for (std::size_t z = 0; z < 2; ++z)
+            for (std::size_t y = 0; y < 64; ++y)
+                for (std::size_t x = 0; x < 64; ++x)
+                    check(hit_buf[(z * 64 + y) * 64 + x] == expected[(z * 128 + y) * 128 + x],
+                          "cached bytes() read did not hit LRU cache");
+        write_bytes(vol / "0.0.0", saved_chunk);
+    }
+
+    // 4. Parallel absent_chunk_reads() and non-zero fill-value checks.
+    std::filesystem::remove(vol / "2.1.0");
+    std::filesystem::remove(vol / "3.1.1");
+    {
+        // Zero fill allows unconfirmed missing chunks under parallel zarr_bytes.
+        ArrayReader zero_reader(vol);
+        std::vector<unsigned char> out(expected.size(), 255);
+        zero_reader.bytes({0, 0, 0}, {8, 128, 128}, out.data());
+        check(zero_reader.absent_chunk_reads() == 2, "parallel zero-fill absent_chunk_reads mismatch");
+        for (std::size_t z = 0; z < 8; ++z) {
+            for (std::size_t y = 0; y < 128; ++y) {
+                for (std::size_t x = 0; x < 128; ++x) {
+                    const bool missing = (z >= 4 && z < 6 && y >= 64 && x < 64) ||
+                                         (z >= 6 && z < 8 && y >= 64 && x >= 64);
+                    const unsigned char want = missing ? 0 : expected[(z * 128 + y) * 128 + x];
+                    check(out[(z * 128 + y) * 128 + x] == want, "parallel zero-fill byte mismatch");
+                }
+            }
+        }
+    }
+    // Non-zero fill requires confirmed .absent/ markers.
+    write_bytes(vol / ".zarray",
+        R"({"zarr_format":2,"shape":[8,128,128],"chunks":[2,64,64],)"
+        R"("dtype":"|u1","order":"C","filters":null,"fill_value":77,"compressor":{"id":"zlib"}})");
+    {
+        ArrayReader nz_reader(vol);
+        std::vector<unsigned char> out(expected.size(), 0);
+        reject([&] { nz_reader.bytes({0, 0, 0}, {8, 128, 128}, out.data()); },
+               "unconfirmed missing chunk with non-zero fill must fail parallel zarr_bytes");
+    }
+    std::filesystem::create_directories(vol / ".absent");
+    write_bytes(vol / ".absent/2.1.0", "");
+    write_bytes(vol / ".absent/3.1.1", "");
+    {
+        ArrayReader nz_reader(vol);
+        std::vector<unsigned char> out(expected.size(), 0);
+        nz_reader.bytes({0, 0, 0}, {8, 128, 128}, out.data());
+        check(nz_reader.absent_chunk_reads() == 2, "parallel confirmed absent_chunk_reads mismatch");
+        for (std::size_t z = 0; z < 8; ++z) {
+            for (std::size_t y = 0; y < 128; ++y) {
+                for (std::size_t x = 0; x < 128; ++x) {
+                    const bool missing = (z >= 4 && z < 6 && y >= 64 && x < 64) ||
+                                         (z >= 6 && z < 8 && y >= 64 && x >= 64);
+                    const unsigned char want = missing ? 77 : expected[(z * 128 + y) * 128 + x];
+                    check(out[(z * 128 + y) * 128 + x] == want, "parallel confirmed non-zero fill mismatch");
+                }
+            }
+        }
+    }
+    // Non-integer non-zero fill must still be rejected under parallel zarr_bytes.
+    write_bytes(vol / ".zarray",
+        R"({"zarr_format":2,"shape":[8,128,128],"chunks":[2,64,64],)"
+        R"("dtype":"|u1","order":"C","filters":null,"fill_value":1.5,"compressor":{"id":"zlib"}})");
+    {
+        ArrayReader bad_fill(vol);
+        std::vector<unsigned char> out(expected.size(), 0);
+        reject([&] { bad_fill.bytes({0, 0, 0}, {8, 128, 128}, out.data()); },
+               "non-integer sparse fill_value must fail parallel zarr_bytes");
+    }
+}
+
+void bench_zarr_u8(const Path& root) {
+    const std::size_t nz = 128, ny = 256, nx = 256;
+    const std::size_t cz = 64, cy = 64, cx = 64;
+    const auto vol = root / "bench_u8.zarr";
+    std::filesystem::create_directory(vol);
+    write_bytes(vol / ".zarray",
+        R"({"zarr_format":2,"shape":[128,256,256],"chunks":[64,64,64],)"
+        R"("dtype":"|u1","order":"C","filters":null,"fill_value":0,"compressor":{"id":"zlib"}})");
+    std::string raw(cz * cy * cx, '\0');
+    for (std::size_t i = 0; i < raw.size(); ++i) raw[i] = static_cast<char>((i * 31 + 17) & 255);
+    const std::string compressed = compress(raw, MAX_WBITS);
+    for (std::size_t iz = 0; iz < nz / cz; ++iz)
+        for (std::size_t iy = 0; iy < ny / cy; ++iy)
+            for (std::size_t ix = 0; ix < nx / cx; ++ix)
+                write_bytes(vol / (std::to_string(iz) + "." + std::to_string(iy) + "." + std::to_string(ix)),
+                            compressed);
+
+    const std::size_t voxels = nz * ny * nx;
+    using Clock = std::chrono::steady_clock;
+
+    // 1. crop() path (allocates std::vector<double> = 8 bytes/voxel)
+    {
+        ArrayReader r(vol);
+        const auto t0 = Clock::now();
+        const auto arr = r.crop({0, 0, 0}, {nz, ny, nx});
+        const auto t1 = Clock::now();
+        const double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+        const double mibs = (double(voxels) / (1024.0 * 1024.0)) / (ms / 1000.0);
+        std::cout << "crop:       " << ms << " ms (" << mibs << " MiB/s), output_buf="
+                  << (arr.data.size() * sizeof(double) >> 20) << " MiB\n";
+    }
+    // 2. bytes() cold (parallel decompression + populates LRU cache, 1 byte/voxel)
+    ArrayReader r(vol);
+    std::vector<unsigned char> buf(voxels);
+    {
+        const auto t0 = Clock::now();
+        r.bytes({0, 0, 0}, {nz, ny, nx}, buf.data());
+        const auto t1 = Clock::now();
+        const double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+        const double mibs = (double(voxels) / (1024.0 * 1024.0)) / (ms / 1000.0);
+        std::cout << "bytes_cold: " << ms << " ms (" << mibs << " MiB/s), output_buf="
+                  << (buf.size() >> 20) << " MiB\n";
+    }
+    // 3. bytes() warm (overlapping cached read)
+    {
+        const auto t0 = Clock::now();
+        r.bytes({0, 0, 0}, {nz, ny, nx}, buf.data());
+        const auto t1 = Clock::now();
+        const double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+        const double mibs = (double(voxels) / (1024.0 * 1024.0)) / (ms / 1000.0);
+        std::cout << "bytes_warm: " << ms << " ms (" << mibs << " MiB/s), output_buf="
+                  << (buf.size() >> 20) << " MiB\n";
+    }
 }
 
 int main(int argc, char** argv) {
@@ -476,7 +735,12 @@ int main(int argc, char** argv) {
             }
             return 0;
         }
-        check(argc == 1, "expected --compare ZARR NPY or no arguments");
+        if (argc == 2 && std::string_view(argv[1]) == "--bench") {
+            Directory test;
+            bench_zarr_u8(test.root);
+            return 0;
+        }
+        check(argc == 1, "expected --compare ZARR NPY, --bench, or no arguments");
         test_resident_limit();
         Directory test;
         test_npy(test.root);
@@ -486,6 +750,7 @@ int main(int argc, char** argv) {
         test_zarr_transpose(test.root);
         test_zarr_filters(test.root);
         test_zarr_parallel_multichunk(test.root);
+        test_zarr_bytes_cached_parallel(test.root);
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         return 1;

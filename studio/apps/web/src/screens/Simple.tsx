@@ -1138,7 +1138,7 @@ export function SimpleScreen() {
             <p className="mb-2 text-sm font-semibold">Steps</p>
             <ol className="space-y-1 text-sm">
               {steps.map((step, index) => (
-                <li key={step.id} className={step.shown ? "" : "opacity-50"}>
+                <li key={step.id}>
                   {step.shown ? (
                     <a
                       href={`#${step.id}`}
@@ -1156,7 +1156,7 @@ export function SimpleScreen() {
                       {step.title}
                     </a>
                   ) : (
-                    <span className="flex min-h-8 items-center gap-2 px-2 py-1 text-stone-400">
+                    <span className="flex min-h-8 items-center gap-2 px-2 py-1 text-text-subtle">
                       <span className="w-4 text-center text-xs">{index + 1}</span>
                       {step.title}
                     </span>

@@ -243,7 +243,7 @@ function PlaneView({
         }}
       />
       {!image ? (
-        <p className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs text-stone-500">
+        <p className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs text-muted-foreground">
           Loading slice…
         </p>
       ) : null}
@@ -344,7 +344,7 @@ function Scroll3D({
           </div>
         ) : null}
         {ready && !points.count ? (
-          <p className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs text-stone-500">
+          <p className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs text-muted-foreground">
             Scroll silhouette needs a few bright voxels…
           </p>
         ) : null}
@@ -664,7 +664,7 @@ export function RoiPicker({
           </label>
         ))}
       </div>
-      <p className="mt-1 text-[11px] text-stone-500">Voxels at the selected level; end bounds are exclusive.</p>
+      <p className="mt-1 text-[11px] text-muted-foreground">Voxels at the selected level; end bounds are exclusive.</p>
     </div>
   );
 
@@ -750,7 +750,7 @@ export function RoiPicker({
                   className="w-full accent-amber-300"
                   onChange={(event) => setViewZ(Number(event.target.value))}
                 />
-                <p className="text-[11px] text-stone-600">
+                <p className="text-[11px] text-text-subtle">
                   Browse Z, then drag a box on the slice. Z steps are {Math.max(1, Math.round(preview.ratio[0]))} native
                   voxels at this level.
                 </p>
@@ -792,7 +792,7 @@ export function RoiPicker({
                   heightClass="h-80 sm:h-[340px]"
                   onRect={view === "xz" ? commitXZ : commitYZ}
                 />
-                <p className="text-[11px] text-stone-600">
+                <p className="text-[11px] text-text-subtle">
                   Side views use the coarse stack; Z snaps to{" "}
                   {Math.max(1, Math.round((stack.zs[1] - stack.zs[0]) * preview.ratio[0]))} native voxels. Numeric
                   fields stay exact.

@@ -181,7 +181,7 @@ export function CatalogScreen() {
           ))}
         </div>
         {!visibleRecipes.length ? (
-          <p className="py-6 text-center text-sm text-stone-500">No recipe matches this filter.</p>
+          <p className="py-6 text-center text-sm text-muted-foreground">No recipe matches this filter.</p>
         ) : null}
       </Panel>
 

@@ -472,7 +472,7 @@ export function PlanScreen() {
                         >
                           <span className="font-mono text-xs text-rose-300">{issue.code}</span>{" "}
                           <span className="text-rose-100/80">{issue.message}</span>
-                          {issue.field_path ? <span className="text-rose-300/60"> · {issue.field_path}</span> : null}
+                          {issue.field_path ? <span className="text-rose-300"> · {issue.field_path}</span> : null}
                         </li>
                       ))}
                     </ul>

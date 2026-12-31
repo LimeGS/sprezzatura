@@ -183,7 +183,7 @@ export function RunMonitor({
                     className="flex min-w-0 flex-1 items-center gap-3 rounded-md py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <span
-                      className={`flex size-9 shrink-0 items-center justify-center rounded-full border text-sm font-medium ${s.state === "running" ? "border-blue-400 bg-blue-500 text-white" : s.state === "complete" ? "border-emerald-400/40 bg-emerald-400/10 text-emerald-200" : "border-stone-500 bg-stone-800/50 text-stone-300"}`}
+                      className={`flex size-9 shrink-0 items-center justify-center rounded-full border text-sm font-medium ${s.state === "running" ? "border-blue-400 bg-status-running-bg text-status-running-fg" : s.state === "complete" ? "border-emerald-400/40 bg-emerald-400/10 text-emerald-200" : "border-stone-500 bg-stone-800/50 text-stone-300"}`}
                     >
                       {s.state === "complete" ? <Check aria-hidden="true" className="size-4" /> : index + 1}
                     </span>

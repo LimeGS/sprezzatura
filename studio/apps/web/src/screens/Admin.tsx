@@ -533,7 +533,7 @@ export function AdminScreen() {
                   className="flex flex-wrap items-center gap-3 rounded-lg border border-border p-3 text-sm"
                 >
                   <span className="font-mono text-stone-300">{pin.revision_id.slice(0, 12)}…</span>
-                  <span className="text-stone-500">{pin.reason ?? "no reason"}</span>
+                  <span className="text-muted-foreground">{pin.reason ?? "no reason"}</span>
                   <span className="text-muted-foreground">{pin.created_by}</span>
                   {canOperate ? (
                     <Button size="sm" variant="ghost" className="ml-auto" onClick={() => deletePin.mutate(pin.id)}>
@@ -677,7 +677,7 @@ export function AdminScreen() {
                   className="flex flex-wrap items-center gap-3 rounded-lg border border-border p-3 text-sm"
                 >
                   <Badge tone={stateTone(job.state)}>{job.state}</Badge>
-                  <span className="font-mono text-stone-500">{job.archive_id.slice(0, 8)}…</span>
+                  <span className="font-mono text-muted-foreground">{job.archive_id.slice(0, 8)}…</span>
                   <span className="break-all text-muted-foreground">
                     {String(job.result?.target ?? "Managed scratch storage")}
                   </span>

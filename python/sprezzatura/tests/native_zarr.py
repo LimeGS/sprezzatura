@@ -253,6 +253,117 @@ def compare_transpose(executable: Path, root: Path) -> int:
     return count
 
 
+def check_remote_zarr_session(root: Path) -> None:
+    """Verify remote Volume reads use native ZarrCache (not sz_read_crop_f64_v1)."""
+    import threading
+    from functools import partial
+    from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+    from unittest.mock import patch
+
+    workflow_mod = fixture["installed_module"]("workflow")
+    group = root / "remote_session.zarr"
+    source = fixture["ome_level"](group)
+    shape, chunks = (4, 4, 8), (2, 2, 2)
+    data = np.arange(int(np.prod(shape)), dtype=np.uint16).reshape(shape)
+    metadata = {
+        "zarr_format": 2,
+        "dtype": "<u2",
+        "shape": list(shape),
+        "chunks": list(chunks),
+        "order": "C",
+        "filters": None,
+        "compressor": None,
+        "fill_value": 0,
+        "dimension_separator": ".",
+    }
+    (source / ".zarray").write_text(json.dumps(metadata))
+    expected_pins = {}
+    for cz, cy, cx in np.ndindex(2, 2, 4):
+        tile = data[cz * 2 : (cz + 1) * 2, cy * 2 : (cy + 1) * 2, cx * 2 : (cx + 1) * 2]
+        raw = tile.tobytes(order="C")
+        (source / f"{cz}.{cy}.{cx}").write_bytes(raw)
+        expected_pins[f"0/{cz}.{cy}.{cx}"] = hashlib.sha256(raw).hexdigest()
+
+    class QuietHandler(SimpleHTTPRequestHandler):
+        def log_message(self, format, *args):
+            pass
+
+    class FastHTTPServer(ThreadingHTTPServer):
+        request_queue_size = 128
+
+    cache = root / "remote_cache"
+    lib = workflow_mod._library()
+
+    def forbid_stateless(*_args, **_kwargs):
+        raise AssertionError("Volume.read fell back to stateless sz_read_crop_f64_v1")
+
+    with patch.object(lib, "sz_read_crop_f64_v1", side_effect=forbid_stateless):
+        with FastHTTPServer(
+            ("127.0.0.1", 0), partial(QuietHandler, directory=str(group))
+        ) as server:
+            url = f"http://127.0.0.1:{server.server_port}"
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with Volume(url, level=0, cache=cache, offline=False) as vol:
+                    np.testing.assert_array_equal(
+                        vol.read((0, 0, 0), (2, 2, 2)), data[:2, :2, :2], strict=True
+                    )
+                    if vol.pins != {"0/0.0.0": expected_pins["0/0.0.0"]}:
+                        raise ValueError("remote partial crop pinned unexpected chunks")
+                    np.testing.assert_array_equal(
+                        vol.read((0, 0, 0), shape), data, strict=True
+                    )
+                    if vol.pins != expected_pins:
+                        raise ValueError("remote full crop pins mismatch")
+                    if vol.stats["chunks_downloaded"] != 16:
+                        raise ValueError(f"unexpected download count: {vol.stats}")
+                    vol.confirm()
+                if vol._session is not None:
+                    raise ValueError("Volume context manager did not close native handle")
+                with np.testing.assert_raises_regex(ValueError, "closed"):
+                    vol.read((0, 0, 0), (2, 2, 2))
+            finally:
+                server.shutdown()
+                thread.join()
+
+        # Offline cache-only read after server shutdown.
+        with Volume(url, level=0, cache=cache, offline=True) as off:
+            np.testing.assert_array_equal(
+                off.read((0, 0, 0), shape), data, strict=True
+            )
+            if off.stats["chunks_downloaded"] != 0:
+                raise ValueError("offline cache read reported downloads")
+            off.confirm()
+
+            # Tamper with cached chunk -> confirm fails closed.
+            cached_chunk = Path(off.stats["local_root"]) / "0.0.0"
+            original_chunk = cached_chunk.read_bytes()
+            cached_chunk.write_bytes(bytes(len(original_chunk)))
+            with np.testing.assert_raises_regex(ValueError, "^source chunk changed$"):
+                off.confirm()
+            with Volume(url, level=0, cache=cache, offline=True) as fresh:
+                with np.testing.assert_raises_regex(
+                    ValueError, "^cached CT object changed$"
+                ):
+                    fresh.read((0, 0, 0), (2, 2, 2))
+            cached_chunk.write_bytes(original_chunk)
+
+            # Tamper with cached .zarray -> confirm and fresh offline open fail closed.
+            cached_meta = Path(off.stats["local_root"]) / ".zarray"
+            original_meta = cached_meta.read_bytes()
+            cached_meta.write_bytes(original_meta + b"\n")
+            with np.testing.assert_raises_regex(
+                ValueError, "^source metadata changed$"
+            ):
+                off.confirm()
+            with np.testing.assert_raises_regex(
+                ValueError, "^cached CT object changed$"
+            ):
+                Volume(url, level=0, cache=cache, offline=True)
+            cached_meta.write_bytes(original_meta)
+
+
 if __name__ == "__main__":
     from vc_reader.reader import decode_chunk
 
@@ -265,6 +376,11 @@ if __name__ == "__main__":
             f"PASS: C++ and SDK Volume: {checked} filtered Zarr v2 arrays, "
             f"{rejected} inexact integer rejections, 4 malformed LZ4 blocks, "
             "changed chunk and metadata pins"
+        )
+        check_remote_zarr_session(Path(directory))
+        print(
+            "PASS: Remote ZarrCache session parity, offline cache-only reads, "
+            "tamper detection, handle cleanup, and no stateless fallback"
         )
         regular = compare_v3(executable, Path(directory))
         print(f"PASS: {regular} regular Zarr v3 arrays, 1 corrupted CRC32C payload")

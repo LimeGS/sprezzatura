@@ -368,6 +368,126 @@ int main(int argc, char** argv) {
         expect(bad_flag_threw, "flag option with non-true value must throw SZ_INVALID");
     }
 
+    // Persistent Zarr session C ABI: open, info, crop, verify, tamper detection, not-found, close,
+    // and compatibility of stateless sz_read_crop_f64_v1.
+    {
+        sz_zarr_session_t* null_sess = nullptr;
+        char* zerr = nullptr;
+        char* zinfo = nullptr;
+        expect(sz_zarr_open_v1(nullptr, nullptr, nullptr, 0, nullptr, &null_sess, &zerr) == SZ_INVALID && !null_sess,
+               "sz_zarr_open_v1 rejects null source");
+        sz_free_v1(zerr);
+        zerr = nullptr;
+        expect(sz_zarr_info_v1(nullptr, &zinfo, &zerr) == SZ_INVALID && !zinfo,
+               "sz_zarr_info_v1 rejects null session");
+        sz_free_v1(zerr);
+        zerr = nullptr;
+        expect(sz_zarr_verify_v1(nullptr, &zerr) == SZ_INVALID, "sz_zarr_verify_v1 rejects null session");
+        sz_free_v1(zerr);
+        zerr = nullptr;
+        sz_zarr_close_v1(nullptr);
+
+        const fs::path zdir = scratch / "zarr_sdk";
+        fs::create_directories(zdir);
+        const std::string zarray =
+            R"({"zarr_format":2,"shape":[2,2,4],"chunks":[2,2,2],"dtype":"|u1","order":"C",)"
+            R"("filters":null,"compressor":null,"fill_value":0,"dimension_separator":"."})";
+        {
+            std::ofstream(zdir / ".zarray", std::ios::binary) << zarray;
+            const std::string c0 = {1, 2, 3, 4, 5, 6, 7, 8};
+            const std::string c1 = {11, 12, 13, 14, 15, 16, 17, 18};
+            std::ofstream(zdir / "0.0.0", std::ios::binary) << c0;
+            std::ofstream(zdir / "0.0.1", std::ios::binary) << c1;
+        }
+
+        sz_zarr_session_t* sess = nullptr;
+        expect(sz_zarr_open_v1(zdir.c_str(), nullptr, "v2", 0, nullptr, &sess, &zerr) == 0 && sess != nullptr,
+               "sz_zarr_open_v1 opens local Zarr v2 array");
+        sz_free_v1(zerr);
+        zerr = nullptr;
+
+        expect(sz_zarr_info_v1(sess, &zinfo, &zerr) == 0 && zinfo != nullptr,
+               "sz_zarr_info_v1 returns JSON");
+        if (zinfo) {
+            const std::string info_str(zinfo);
+            expect(info_str.find("\"metadata_sha256\":") != std::string::npos &&
+                       info_str.find("\"shape\":[2,2,4]") != std::string::npos &&
+                       info_str.find("\"chunks\":[2,2,2]") != std::string::npos,
+                   "sz_zarr_info_v1 reports geometry and metadata digest");
+        }
+        sz_free_v1(zinfo);
+        sz_free_v1(zerr);
+        zinfo = zerr = nullptr;
+
+        const size_t lo0[3] = {0, 0, 0}, hi0[3] = {2, 2, 2};
+        double buf0[8]{};
+        expect(sz_zarr_crop_f64_v1(sess, lo0, hi0, buf0, 8, &zerr) == 0 && buf0[0] == 1.0 && buf0[7] == 8.0,
+               "sz_zarr_crop_f64_v1 reads first chunk");
+        sz_free_v1(zerr);
+        zerr = nullptr;
+
+        expect(sz_zarr_info_v1(sess, &zinfo, &zerr) == 0 && zinfo != nullptr, "sz_zarr_info_v1 after first crop");
+        if (zinfo) {
+            const std::string info_str(zinfo);
+            expect(info_str.find("\"0.0.0\":") != std::string::npos &&
+                       info_str.find("\"0.0.1\":") == std::string::npos,
+                   "sz_zarr_info_v1 pins only touched chunks");
+        }
+        sz_free_v1(zinfo);
+        sz_free_v1(zerr);
+        zinfo = zerr = nullptr;
+
+        const size_t lo1[3] = {0, 0, 0}, hi1[3] = {2, 2, 4};
+        double buf1[16]{}, ref1[16]{};
+        expect(sz_zarr_crop_f64_v1(sess, lo1, hi1, buf1, 16, &zerr) == 0,
+               "sz_zarr_crop_f64_v1 reads full array");
+        sz_free_v1(zerr);
+        zerr = nullptr;
+        expect(sz_read_crop_f64_v1(zdir.c_str(), lo1, hi1, ref1, 16) == 0,
+               "sz_read_crop_f64_v1 remains intact");
+        bool parity = true;
+        for (size_t i = 0; i < 16; ++i)
+            if (buf1[i] != ref1[i]) parity = false;
+        expect(parity, "sz_zarr_crop_f64_v1 matches sz_read_crop_f64_v1");
+
+        expect(sz_zarr_verify_v1(sess, &zerr) == 0, "sz_zarr_verify_v1 passes before tampering");
+        sz_free_v1(zerr);
+        zerr = nullptr;
+
+        {
+            std::ofstream(zdir / "0.0.0", std::ios::binary) << std::string(8, '\0');
+        }
+        expect(sz_zarr_verify_v1(sess, &zerr) == SZ_TAMPERED, "sz_zarr_verify_v1 detects chunk tampering");
+        sz_free_v1(zerr);
+        zerr = nullptr;
+
+        {
+            const std::string c0 = {1, 2, 3, 4, 5, 6, 7, 8};
+            std::ofstream(zdir / "0.0.0", std::ios::binary) << c0;
+            std::ofstream(zdir / ".zarray", std::ios::binary) << zarray << "\n";
+        }
+        expect(sz_zarr_verify_v1(sess, &zerr) == SZ_TAMPERED, "sz_zarr_verify_v1 detects metadata tampering");
+        sz_free_v1(zerr);
+        zerr = nullptr;
+        sz_zarr_close_v1(sess);
+
+        {
+            std::ofstream(zdir / ".zarray", std::ios::binary) << zarray;
+            fs::remove(zdir / "0.0.1");
+        }
+        sz_zarr_session_t* miss_sess = nullptr;
+        expect(sz_zarr_open_v1(zdir.c_str(), nullptr, "v2", 0, nullptr, &miss_sess, &zerr) == 0 && miss_sess,
+               "open session with missing chunk");
+        sz_free_v1(zerr);
+        zerr = nullptr;
+        const size_t lo_m[3] = {0, 0, 2}, hi_m[3] = {2, 2, 4};
+        expect(sz_zarr_crop_f64_v1(miss_sess, lo_m, hi_m, buf0, 8, &zerr) == SZ_NOT_FOUND,
+               "sz_zarr_crop_f64_v1 returns SZ_NOT_FOUND for missing chunk");
+        sz_free_v1(zerr);
+        zerr = nullptr;
+        sz_zarr_close_v1(miss_sess);
+    }
+
     fs::remove_all(scratch);
     if (failures) return 1;
     std::cout << "sdk: " << commands.size() << " commands, PASS\n";

@@ -436,26 +436,27 @@ def sample_zarr(
         raise ValueError("external support requires the NPY path")
     library = Path(library).resolve(strict=True)
     sha = _sha(library)
-    volume = Volume(str(source), level, cache, offline)
-    origin, spacing, points, normals, offsets, um = _request(
-        volume.shape, metadata, points, normals, offsets, frame, voxel_um
-    )
-    if volume.dtype.newbyteorder("=") not in _dtypes():
-        raise ValueError("unsupported CT dtype")
-    if not np.allclose(
-        origin * um, volume.origin_xyz, rtol=1e-12, atol=0
-    ) or not np.allclose(spacing * um, volume.spacing_xyz, rtol=1e-12, atol=0):
-        raise ValueError("CT physical geometry mismatch")
-    gather = _sample_native_blocks if native_crops else _sample_blocks
-    stack, mask = gather(
-        volume, points, normals, offsets, origin, spacing, library, sha
-    )
-    volume.confirm()
-    pins = volume.pins
+    with Volume(str(source), level, cache, offline) as volume:
+        origin, spacing, points, normals, offsets, um = _request(
+            volume.shape, metadata, points, normals, offsets, frame, voxel_um
+        )
+        if volume.dtype.newbyteorder("=") not in _dtypes():
+            raise ValueError("unsupported CT dtype")
+        if not np.allclose(
+            origin * um, volume.origin_xyz, rtol=1e-12, atol=0
+        ) or not np.allclose(spacing * um, volume.spacing_xyz, rtol=1e-12, atol=0):
+            raise ValueError("CT physical geometry mismatch")
+        gather = _sample_native_blocks if native_crops else _sample_blocks
+        stack, mask = gather(
+            volume, points, normals, offsets, origin, spacing, library, sha
+        )
+        volume.confirm()
+        pins = volume.pins
+        identity = volume.identity
     if mask.any() and not pins:
         raise ValueError("CT samples have no source pins")
     _, _, receipt = _result(stack, mask, sha, frame, um, origin, spacing, offsets)
-    receipt["zarr"] = {**volume.identity, "chunks_sha256": pins}
+    receipt["zarr"] = {**identity, "chunks_sha256": pins}
     return stack, mask, receipt
 
 

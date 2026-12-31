@@ -46,6 +46,15 @@ extern "C" {
 #define SZ_NO_MEMORY (-3)
 /// The geometry filter requires a supported floating point environment.
 #define SZ_FP_ENVIRONMENT (-4)
+/// A requested Zarr object or cached chunk is missing.
+#define SZ_NOT_FOUND (-5)
+/// A cached or source Zarr object failed SHA-256 integrity verification.
+#define SZ_TAMPERED (-6)
+/// Online streaming was requested from a library built without libcurl support.
+#define SZ_UNSUPPORTED (-7)
+
+/// Opaque handle to a persistent Zarr streaming and decoding session.
+typedef struct sz_zarr_session sz_zarr_session_t;
 
 /// Return SZ_ABI_VERSION.
 SZ_NODISCARD SZ_API uint32_t sz_abi_version_v1(void);
@@ -73,6 +82,53 @@ SZ_NODISCARD SZ_API int sz_classify_predicates_v1(int mode, size_t count, const 
 /// or SZ_NO_MEMORY on allocation failure. An error leaves destination intact.
 SZ_NODISCARD SZ_API int sz_read_crop_f64_v1(const char* path, const size_t* lo,
                                              const size_t* hi, double* destination, size_t count);
+
+/// Open a persistent Zarr session owning a native ZarrCache (for remote URLs)
+/// and a paired ArrayReader (for both remote and local Zarr arrays).
+/// @param source Remote Zarr array URL (http://, https://, s3://) or local Zarr directory.
+/// @param cache_dir Local cache directory for remote URLs; ignored (may be NULL) for local paths.
+/// @param format Metadata format ("auto", "v2", or "v3"); NULL defaults to "auto".
+/// @param online Non-zero to enable libcurl network streaming; 0 for offline/local-only access.
+/// @param metadata_sha256 Optional expected lowercase 64-hex SHA-256 of .zarray/zarr.json (NULL to skip).
+/// @param out_session Receives the opened session handle on success; release with sz_zarr_close_v1.
+/// @param out_error Optional slot receiving a diagnostic string on failure; release with sz_free_v1.
+/// @return 0 on success, SZ_INVALID, SZ_NO_MEMORY, SZ_NOT_FOUND, SZ_TAMPERED, or SZ_UNSUPPORTED.
+SZ_NODISCARD SZ_API int sz_zarr_open_v1(const char* source, const char* cache_dir,
+                                        const char* format, int online,
+                                        const char* metadata_sha256,
+                                        sz_zarr_session_t** out_session, char** out_error);
+
+/// Query provenance, geometry, cache statistics, and touched chunk pins of a Zarr session as JSON.
+/// @param session Open Zarr session handle.
+/// @param out_json Receives a NUL-terminated JSON object string; release with sz_free_v1.
+/// @param out_error Optional slot receiving a diagnostic string on failure; release with sz_free_v1.
+/// @return 0 on success, SZ_INVALID, or SZ_NO_MEMORY.
+SZ_NODISCARD SZ_API int sz_zarr_info_v1(const sz_zarr_session_t* session,
+                                        char** out_json, char** out_error);
+
+/// Decode a half-open ZYX crop [lo, hi) from an open Zarr session into destination in C order.
+/// Missing remote chunks are downloaded concurrently via ZarrCache and pinned once by SHA-256.
+/// @param session Open Zarr session handle.
+/// @param lo Three-element lower ZYX bound (inclusive).
+/// @param hi Three-element upper ZYX bound (exclusive).
+/// @param destination Caller-owned buffer of exactly count doubles.
+/// @param count Product of (hi[d] - lo[d]) across d=0..2.
+/// @param out_error Optional slot receiving a diagnostic string on failure; release with sz_free_v1.
+/// @return 0 on success, SZ_INVALID, SZ_NO_MEMORY, SZ_NOT_FOUND, or SZ_TAMPERED.
+SZ_NODISCARD SZ_API int sz_zarr_crop_f64_v1(sz_zarr_session_t* session,
+                                            const size_t* lo, const size_t* hi,
+                                            double* destination, size_t count,
+                                            char** out_error);
+
+/// Re-verify cached/source metadata and all chunk SHA-256 pins touched during the session.
+/// @param session Open Zarr session handle.
+/// @param out_error Optional slot receiving a diagnostic string on failure; release with sz_free_v1.
+/// @return 0 on success, SZ_INVALID, SZ_NO_MEMORY, or SZ_TAMPERED.
+SZ_NODISCARD SZ_API int sz_zarr_verify_v1(const sz_zarr_session_t* session, char** out_error);
+
+/// Close a Zarr session and release its ZarrCache and ArrayReader resources. NULL is ignored.
+/// @param session Session handle returned by sz_zarr_open_v1, or NULL.
+SZ_API void sz_zarr_close_v1(sz_zarr_session_t* session);
 
 /// Run one command. args holds the words after the program name, exactly as
 /// on the command line, for example {"run", "--config", "r.json", "--output", "out"}.

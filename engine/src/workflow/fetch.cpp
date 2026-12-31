@@ -322,18 +322,23 @@ void configure_easy(CURL* handle, const std::string& url, Buffer& buffer) {
     auto set = [&](CURLoption option, auto value) {
         require(curl_easy_setopt(handle, option, value) == CURLE_OK, "unsupported libcurl option");
     };
+    const bool is_http = url.starts_with("http://");
     set(CURLOPT_URL, url.c_str());
-    (void)curl_easy_setopt(handle, CURLOPT_HTTP_VERSION, static_cast<long>(CURL_HTTP_VERSION_2TLS));
+    if (!is_http) {
+        (void)curl_easy_setopt(handle, CURLOPT_HTTP_VERSION, static_cast<long>(CURL_HTTP_VERSION_2TLS));
+    }
     set(CURLOPT_FOLLOWLOCATION, 0L);
 #if defined(LIBCURL_VERSION_NUM) && LIBCURL_VERSION_NUM >= 0x075500
-    set(CURLOPT_PROTOCOLS_STR, "https");
-    set(CURLOPT_REDIR_PROTOCOLS_STR, "https");
+    set(CURLOPT_PROTOCOLS_STR, is_http ? "http" : "https");
+    set(CURLOPT_REDIR_PROTOCOLS_STR, is_http ? "http" : "https");
 #else
-    set(CURLOPT_PROTOCOLS, static_cast<long>(CURLPROTO_HTTPS));
-    set(CURLOPT_REDIR_PROTOCOLS, static_cast<long>(CURLPROTO_HTTPS));
+    set(CURLOPT_PROTOCOLS, static_cast<long>(is_http ? CURLPROTO_HTTP : CURLPROTO_HTTPS));
+    set(CURLOPT_REDIR_PROTOCOLS, static_cast<long>(is_http ? CURLPROTO_HTTP : CURLPROTO_HTTPS));
 #endif
-    set(CURLOPT_SSL_VERIFYPEER, 1L);
-    set(CURLOPT_SSL_VERIFYHOST, 2L);
+    if (!is_http) {
+        set(CURLOPT_SSL_VERIFYPEER, 1L);
+        set(CURLOPT_SSL_VERIFYHOST, 2L);
+    }
     set(CURLOPT_NOSIGNAL, 1L);
     (void)curl_easy_setopt(handle, CURLOPT_TCP_NODELAY, 1L);
     // Performance hint only: libcurl 8.5.x may reject changing CURLOPT_BUFFERSIZE on reused handles.
@@ -1216,7 +1221,7 @@ namespace {
 
 constexpr std::string_view hf_origin = "https://huggingface.co/datasets/";
 
-std::string canonical_remote_zarr_url(std::string_view url, bool& is_hf) {
+std::string canonical_remote_zarr_url(std::string_view url, bool& is_hf, bool allow_public_url = false) {
     while (!url.empty() && url.back() == '/') url.remove_suffix(1);
     constexpr std::string_view safe = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-";
     if (url.starts_with(bucket) || url.starts_with(origin)) {
@@ -1243,6 +1248,65 @@ std::string canonical_remote_zarr_url(std::string_view url, bool& is_hf) {
         require(parts.size() >= 5 && parts[2] == "resolve",
                 "HuggingFace Zarr URL must follow https://huggingface.co/datasets/<owner>/<repo>/resolve/<rev>/<path>");
         return std::string(hf_origin) + std::string(tail) + "/";
+    }
+    if (allow_public_url) {
+        is_hf = false;
+        auto validate_path = [&](std::string_view path) {
+            require(path.size() <= 2048, "invalid remote Zarr URL path");
+            auto cur = path;
+            while (!cur.empty()) {
+                const auto slash = cur.find('/');
+                const auto part = cur.substr(0, slash);
+                require(!part.empty() && part != "." && part != ".." && part.size() <= 255 &&
+                        part.find_first_not_of(safe) == std::string_view::npos,
+                        "invalid remote Zarr URL path segment");
+                if (slash == std::string_view::npos) break;
+                cur.remove_prefix(slash + 1);
+            }
+        };
+        if (url.starts_with("s3://")) {
+            std::string_view rest = url.substr(5);
+            const auto slash = rest.find('/');
+            const std::string_view bkt = rest.substr(0, slash);
+            constexpr std::string_view bkt_chars = "abcdefghijklmnopqrstuvwxyz0123456789.-";
+            require(bkt.size() >= 2 && bkt.size() <= 63 &&
+                    ((bkt.front() >= 'a' && bkt.front() <= 'z') || (bkt.front() >= '0' && bkt.front() <= '9')) &&
+                    bkt.find_first_not_of(bkt_chars) == std::string_view::npos,
+                    "invalid public S3 bucket");
+            std::string_view path = (slash == std::string_view::npos) ? std::string_view{} : rest.substr(slash + 1);
+            validate_path(path);
+            std::string out = "https://" + std::string(bkt) + ".s3.amazonaws.com/";
+            if (!path.empty()) out += std::string(path) + "/";
+            return out;
+        }
+        if (url.starts_with("https://") || url.starts_with("http://")) {
+            const std::size_t scheme_len = url.starts_with("https://") ? 8u : 7u;
+            const std::string_view scheme = url.substr(0, scheme_len);
+            const std::string_view rest = url.substr(scheme_len);
+            require(rest.find_first_of("?#@ \t\r\n") == std::string_view::npos,
+                    "remote Zarr URL must not contain credentials, query, or fragment");
+            const auto slash = rest.find('/');
+            const std::string_view authority = rest.substr(0, slash);
+            require(!authority.empty() && authority.size() <= 255, "invalid remote Zarr URL host");
+            const auto colon = authority.rfind(':');
+            std::string_view host = authority;
+            if (colon != std::string_view::npos) {
+                host = authority.substr(0, colon);
+                const std::string_view port_str = authority.substr(colon + 1);
+                unsigned port = 0;
+                const auto [ptr, ec] = std::from_chars(port_str.data(), port_str.data() + port_str.size(), port);
+                require(!port_str.empty() && ec == std::errc{} && ptr == port_str.data() + port_str.size() &&
+                        port >= 1 && port <= 65535, "invalid remote Zarr URL port");
+            }
+            constexpr std::string_view host_chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-";
+            require(!host.empty() && host.find_first_not_of(host_chars) == std::string_view::npos,
+                    "invalid remote Zarr URL host");
+            std::string_view path = (slash == std::string_view::npos) ? std::string_view{} : rest.substr(slash + 1);
+            validate_path(path);
+            std::string out = std::string(scheme) + std::string(authority) + "/";
+            if (!path.empty()) out += std::string(path) + "/";
+            return out;
+        }
     }
     throw std::invalid_argument(
         "remote Zarr URL must target Vesuvius S3 or HuggingFace datasets /resolve/");
@@ -1559,7 +1623,7 @@ struct ZarrCache::Impl {
         require(!opt.cache_dir.empty(), "remote Zarr cache requires cache_dir");
         require(opt.format == "auto" || opt.format == "v2" || opt.format == "v3",
                 "remote Zarr format must be auto, v2, or v3");
-        canonical_url = canonical_remote_zarr_url(opt.url, is_hf);
+        canonical_url = canonical_remote_zarr_url(opt.url, is_hf, opt.allow_public_url);
         fs::create_directories(opt.cache_dir);
         const std::string url_key = sha256(canonical_url).substr(0, 32);
         local_root = fs::canonical(opt.cache_dir) / url_key;
@@ -1616,7 +1680,7 @@ struct ZarrCache::Impl {
             const Path rel = it->path().lexically_relative(local_root);
             if (rel.empty()) continue;
             const std::string top = rel.begin()->string();
-            if (top == ".staging" || top == ".absent" || top == ".shard_idx" ||
+            if (top == ".staging" || top == ".absent" || top == ".shard_idx" || top == ".pins" ||
                 top == ".remote_zarr.json" || top == "zarr.json" || top == ".zarray") {
                 if (st_type == fs::file_type::directory) it.disable_recursion_pending();
                 continue;
@@ -2046,7 +2110,7 @@ struct ZarrCache::Impl {
 ZarrCache::ZarrCache(RemoteZarrOptions opt) : impl_(std::make_unique<Impl>()) {
     impl_->opt = std::move(opt);
     bool is_hf = false;
-    (void)canonical_remote_zarr_url(impl_->opt.url, is_hf);
+    (void)canonical_remote_zarr_url(impl_->opt.url, is_hf, impl_->opt.allow_public_url);
     if (impl_->opt.online) {
 #if defined(WF_CURL) && WF_CURL
         impl_->transport = [is_hf](const std::vector<detail::FetchRequest>& reqs,

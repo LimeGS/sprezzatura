@@ -14,7 +14,7 @@ Use this page to find active tools, command tiers, and capability status. You do
 | `python/sprezzatura/` | Active | Python SDK (`src/`), generator (`generate_commands.py`), runtime verifier (`verify_runtime.py`), and portal/STE tools (`docs_tools/`). |
 | `notebooks/` | Active | Six Google Colab and GPU `%%bash` workflows for whole-scroll reconstruction. |
 | `docs/notebooks/` | Active | Portal interactive calculation (`patch.ipynb`) and local PHerc0139 replay (`real-ct.ipynb`). |
-| `studio/` | Private | Web UI and queued worker stack. Excluded from the root MIT license ([Studio notice](../../studio/README.md)). |
+| `studio/` | Active | Web UI and queued worker stack (MIT licensed; see [Studio guide](../../studio/README.md)). |
 | `benchmarks/` | Evidence | Historical Paris4 campaign logs and `ribbon_schwarz.cpp`, plus `paired` and `fibre_quality` harnesses. |
 | `components/core/` | Frozen | Provenance-locked Core snapshot holding active Lean 4 proofs and README figures. |
 | `providers/pytorch/` | Retired | Historical provider notice retained for specification traceability (`SDK-054`, `SDK-055`, `SDK-082`). |
@@ -46,7 +46,7 @@ No capability has production qualification. Always verify candidate sheets direc
 | `villa` spiral-fit interop (`calibrate-spiral`, `export-spiral-crossings`, `export-afv`, `export-lasagna`) | Ready for research | Exports crossings and masks for external comparison or downstream reading. |
 | Joint multi-turn CT-first and hybrid tracking (`multi-turn`) | Experimental | Active R&D mode. Inspect coverage and distortion maps before reuse. |
 | `bf16` FPCG / FP8 probes / Galerkin coarse solver | Experimental | Research options. Keep `mixed` precision and `arith` coarsening as defaults. |
-| Studio Web UI and queued worker (`studio/`) | Private pilot | Keep private. Excluded from the root MIT license (`SRC-003`, `SRC-004`). |
+| Studio Web UI and queued worker (`studio/`) | Research pilot | MIT licensed. Production OIDC, backup recovery, and hardware qualification remain open. |
 | Python PyTorch provider (`providers/pytorch/`) | Retired | Replaced by native C++20 `sprezzatura-nn`. |
 | WSM v1 and v2 checkpoints | Retired | Replaced by explicitly pinned WSM v3 checkpoints. |
 

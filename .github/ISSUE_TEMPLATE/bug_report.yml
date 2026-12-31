@@ -1,0 +1,59 @@
+name: Bug report
+description: Report incorrect behavior, a build failure, or a regression.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a problem. Do not attach restricted CT scan data, model weights, private coordinates, or credentials.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - C++20 engine / CLI
+        - CUDA backend / whole-scroll
+        - C / C++ / Python SDK
+        - Studio Web UI / API / MCP
+        - Documentation / Notebooks
+        - CI / Packaging
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Describe what happened and include any error message.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: Describe what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Command and sanitized output
+      description: Paste the exact command, build flags, and redacted log excerpt.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, compiler, Python/Node versions, CUDA/driver versions, and Git commit SHA.
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Safety checklist
+      options:
+        - label: This report contains no restricted CT scans, model weights, or private coordinates.
+          required: true
+        - label: This report contains no tokens, passwords, or other credentials.
+          required: true

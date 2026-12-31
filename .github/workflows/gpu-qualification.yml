@@ -1,4 +1,4 @@
-name: Private GPU qualification
+name: GPU qualification
 
 on:
   workflow_dispatch:
@@ -40,7 +40,6 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' &&
       github.repository == 'LimeGS/sprezzatura' &&
-      github.event.repository.private &&
       vars.SPREZZATURA_CI_READY == 'true' &&
       github.ref == 'refs/heads/main' &&
       inputs.reviewed_sha == github.sha
@@ -63,7 +62,7 @@ jobs:
           MULTI_GPU: ${{ inputs.multi_gpu }}
           OUT: ${{ runner.temp }}/gpu-${{ github.run_id }}-${{ github.run_attempt }}
         run: bash tools/ci/ci_gpu.sh "$REVIEWED_SHA" "$MULTI_GPU"
-      - name: Retain private receipts only
+      - name: Retain qualification receipts
         if: success() || failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

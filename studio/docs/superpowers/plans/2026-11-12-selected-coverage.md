@@ -71,7 +71,7 @@ The approved visual design maps to Task 2; separate validated regions and gap/CT
 
 ## Deployment (subsequently authorized)
 
-- Deployed coverage.py and frontend build to gpu-1 via guarded release `releases/20261112-selected-coverage`, retaining rollback bytes and prior web link.
+- Deployed coverage.py and frontend build to self-hosted Linux runner via guarded release `releases/20261112-selected-coverage`, retaining rollback bytes and prior web link.
 - API/scheduler/worker PIDs 3849897/3849898/3849899, start token 61210232; identities verified after deployment. Runtime configuration, mount guards, and donor receipt preserved.
 - Live MCP coverage query for the registered 175A selected pair returned 64 Lasagna crop boxes and the declared fibre box Z1490–11485, with known shared coverage.
 - Authenticated TLS HTML/JS/CSS hashes match the local build; deployed Python hash verified; worker ONLINE. No scientific run launched; live browser rendering not manually rechecked.

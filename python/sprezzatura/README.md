@@ -1,6 +1,6 @@
 # Sprezzatura prepared CPU pilot
 
-This private development distribution supports Python 3.11 and 3.12 on POSIX systems.
+This open-source Python SDK (MIT) supports Python 3.11 and 3.12 on POSIX systems.
 Install the matching `sprezzatura-native` executable from the same source
 revision independently, with its OpenSSL 3.x runtime. Set PATH to its directory.
 The Python adapter has no third-party runtime dependencies.
@@ -15,7 +15,7 @@ or AMG and ordered Schwarz when selected.
 See docs/ref/sdk.md and docs/ref/native.md in the repository for examples, numerical
 assumptions and recovery.
 
-Keep this distribution private.
+The [MIT License](LICENSE) covers this distribution.
 
 For ordered multiplicative Schwarz, supply `block_size=N` to `Session` or
 `inspect`, or pass `--block-size N` before the command. Each iteration counts

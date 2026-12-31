@@ -7,7 +7,7 @@ Make a first-time user understand what Studio does, choose Docker or native quic
 ## Defaults chosen
 
 - Recommend Docker Compose; offer native quick install for Ubuntu24.04 x86_64 with Bash. Other host platforms remain unsupported by the quick installer until tested. Docker means Linux/amd64 images, not a claim of Apple Silicon/native ARM support.
-- Native prerequisites: Git authentication for the private Studio repository, Bash, curl, sudo access when nonroot, and Node.js22/npm for building the frontend. Document these before the command. Reuse CLI-owned Python/system dependency installation; do not introduce a second Node/Python system installer or silently change Node installations.
+- Native prerequisites: Git authentication for the Studio repository, Bash, curl, sudo access when nonroot, and Node.js22/npm for building the frontend. Document these before the command. Reuse CLI-owned Python/system dependency installation; do not introduce a second Node/Python system installer or silently change Node installations.
 - Local single-user installation only by default: listen on127.0.0.1, use SQLite on the host and the existing PostgreSQL Compose service for Docker. No automatic remote exposure, systemd service, driver changes or production cutover.
 - Installation does not automatically start background services. Provide an explicit start command, the browser URL, health checks, and stop/status/log commands immediately afterwards.
 - Source-build installation initially: there is no published Studio container/release artifact to pull. Do not invent a registry name or release tag. Continue using the official CLI base pinned by digest.
@@ -19,7 +19,7 @@ Make a first-time user understand what Studio does, choose Docker or native quic
 ## README information architecture
 
 1. Name and one-sentence value proposition, then a short feature list. Avoid internal vocabulary such as “frozen checkout” in the opening sentence.
-2. A visible status/compatibility note: repository currently private, install/runtime maturity, required CLI compatibility, CPU/GPU limits. Link to detailed status instead of burying blockers.
+2. A visible status/compatibility note: repository open-source under MIT, install/runtime maturity, required CLI compatibility, CPU/GPU limits. Link to detailed status instead of burying blockers.
 3. Installation chooser: Docker (recommended) and Ubuntu quick install, with prerequisites and a small supported-platform table.
 4. Two complete copyable workflows: acquire source, configure, install/build, start, open URL, verify, stop. Neither relies on Factory directories, sibling core checkouts or editable scientific installs.
 5. A safe first use: open Studio, run the tiny offline demo in an isolated output location, inspect its results; no full-scroll inference as a smoke test.
@@ -46,7 +46,7 @@ The initial copyable bootstrap is an authenticated clone-and-run command, not an
 git clone https://github.com/LimeGS/winding-field-studio.git && bash winding-field-studio/tools/install.sh
 ```
 
-The current private repository requires previously configured Git HTTPS credentials or an authenticated SSH equivalent. Never put a token in the URL, command, logs or generated configuration. Do not install GitHub CLI merely to run Studio. If the repository becomes public later, a reviewed download-and-run alternative may be documented then; it is not needed now.
+Clone the repository over HTTPS or SSH. Never put a token in the URL, command, logs or generated configuration. Do not install GitHub CLI merely to run Studio. A reviewed download-and-run alternative may be documented when releases are published.
 
 Installer behavior, in order:
 
@@ -68,14 +68,14 @@ Add optional built-frontend serving to the existing API under `STUDIO_WEB_ROOT`.
 
 ## Open-source repository conventions without false claims
 
-Add concise CONTRIBUTING and SECURITY guidance only for real supported workflows. Security reports must use a verified private GitHub reporting facility or another maintainer-approved private channel; never direct users to publish credentials or vulnerabilities in public issues. If private reporting is unavailable, document that limitation rather than inventing an email address. Preserve bundled font/dependency licenses. There is no root LICENSE today: state that reuse terms have not been specified and do not label Studio open source or choose MIT on the owner's behalf.
+Add concise CONTRIBUTING and SECURITY guidance only for real supported workflows. Security reports must use a verified private GitHub reporting facility or another maintainer-approved private channel; never direct users to publish credentials or vulnerabilities in public issues. If private reporting is unavailable, document that limitation rather than inventing an email address. Preserve bundled font/dependency licenses. The root MIT License covers Studio (see ADR 13).
 
 ## Verification and release gates
 
 - Installer subprocess tests: CLI-first order, download/CLI/npm failures, paths with spaces, reruns, dirty/unrelated checkouts, incomplete environments, preserved configuration/data, secret redaction and unsupported platforms.
 - Host integration tests: installed packages, configured CLI identity, UI root/deep links/assets, API404s, traversal/symlink denial, missing build, all four backend roles, owned process cleanup and no Docker probing/fallback.
 - Docker checks: loopback-only published ports, preserved volumes, isolated scientific packages, full frontend/API/PostgreSQL/scheduler/preview/worker smoke and shutdown of owned containers.
-- Fresh Ubuntu24.04 qualification of the actual documented commands with authenticated private source access, without user datasets, driver changes, systemwide Node replacement or model downloads. Record interpreter versions and CLI commit/image identity.
+- Fresh Ubuntu24.04 qualification of the actual documented commands with public source access, without user datasets, driver changes, systemwide Node replacement or model downloads. Record interpreter versions and CLI commit/image identity.
 - `make verify`, browser smoke for both install paths and a reviewer checking every README command against implementation. Full scientific compatibility is a separate gate; do not turn installation success into GPU/protected-streaming qualification.
 
 ## Out of scope

@@ -1,4 +1,4 @@
-name: Check the private Linux runner
+name: Check the self-hosted Linux runner
 description: Check the service limits before any build or dependency installation.
 inputs:
   docker:

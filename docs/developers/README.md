@@ -1,6 +1,6 @@
 # Developer portal
 
-Select an interface for the private research build. Start with the product you want to make and the process that owns it.
+Select an interface for the open-source research build. Start with the product you want to make and the process that owns it.
 
 ## Choose an interface
 

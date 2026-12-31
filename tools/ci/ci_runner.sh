@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Verify the private runner before building or installing anything.
+# Verify the self-hosted runner before building or installing anything.
 set -euo pipefail
 
 fail() {

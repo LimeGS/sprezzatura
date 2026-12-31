@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+message: "If you use Sprezzatura in research, please cite this repository and include the Git commit SHA of your run."
+type: software
+title: "Sprezzatura"
+abstract: "Open-source C++20, CUDA, Python, and Studio software for virtually unwrapping ancient papyrus scrolls from 3D CT scans using continuous winding fields."
+authors:
+  - name: LimeGS
+license: MIT
+repository-code: "https://github.com/LimeGS/sprezzatura"
+url: "https://limegs.github.io/sprezzatura/"
+keywords:
+  - herculaneum-scrolls
+  - vesuvius-challenge
+  - virtual-unwrapping
+  - winding-field
+  - computed-tomography
+  - cpp20
+  - cuda

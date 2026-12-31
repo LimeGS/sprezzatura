@@ -315,7 +315,7 @@ A CPU pass does not certify GPU rendering.
 
 ## Incremental CI
 
-Each change passes through four tiers on `gpu-1` after activation:
+Each change passes through four tiers (GitHub-hosted `ubuntu-latest` for CPU and Lean suites, self-hosted `gpu-1` for manual GPU qualification):
 
 | Tier | Trigger | Checks | Target |
 |---|---|---|---|

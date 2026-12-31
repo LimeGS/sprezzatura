@@ -1,7 +1,7 @@
 # Every CLI call in the CLI image
 
 Date: 2026-11-19
-Status: implemented (see "Implementation" below); deployment on gpu-1 pending
+Status: implemented (see "Implementation" below); deployment on self-hosted Linux runner pending
 Supersedes: phase 1 §3–§4 of `2026-11-18-cli-container.md`
 
 ## Goal
@@ -71,7 +71,7 @@ detached from Studio. Fix in step 2 before widening the gate.
   workspace (`cwd`/`output_path`, rw), `compiled.writes` (rw), resolved input
   revisions + `WINDING_CT_ROOTS` + prepared-reuse donors (ro), flattening
   config dir (ro). Same absolute paths inside and outside.
-- Keep `/mnt/bulk`, `/mnt/fast4:ro` only if an input resolves there.
+- Keep `<bulk-storage>`, `<fast-storage>:ro` only if an input resolves there.
 - Env: pass `WINDING_CT_ROOTS`, `CUDA_VISIBLE_DEVICES`, progress vars.
 - GPU: `--gpus device=<CUDA_VISIBLE_DEVICES>` when the compiled op requests
   CUDA (field, fibres, run, resume, continuation); none otherwise.
@@ -119,7 +119,7 @@ Rollback: previous worker build. No native-CLI flag in the new code.
 
 ### 7. Remove the host runtime
 
-- Uninstall host CLI venv and host Flatboi on gpu-1.
+- Uninstall host CLI venv and host Flatboi on self-hosted Linux runner.
 - `tests/unit/test_docker_deployment.py`: assert no host CLI path in
   settings, allowlist or compiled argv.
 
@@ -158,6 +158,6 @@ Not done yet:
 - `tools/install.sh` still installs a native CLI checkout (no longer used at
   runtime); rewrite it to pull the CLI image and build the Studio image.
 - No end-to-end run against a real image and GPU from this environment
-  (no Docker daemon); acceptance on gpu-1 per step 6 is still required.
+  (no Docker daemon); acceptance on self-hosted Linux runner per step 6 is still required.
 - Compose data moved from the `studio_data` named volume to a same-path bind
   (`STUDIO_HOST_DATA_ROOT`); existing compose data must be copied once.

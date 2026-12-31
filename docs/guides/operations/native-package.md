@@ -1,4 +1,4 @@
-# Private C++ source and binary archives
+# C++ source and binary archives
 
 Use the Git checkout to create a source snapshot. On Linux the packaging
 command needs Bash, Git, GNU coreutils, GNU tar, find, cmp, grep, sed and gzip.
@@ -84,8 +84,7 @@ See the [SDK guide](../../ref/workflow-sdk.md) for the three CMake targets.
 
 Use a host compatible with the build's architecture, system libraries
 and C++ ABI. Additional GPU plugins and runtime dependencies are separate.
-All archives keep documentation and component licenses. Keep the
-archives private. No license is asserted for the combined project.
+All archives keep documentation and component licenses. The root [MIT License](../../../LICENSE) covers repository code. Separate scan data and third-party tools keep their upstream terms.
 
 ### Verify the extracted SDK
 

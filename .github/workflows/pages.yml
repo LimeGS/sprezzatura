@@ -2,8 +2,6 @@ name: Documentation site
 
 # Publish docs/ and the engine API reference to https://limegs.github.io/sprezzatura/
 # after each push to main once SPREZZATURA_PAGES_READY is true and Settings -> Pages -> Source is "GitHub Actions".
-# Keep github.event.repository.private: it guards the self-hosted gpu-1 runner and studio/ (SRC-004)
-# and is enforced by tests/integration/ci_workflows.cpp.
 on:
   push:
     branches: [main]
@@ -21,7 +19,7 @@ env:
   MKL_NUM_THREADS: '1'
 
 concurrency:
-  group: sprezzatura-gpu-1-pages
+  group: sprezzatura-pages
   queue: max
   cancel-in-progress: false
 
@@ -29,11 +27,9 @@ jobs:
   site:
     if: >-
       github.repository == 'LimeGS/sprezzatura' &&
-      github.event.repository.private &&
-      github.ref == 'refs/heads/main' &&
-      vars.SPREZZATURA_CI_READY == 'true'
-    runs-on: [self-hosted, linux, x64, gpu-1, sprezzatura-ci]
-    timeout-minutes: 15
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
     permissions:
       contents: read
       pages: write
@@ -45,7 +41,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: ./.github/actions/runner-guard
+      - uses: ./.github/actions/ubuntu-deps
         with:
           python-version: '3.12'
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6

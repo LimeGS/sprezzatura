@@ -6,7 +6,7 @@
 
 **Architecture:** Ampliar el snapshot compartido del catálogo y resolver cada selección a un volumen inequívoco en el servidor. Una política Python de observaciones, basada en el CLI realmente configurado, alimentará la consulta de requisitos de la UI y la validación de planes/runs/dispatch; reutilizar cobertura, integridad, recipes y streaming existentes. No modificar solver ni remuestrear datos.
 
-**Tech Stack:** Python 3.11–3.12, FastAPI/Pydantic, SQLAlchemy, React/TypeScript, TanStack Query, pytest, Playwright y el CLI configurado en gpu-1. Sin dependencias nuevas.
+**Tech Stack:** Python 3.11–3.12, FastAPI/Pydantic, SQLAlchemy, React/TypeScript, TanStack Query, pytest, Playwright y el CLI configurado en self-hosted Linux runner. Sin dependencias nuevas.
 
 **Spec:** Sección [Especificación propuesta](#especificación-propuesta) de este documento, basada en la petición del usuario y pendiente de revisión antes de implementar.
 
@@ -59,7 +59,7 @@ Todos los volúmenes públicos publicados en formatos CT que el producto pueda i
 - `coverage._public_source()` y `lasagna_stream.materialize_stream()` resuelven por ese par y usan el primer match. Al ampliar representaciones, esto necesita una identidad más precisa.
 - `_ct_metadata_issues()` en `studio_adapters/recipes.py` aplica restricciones de Qual dtype/shape incluso cuando hay AFV; su condición de spacing sí distingue AFV. Hay que alinear todas las restricciones con la etapa realmente ejecutada.
 - `plans._input_metadata()` recoge geometría de revisiones registradas, no del CT público seleccionado. Por tanto, ampliar únicamente el selector dejaría huecos de validación del servidor.
-- En el CLI de gpu-1, `config.validate_observations()` exige uint8, isotropía y pitch efectivo `volume.spacing_xyz * stride` entre 8.64 y 9.6 µm para Qual V2 cuando no hay AFV. Lasagna importada por sí sola no elimina esa exigencia.
+- En el CLI de self-hosted Linux runner, `config.validate_observations()` exige uint8, isotropía y pitch efectivo `volume.spacing_xyz * stride` entre 8.64 y 9.6 µm para Qual V2 cuando no hay AFV. Lasagna importada por sí sola no elimina esa exigencia.
 - En ese CLI, AFV sin `lasagna_input` todavía requiere Lasagna inferida. La comprobación observada de dtype de Lasagna solo aplica si no se importa Lasagna. No se encontró en esa función un rango de resolución equivalente para Lasagna: no copiarle el rango de Qual por analogía.
 - `coverage.py` ya compara identidad CT completa para Lasagna, rechaza grupos mask/validity no soportados y exige geometría/cobertura AFV; conservar estas comprobaciones. Algunos registros de memoria describen versiones anteriores: el código actual prevalece.
 - `deploy/Dockerfile.web` ya copia el JSON compartido; no rehacer ese arreglo. Vite dev, en cambio, necesita acceso explícito a ese archivo fuera de `apps/web` para pruebas reproducibles.
@@ -213,9 +213,9 @@ T2: catálogo + identidad exacta ───────────────�
 - [ ] Probar bundle compilado en origen HTTP no seguro y viewport 390px, sin mocks de crypto: selección exacta, mensajes, reflow y ambos flujos de import. Documentar API fixture versus navegación autenticada live.
 - [ ] Documentar en README la tabla por etapa, formatos admitidos y las tres escalas distintas CT/observaciones/campo. Revisar el diff completo y confirmar que no cambia solver, modelos, runtime ni assets históricos. Checkpoint/commit selectivo de T5.
 
-### T6 — Rollout coherente y reversible en gpu-1, solo tras aprobación
+### T6 — Rollout coherente y reversible en self-hosted Linux runner, solo tras aprobación
 
-**Archivos:** scripts/evidencia operativa en `.superpowers/sdd/2026-11-11-any-resolution-ct/`; instalación versionada bajo `gpu-1:/mnt/bulk/vesuvius/winding-field-studio-20261109/releases/`.
+**Archivos:** scripts/evidencia operativa en `.superpowers/sdd/2026-11-11-any-resolution-ct/`; instalación versionada bajo `self-hosted Linux runner:<studio-data-dir>/releases/`.
 
 **Consume:** T5 aceptado y autorización de despliegue. **Produce:** API, frontend y catálogo consistentes o rollback verificado.
 
@@ -240,7 +240,7 @@ T2: catálogo + identidad exacta ───────────────�
 
 ## Checklist del plan y handoff
 
-- [x] Identificar restricciones e interfaces actuales en código local y CLI de gpu-1 mediante lectura, sin cambios remotos.
+- [x] Identificar restricciones e interfaces actuales en código local y CLI de self-hosted Linux runner mediante lectura, sin cambios remotos.
 - [x] Separar catálogo/identidad, matriz por etapa, enforcement, UI, integración y rollout.
 - [x] Fijar dependencias, casos de fallo, contratos y comandos de verificación por tarea.
 - [x] Revisar cobertura de la especificación, consistencia de tipos/IDs y los cinco Review Focus.

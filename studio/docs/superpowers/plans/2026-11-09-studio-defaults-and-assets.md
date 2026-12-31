@@ -54,7 +54,7 @@
 **Files:** Studio recipe defaults, frozen CLI snapshot/client artifacts if CLI contract changes require them; deployment artifacts.
 - [ ] Refresh frozen CLI contract against the changed CLI; set native recipe SLIM default, without changing original/atlas special recipes.
 - [ ] Run typecheck/build, all pytest and Playwright tests; request read-only review and resolve important findings.
-- [ ] Deploy API/frontend/CLI source to gpu-1 without exposing dev auth or interrupting active work.
+- [ ] Deploy API/frontend/CLI source to self-hosted Linux runner without exposing dev auth or interrupting active work.
 - [ ] Verify live asset filters/navigation, presets, field guidance and concrete plan defaults. Use a small numerical SLIM smoke test; do not launch full-scroll computation.
 - [ ] Report only verified outcomes, plus runtime/environment limitations.
 
@@ -64,7 +64,7 @@
 - Task 3: delegated to Resources/navigation-only worker, including its main Playwright file.
 - Task 4: third presets and field guidance verified RED→GREEN in separate defaults.spec.ts; typecheck and backend suite green.
 - Tasks 3/4: frontend built and deployed; live browser verified asset kind/search/no-match filters, collapsed imports, exact sidebar order, all third bounds and field guidance without browser errors. Full local browser suite: 15 passed.
-- Task 5: existing optional libigl==2.6.3 installed into gpu-1 CLI venv for the requested SLIM default. Direct numerical SLIM smoke produced finite, positive-area UVs. CLI worker's final full-suite/wheel results pending before contract freeze and API deployment.
+- Task 5: existing optional libigl==2.6.3 installed into self-hosted Linux runner CLI venv for the requested SLIM default. Direct numerical SLIM smoke produced finite, positive-area UVs. CLI worker's final full-suite/wheel results pending before contract freeze and API deployment.
 - Task 5: updated parser snapshot integrates SLIM/automatic-device surface; `make test` passes contract/client/typecheck and 139 backend tests. Local API restarted and full browser suite passes against new defaults.
 - Final review: two Assets findings fixed RED→GREEN: all resource-list callers now share cursor traversal (51st-resource regression), and Assets remounts on project switch to clear project-specific filters/state. Full browser suite now 17 passed; build/typecheck green.
 - CLI review: one installer finding sent to CLI worker: libigl==2.6.3 must be a base dependency when SLIM is the default, not only a TIFXYZ extra. No other important numerical/compatibility finding; final base-wheel verification pending.
@@ -79,6 +79,6 @@
 - CLI broader verification is NOT all green: 169 passed, 2 skipped, 1 unrelated timing failure in a broader base-wheel run. Earlier full tree: 1745 passed/44 skipped/32 failed versus clean HEAD 1699 passed/44 skipped/30 failed; the 30 shared failures are macOS /proc/disk-reserve environment failures. Two additional terminal-error timing cases passed when isolated but one recurred in the broader wheel run. They are not claimed fixed. Full log: /private/var/folders/s_/nnzqmcgs1sdffgsfx68wj7wr0000gn/T/opencode/native-cli-slim-full-final.log.
 - Refreshed Studio frozen provenance to the clean CLI commit; parser digest remains 2a0e4986299012e416477c025e081451db385670a2c102ef44e15e53728c38d8.
 - Task 5: complete. Final `make verify` passes (139 backend tests, contract/client drift checks, lint/typecheck/build); final Playwright suite: 17 passed. Final deployed CLI required-libigl metadata and 10-iteration numerical SLIM smoke pass. Live capabilities identify clean CLI commit c357f62 and native CT preflight is READY with device selected by actual availability and flattening=slim. Full-scroll/GPU execution and physical sheet correctness were not claimed or tested.
-- All requested functional changes implemented and deployed. The earlier pending/resume lines above are historical progress entries; no implementation task remains open. Remaining limitations are the documented CLI macOS/timing suite failures and the current CPU-only gpu-1 PyTorch runtime.
+- All requested functional changes implemented and deployed. The earlier pending/resume lines above are historical progress entries; no implementation task remains open. Remaining limitations are the documented CLI macOS/timing suite failures and the current CPU-only self-hosted Linux runner PyTorch runtime.
 - Ruling: accelerator availability includes the field solver's required float64 norm operation, not merely torch device discovery. Current MPS can allocate float32 tensors but cannot perform this operation, so it is correctly unavailable until the numerical runtime supports it; selecting it anyway would create failing runs.
 - Ruling: user asked to continue all requested work and report when finished; execute without another planning/approach confirmation. Assets/UI and CLI work are independent, so two workers run while parent handles Studio default resolution and integration.

@@ -130,6 +130,7 @@ scan() {
 }
 
 for file in Makefile CMakeLists.txt apps/native/Dockerfile .github/actions/runner-guard/action.yml \
+    .github/actions/ubuntu-deps/action.yml \
     .github/workflows/*.y*ml {engine,apps}/**/CMakeLists.txt {engine,apps}/**/*.cmake; do
     [[ -f $file ]] || continue
     scan "$file"

@@ -8,9 +8,11 @@ The imported components keep their own logs, for example the [Core changelog](co
 
 ## [Unreleased]
 
+- Prepare Sprezzatura for public MIT open-source release: extend the root [MIT License](LICENSE) across the entire repository (including `studio/`), add `CODE_OF_CONDUCT.md`, `CITATION.cff`, `SUPPORT.md`, GitHub issue forms, and Dependabot configuration, update `CONTRIBUTING.md`, `SECURITY.md`, and `README.md`, move CPU CI and GitHub Pages workflows to GitHub-hosted `ubuntu-latest` runners, record [ADR 13](docs/adr/0013-public-mit-release.md), and sanitize internal host paths and identifiers.
+
 - Move the guides to Fumadocs and React. Add [interactive examples](docs/pipeline/README.md) for nine stages and a Three.js mesh viewer.
 
-- Add a private [real CT replay](docs/notebooks/README.md#replay-a-real-crop) with comparisons for all nine stages.
+- Add a local [real CT replay](docs/notebooks/README.md#replay-a-real-crop) with comparisons for all nine stages.
 
 - Add diagrams for all nine pipeline stages. Preview and test the [notebooks](docs/notebooks/README.md).
 
@@ -173,10 +175,10 @@ The imported components keep their own logs, for example the [Core changelog](co
 - Doxygen comments on every public engine header: the C SDK (`engine/include/wf/*.h`)
   and the C++ API (`*.hpp`). Adds a [Doxyfile](docs/Doxyfile), the [API reference page](docs/api.md)
   and `make docs-check`, which fails on an undocumented public symbol.
-  The fast CI checks run it on the gpu-1 runner.
+  The fast CI checks run it on the configured CI runner.
 - Public documentation site at <https://limegs.github.io/sprezzatura/>: MkDocs Material
   over `docs/` plus the API reference, built by `make docs-site` and deployed from main by
-  the Pages workflow on gpu-1.
+  the Pages workflow.
 - Root [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [MIT LICENSE](LICENSE) and this changelog.
 - CUDA field cell rows for fibre constraints (#39).
 - Streamed field constraints, geometry and fibre sampling fixes, and scientific product checks (#41).

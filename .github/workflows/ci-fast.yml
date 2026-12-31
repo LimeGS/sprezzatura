@@ -1,6 +1,6 @@
 name: Fast checks
 
-# Gate every pull request and every push to main on gpu-1.
+# Gate every pull request (including forks) and every push to main on ubuntu-latest.
 # Migration and Lean run the long suites nightly and on manual dispatch.
 on:
   pull_request:
@@ -24,27 +24,22 @@ env:
 
 concurrency:
   # A newer commit on the same pull request or branch replaces the queued run.
-  group: sprezzatura-gpu-1-fast-${{ github.event.pull_request.number || github.ref }}
+  group: sprezzatura-fast-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   fast:
-    if: >-
-      github.repository == 'LimeGS/sprezzatura' &&
-      github.event.repository.private &&
-      vars.SPREZZATURA_CI_READY == 'true' &&
-      (github.event_name != 'pull_request' ||
-       github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: [self-hosted, linux, x64, gpu-1, sprezzatura-ci]
-    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: ./.github/actions/runner-guard
+      - uses: ./.github/actions/ubuntu-deps
         with:
           python-version: '3.12'
+          browser: 'true'
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '22'

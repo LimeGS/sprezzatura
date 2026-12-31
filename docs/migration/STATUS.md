@@ -1,6 +1,6 @@
 # Sprezzatura integration · 20261212-main-01
 
-**Private candidate. Hold production.** P00 and the P02 import are closed
+**Open-source research candidate (MIT). Hold production.** P00 and the P02 import are closed
 for this cut. P01 is the first incomplete qualification gate. Consult the
 [release checklist](native-studio.md) before interpreting local results.
 
@@ -12,6 +12,13 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
   - Files: `engine/backends/cuda/slim/fibre_slim_cudss.cpp`, `engine/backends/cuda/surface/gpu_flattening.cu`, `engine/backends/cuda/surface/gpu_overlap.cu`, `engine/src/workflow/sheet_extract.cpp`, and `engine/tests/sheet_extract.cpp` (adds `control19e`).
   - Verified (`bb44df5`): Release + CUDA `-DWF_WERROR=ON` build (`0` warnings); `7/7` targeted CTests PASS (`field-solver`, `workflow-arrays`, `workflow-fetch`, `workflow-mesh`, `workflow-slim_cpu`, `workflow-sheet_extract` incl. `control19e`, `workflow-surface_cuda`); `spec-check` and `docs-check` PASS (`0` errors; `7 documents, 88 contracts, 448 requirements`); independent read-only scientific diff review (`0f5d4151`) PASS; full 210 mm PHerc1447 `turn_-0098` E2E (`17.28 µm` S3 CT, `sheet_lock: true`) completed with `grid_shape = [13658, 4947]`, `covered_pixels = 37,206,947`, `faces = 419,654`, `0` deleted faces, `0` flips, `0` bisected charts, `uv_overlap_detected = false`, `converged = true` (`rtol`, `247` iters, `224` AA steps), `stretch_median = 5.23%`, `stretch_p95 = 35.75%`, `ortho_error_deg_p95 = 13.04°`, `ct_gain_mean = +21.14`, `negative_edges 55,953 -> 3`, and `physical_acceptance = false`.
 
+- **Public MIT open-source release preparation (branch `chore/prepare-public-release`, baseline `311c6c0`):**
+  - Extended the root [MIT License](../../LICENSE) across the complete repository including `studio/`, added `studio/LICENSE` and `python/sprezzatura/LICENSE`, updated `python/sprezzatura/pyproject.toml` (removed `Private :: Do Not Upload`, added PEP 639 MIT metadata and URLs), `studio/pyproject.toml`, `studio/apps/web/package.json`, `tools/docs-ui/package.json`, `studio/README.md`, `studio/CONTRIBUTING.md`, `studio/SECURITY.md`, and `studio/docs/RUNBOOK.md`.
+  - Added community health files (`CODE_OF_CONDUCT.md`, `CITATION.cff`, `SUPPORT.md`, `.github/ISSUE_TEMPLATE/{config.yml,bug_report.yml,feature_request.yml}`, `.github/dependabot.yml`), updated `CONTRIBUTING.md`, `SECURITY.md`, `.github/pull_request_template.md`, `README.md`, `.gitignore`, `CHANGELOG.md`, active docs, `docs/adr/0001-private-snapshots.md`, added `docs/adr/0013-public-mit-release.md`, and updated `docs/specs/{imports,operations}.md` (`SRC-003`, `SRC-004`, `OPS-040`) and `docs/specification.lock.json`.
+  - Removed `github.event.repository.private` across all workflows, moved CPU CI (`ci-fast.yml`), GitHub Pages (`pages.yml`), Lean proofs (`lean-pilot.yml`), and Linux CPU migration jobs (`migration.yml`) to GitHub-hosted `ubuntu-latest` via `.github/actions/ubuntu-deps/action.yml`, kept `gpu-qualification.yml`, `preflight`, and `native-arm64` gated to maintainer `workflow_dispatch` on `main`, and updated `tests/integration/ci_workflows.{cpp,sh}` and `tests/unit/paths_test.sh`.
+  - Sanitized host-specific internal paths, cloud instance identifiers, and non-runner `gpu-1` references across `docs/migration/`, `records/`, and `studio/docs/superpowers/`.
+  - Physical sheet identity remains `unassessed` (`physical_acceptance: false`). Verification results are recorded in `records/state.json` under `public_mit_release`.
+
 - **Native C++ Mesh extractor and Mesh flattener in Studio (branch `feat/studio-native-mesh-extractor-flattener`, baseline `111e061`, studio commit `d198359`):**
   - Kept the `/mesh-extractor` and `/mesh-flattener` Studio screens and removed all `winding-field` (`wf`) Python CLI execution from those paths, routing everything to native C++ `sprezzatura` (`run`, `sheets`, `extract-sheet`, and `POST /v1/projects/{id}/mesh-flatten`).
   - Added project-isolated `engine:<run_id>/<product>` staging with SHA-256 verification in `studio/services/api/studio_api/services/engine.py`, `engine:` field product discovery in `mesh_extraction.py` (using `storage.npy_header` without importing `numpy` in the API, and exposing `descriptor["source"]["url"]` for Zarr streams), native `flatten_mesh_native` in `flattening.py` (no longer archived under `native_only`), and `NativeRunMonitor` + `nativeMonitorHelpers` in the web UI.
@@ -19,7 +26,7 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
   - Verified: `generate_client.py --check` PASS, `wiki.py --check` PASS, `ruff check .` PASS (`301/302` formatted; untouched frozen `zarr2.py` pre-existing), `npm run typecheck && npm run format:check && npm run test:unit && npm run build` PASS (`54/54`), full Studio `pytest` PASS except pre-existing `tests/unit/test_service_profiles.py::test_frozen_requirements_and_selected_modules` (`uv` binary absent on host). Independent diff review pending at commit `d198359`.
   - Refreshed `provenance/studio.json` to `586c14794d0ef962b29f09b16f1c7cf97c0b222f` (`HEAD:studio`). Physical acceptance stays `false`.
 
-- The documentation portal uses Fumadocs and React. It contains nine interactive stage guides and private PHerc0139 examples.
+- The documentation portal uses Fumadocs and React. It contains nine interactive stage guides and local PHerc0139 examples.
 - The command reference covers 90 catalogue entries. The recipe reference documents nested native settings and the environment reference lists runtime variables.
 - Local checks cover command help, notebook examples, browser navigation and the synthetic pipeline. Physical identity remains unassessed.
 
@@ -37,7 +44,7 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
   - Added `engine/src/scroll/CMakeLists.txt` (`WF_SCROLL`, default on full checkouts): `sprezzatura-scroll-pairs`, `sprezzatura-scroll-audit` (`if(WF_WORKFLOW)`), `sprezzatura-scroll-cuda` (`if(WF_CUDA)`, static CUDA runtime, `${OpenMP_CXX_LIBRARIES}`), and `sprezzatura-scroll-cpu` (`if(WF_SCROLL_CPU)`). Core `sprezzatura` keeps zero mandatory CUDA/Eigen/CHOLMOD deps (`C-OPS-004`).
   - Updated callers (`tools/scroll/run_whole_scroll.sh`, `apps/native/workflow.cpp`, `engine/include/wf/benchmark.hpp`, `engine/src/workflow/benchmark.cpp`, `apps/native/catalogue.json` + regenerated Python SDK wrappers, `benchmarks/Makefile` compat aliases, `tools/repo/docs_audit.cpp`, `notebooks/common.sh`, and 3 Colab notebooks). Added `docs/guides/field/native-whole-scroll-cuda.md` and `docs/getting-started/overview.md` (directory map, CLI tiers, maturity matrix).
   - Clarified `SRC-003`/`SRC-004` license/privacy scope in `README.md` (MIT excludes `studio/`) and documented `github.event.repository.private` in `.github/workflows/pages.yml`. Moved 17 portal/STE Python scripts into `python/sprezzatura/docs_tools/` (keeping `generate_commands.py` and `verify_runtime.py` at `python/sprezzatura/`), cross-linked `notebooks/README.md` and `docs/notebooks/README.md`, and appended 26 phase-6 rows to `records/path-moves.csv`.
-  - Verification (isolated worktree `/home/user/Software/sprezzatura-audit-fixes`): `build/ci-fast` (`21/21` CTest incl. `scroll-pairs-selftest`), `build/release` (`-DWF_CUDA=ON -DWF_WERROR=ON`, `110/111` + `workflow-sdk-package` PASS after staging, `2` CUDA NN tests skipped rc 77, `scroll-pairs-selftest` PASS, `scroll-audit-selftest` PASS, `sprezzatura-scroll-cuda --device 0 --self-test` `14/14` PASS, `sprezzatura-scroll-cpu` `-DWF_SCROLL_CPU=ON` PASS), `benchmarks/Makefile` compat targets (`paris4_wsm_ridge_global_cuda`, `paris4_validate_scroll_physical`, `paris4_wsm_ridge_global`) PASS, `colab_workflow.sh` (isolated CPU binary copy) PASS, `spec-check`/`spec-selftest` (`20/20`) PASS, `docs-audit`/`docs-audit-test`/`docs-portal-test`/`docs-ui-test`/`docs_site.sh` (`330` articles) PASS, `notebooks_test.sh`/`ci_workflows.sh`/`generate_commands.py --check` PASS, non-`turn_slim` `paths_test.sh` PASS, `FAST` checks PASS except known pre-existing failures (`sources`: `studio` active-tree drift; `paths_test.sh`: `52` pre-existing `benchmarks/turn_slim/*.py` files; `docs-check`: pre-existing undocumented members in `engine/include/wf/chunk_index.hpp`; `sdk-unit`: `3` tests require `numpy`; `cpu-package`: requires clean committed tree; `docs-ste`: pre-existing baseline drift in untouched docs; `0` new grammar hits across our edited/added docs).
+  - Verification (isolated worktree `<isolated-worktree>`): `build/ci-fast` (`21/21` CTest incl. `scroll-pairs-selftest`), `build/release` (`-DWF_CUDA=ON -DWF_WERROR=ON`, `110/111` + `workflow-sdk-package` PASS after staging, `2` CUDA NN tests skipped rc 77, `scroll-pairs-selftest` PASS, `scroll-audit-selftest` PASS, `sprezzatura-scroll-cuda --device 0 --self-test` `14/14` PASS, `sprezzatura-scroll-cpu` `-DWF_SCROLL_CPU=ON` PASS), `benchmarks/Makefile` compat targets (`paris4_wsm_ridge_global_cuda`, `paris4_validate_scroll_physical`, `paris4_wsm_ridge_global`) PASS, `colab_workflow.sh` (isolated CPU binary copy) PASS, `spec-check`/`spec-selftest` (`20/20`) PASS, `docs-audit`/`docs-audit-test`/`docs-portal-test`/`docs-ui-test`/`docs_site.sh` (`330` articles) PASS, `notebooks_test.sh`/`ci_workflows.sh`/`generate_commands.py --check` PASS, non-`turn_slim` `paths_test.sh` PASS, `FAST` checks PASS except known pre-existing failures (`sources`: `studio` active-tree drift; `paths_test.sh`: `52` pre-existing `benchmarks/turn_slim/*.py` files; `docs-check`: pre-existing undocumented members in `engine/include/wf/chunk_index.hpp`; `sdk-unit`: `3` tests require `numpy`; `cpu-package`: requires clean committed tree; `docs-ste`: pre-existing baseline drift in untouched docs; `0` new grammar hits across our edited/added docs).
   - Physical sheet identity stays `unassessed` (`physical_acceptance: false`, `decision: "NO_GO / BLOCKED"`).
 
 - **Stage-2 sparse `FieldBrickSampler`, coarse `pixel_lock_stride`, async `prefetch_chunks` & float32 collapse guard (`extract-sheet`, branch `fix/sheet-extract-vast-perf-robustness`, baseline `0a2ae4b`):**
@@ -111,7 +118,7 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
   - Verified with Release + CUDA 13.5 (`sm_75`, `-DWF_WERROR=ON`, zero warnings):
     `workflow-sheet_extract` PASS (`17.35 s`; `control17 sliver Tier-2 PASS: poisson=0 med=0.0511571 p95=0.320714 bbox_ratio=1.08244`, jagged tall scroll `med=0.00127083 aspect95=0.00190805 bbox_ratio=1.14432`), `workflow-surface_cuda` PASS (`2.42 s`),
     and repo checks (`spec-check`, `spec-selftest` `20` tests, `docs-audit`, `bench-check`:
-    PASS). On real PHerc1447 `turn_-0082` (Vast.ai `68963143`), flattening and row-striped
+    PASS). On real PHerc1447 `turn_-0082` (cloud GPU `68963143`), flattening and row-striped
     GPU rasterization succeeded under `1 GiB` VRAM with no `max_pixels` error (Stage-2
     `sheet_lock` still running at handoff).
   - Independent read-only review (`Bulk Pre-Scale Diff Reviewer`): Round 1
@@ -119,7 +126,7 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
     `APPROVE`. `physical_acceptance` stays `false` and `physical_registration` stays
     `PENDING`.
 
-- **Vast.ai extraction robustness and CPU/CUDA scaling fixes (`extract-sheet`, branch `fix/sheet-extract-vast-perf-robustness`, baseline `153d44d`):**
+- **cloud GPU extraction robustness and CPU/CUDA scaling fixes (`extract-sheet`, branch `fix/sheet-extract-vast-perf-robustness`, baseline `153d44d`):**
   - **Row-striped VRAM-bounded CUDA rasterization + CPU OOM fallback:**
     Updated `engine/backends/cuda/surface/gpu_extraction.cu` to stripe `k_rast_bin_faces` and
     `k_rast_shade` by rows using global row indices within 65% of free VRAM capped at `2 GiB`
@@ -2727,10 +2734,10 @@ indices (supporting `> 4.29B` nodes, tested at `10.65B`), single-pass
 `build_l1_inv_diag_fine`, lock-free `compact_triplets`, quantized `uint8_t`
 `SheetAggSolver` tie-breaker, and `--precision mixed|fp64` (`FP32` inner PCG +
 `FP32` L0 MG + streaming zero-`r_d` `FP64` outer defect correction). All
-synthetic controls passed on dual EPYC 9654 (`m:146109`,
+synthetic controls passed on dual EPYC 9654 (`cloud-epyc9654`,
 `-O2 -march=native -Wall -Wextra -Werror`, zero warnings, `controls=PASS`).
 Real-data Paris4 verification (logs outside Git at
-`/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/epyc9654/`):
+`<external-campaign>/epyc9654/`):
 
 - `ring33_gf1e2_m0` (`fp64`, `66.48M` nodes): `iters=2499`,
   `rel_ind=1.02e-11`, `setup=23.63 s`, `pcg=783.20 s`, `peak_rss=3,827 MB` PCG
@@ -2744,20 +2751,20 @@ Real-data Paris4 verification (logs outside Git at
   10–11 digits on `seen_W_span` (`2.6334619231`) and all `val_H`/`val_V` stats.
 - `ring285_gf1e2_m0_fp64_partial` (`582.5M` nodes, `9.82 mm`, `96.29%` in
   giant 360° component): built cleanly without overflow at `peak_rss=28,823 MB`
-  (`iter=225`, `rel=0.00805`), stopped early because `m:146109` had sparsely
+  (`iter=225`, `rel=0.00805`), stopped early because `cloud-epyc9654` had sparsely
   populated DDR5 (`58.6 GB/s` STREAM triad).
 
-`m:146109` is idle with all logs backed up and ready to release. Status
+`cloud-epyc9654` is idle with all logs backed up and ready to release. Status
 remains **NO-GO / BLOCKED** and `physical_registration = PENDING`: running
 `ring33` mode 1, Huber `0.005`/`0.01`, `nz=65`, `nz=129`, and full `nz=285`
 on a populated DDR5 `>= 512 GB` host, physical CT validation, CUDA
 (`-DWF_CUDA=ON`), macOS arm64, and `make verify` remain open.
 
-### Paris4 native CUDA verification, target inpainting, and `19.2 um` study (`m:150485`)
+### Paris4 native CUDA verification, target inpainting, and `19.2 um` study (`cloud-epyc7662`)
 
-On `research/paris4-34um-report` using rented Vast.ai host `m:150485`
+On `research/paris4-34um-report` using cloud CPU host
 (`2x EPYC 7662`, `1.45 TB` RAM, `2x A40`, CUDA 13.2; logs backed up outside
-Git at `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m150485/runs/`):
+Git at `<external-campaign>/m150485/runs/`):
 
 - Native CUDA BF16 `sprezzatura-nn selftest cuda:0 bf16 first` passed `33/33`.
 - On Paris4 L2 crop `z=[8640,8832), y=[1152,6272), x=[1792,7680)` (`9.6 um`),
@@ -2785,13 +2792,13 @@ Git at `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m15048
   `docs/guides/field/native-prepare-grid.md`, and verified `6/6` C++ workflow
   unit tests (`workflow_fibre_pairs_test`, `workflow_observations_test`,
   `workflow_prepare_grid_test`, `workflow_sweeps_test`,
-  `workflow_reconstruct_test`, `workflow_winding_import_test`) on `m:150485`.
+  `workflow_reconstruct_test`, `workflow_winding_import_test`) on `cloud-epyc7662`.
 - Decision remains **NO-GO / BLOCKED** and `physical_registration = PENDING`
   pending full-Z scaling, mesh extraction audit, and `make verify`.
 
 ### Paris4 azimuthal compression diagnosis and blind `ct_pitch` implementation
 
-Follow-up diagnostics on `m:150485` (prior to host teardown) showed that the
+Follow-up diagnostics on `cloud-epyc7662` (prior to host teardown) showed that the
 remaining ~`10-12%` radial slope deficit at `19.2 um` was **not** caused by
 multi-tile vector shrinkage (`qcoh = mag/raw_mag` median `0.9970`, mean
 `0.9853`) or by low weight on inpainted gaps (`p10_winp_ablation` at `38.4 um`
@@ -2808,7 +2815,7 @@ Implemented strictly opt-in blind CT-guided local pitch correction
 path before `inpaint_target_passes`) in `engine/`, documented in
 `docs/guides/field/native-prepare-grid.md`, with synthetic resident and
 bit-for-bit streaming parity tests. Real Paris4 `19.2 um` evaluation with
-`ct_pitch` awaits a new GPU server (`m:150485` no longer exists).
+`ct_pitch` awaits a new GPU server (`cloud-epyc7662` no longer exists).
 Decision remains **NO-GO / BLOCKED** and `physical_registration = PENDING`.
 
 ### CUDA global 3D MG-PCG + Huber solver (`feat/paris4-cuda-mg-pcg`)
@@ -2972,11 +2979,11 @@ Target-hardware RTX 5090 / RTX PRO 6000 runs (including native BF16 tensor/SDPA
 paths and real `331.6M`-node Paris4 bands) remain pending. Decision remains
 **NO-GO / BLOCKED** and `physical_registration = PENDING`.
 
-#### Stage 1–3 integration, `m:11695` (`2x RTX 4090`) validation, and mesh audit
+#### Stage 1–3 integration, `cloud-2x4090` (`2x RTX 4090`) validation, and mesh audit
 
 Consolidated on `feat/paris4-cuda-mg-pcg` (logs outside Git under
-`/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_prob_peaks/`
-and `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/`):
+`<external-campaign>/m11695_prob_peaks/`
+and `<external-campaign>/m11695_cuda_integrated/`):
 
 - **Stage 1 fixes & benchmark parity:** fixed reduced-lattice overlap bbox /
   spatial hash and two `sparse_air` reopen/channel bugs in
@@ -2987,7 +2994,7 @@ and `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cu
   `--prob-npy` (mutually exclusive with `--ct-pitch`) plus Control `[10]`, and
   guarded `gal_parent_1d(f, fn, cn)` identity semi-coarsening. Local `sm_75`
   `paris4_wsm_ridge_global_cuda --self-test` passed `10/10` controls.
-- **Stage 2 (`m:11695`, `sm_89`, `331.6M` nodes at `19.2 um`):**
+- **Stage 2 (`cloud-2x4090`, `sm_89`, `331.6M` nodes at `19.2 um`):**
   - `p12_cuda` (`arith`, `fmg=1`, `rtol=1e-8`, `maxiter=800`, `12.9 GB` VRAM,
     `38.9 B/node`): `656` iters, `true_rel = 5.18e-9`, `pcg_s = 35.5 s`,
     `wall_s = 56.0 s` (`35.6x` faster wall than CPU `p12` `1,995.2 s`).
@@ -3040,7 +3047,7 @@ and `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cu
   centered convex-lens Tutte fallback + adaptive geodesic dual-BFS bisection,
   and relative diagonal damping + block-PCG retry in SLIM (`sheet_extract.cpp`,
   regression tests `control6`–`control7`). Real Paris4 `19.2 um` verification
-  on `m:11695` (`wsm19_cuda_p12_800.npy`, `WF_MAX_ARRAY_VALUES=400000000`):
+  on `cloud-2x4090` (`wsm19_cuda_p12_800.npy`, `WF_MAX_ARRAY_VALUES=400000000`):
   - Manifold check (`/tmp/diag_sn`): `0` defects across `-62`, `-38`, `-18`
     (`~2.70M` triangles total; `degen=deg3=bad_wind=dup_tri=nm_fans=0`).
   - `lvl_-62` (`sheet_lock=true`, `117 s`): `COMPLETE`, `343,469` verts,
@@ -3065,7 +3072,7 @@ and `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cu
     failed (`projection error`).
   - `lvl_-18` with `sheet_lock=true` was skipped because `/workspace/paris4_ct/2`
     lacks air chunk `68/13/43`. Logs archived under
-    `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/sheet_extract/`.
+    `<external-campaign>/m11695_cuda_integrated/sheet_extract/`.
 - **Stage 2E (whole-sheet continuous `extract-sheet` v2 on `feat/paris4-cuda-mg-pcg`):**
   added optional `guide_smooth_sigma`, `min_component_faces`, and
   `min_component_fraction` (`extract_surface_nets`), continuous bisection
@@ -3081,7 +3088,7 @@ and `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cu
   untouched and `control8c` Tier-2 Tutte fallback with `used_poisson = 0`,
   `charts = 1`, `stretch_p95 = 0.0021`), `workflow_reconstruct_test`, and
   `workflow_prepare_grid_test`; remote `build/cuda_nn` has `BUILD_TESTING=OFF`.
-  Real Paris4 `19.2 um` v2 results on `m:11695` (`wsm19_cuda_p12_800.npy`):
+  Real Paris4 `19.2 um` v2 results on `cloud-2x4090` (`wsm19_cuda_p12_800.npy`):
   - All 5 runs reached **`components = 1`**, `converged = true`,
     `flipped_faces = 0` (`lvl_62_lock`: `89 -> 1`, `50` it, `ct_gain = +31.24`,
     `mesh_st max = 0.4260`, `|W-lvl| max = 0.3481`, `0% > 0.35`, `align neg = 0`,
@@ -3100,7 +3107,7 @@ and `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cu
     had `components = 1`, `align neg = 0`, `2` grid tris `> 1.5`.
   - Formal strict `audit-surface (0.05, 1.5)` failed (`projection error`) on
     all four CT-backed runs. Evidence summaries backed up outside Git at
-    `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/sheet_extract_v2/`.
+    `<external-campaign>/m11695_cuda_integrated/sheet_extract_v2/`.
 - **Milestones 1–3 (Stage-2 `pixel_max_stretch` guard, 3-turn CT validation, and
   2-Level Schwarz `3.686 mm` multi-band coupling):**
   - Milestone 1: added `pixel_max_stretch = 1.45` and trailing `pitch_um = 0.0`
@@ -3130,8 +3137,8 @@ and `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cu
     `col 21` `69.02 um` med perpendicular distance on `-92`. Full `192`-plane
     single-chart flattening hit the `kMaxDirectEntries = 45M` /
     `solve_block_pcg` serial fallback (`630 s` timeout). Evidence backed up at
-    `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/sheet_extract_v3_z384/`.
-  Vast.ai instance `m:11695` (`67714404`) was destroyed (`0` active instances).
+    `<external-campaign>/m11695_cuda_integrated/sheet_extract_v3_z384/`.
+  cloud GPU instance (`cloud-2x4090`) was destroyed (`0` active instances).
 - **Whole-scroll fixes implemented & verified locally (CPU + `2x GTX 1660`
   `sm_75`; real Paris4 GPU re-run pending):**
   - Unbiased `prob_peaks` (`smooth_passes = 12`, `prior_weight = 0.0`,
@@ -3180,9 +3187,9 @@ and `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cu
     1.0000019`, `NUMERICAL_CHECKS_PASSED`). Independent diff review
     (`Compact Disk & Notebook Diff Reviewer`): `APPROVE_WITH_MINOR_NOTES`.
 - **Real-GPU `main` (`504f941`) validation, bug fixes, and RTX 4090 smoke
-  re-verification (see `PARIS4_REPORT.md` Section 6.7; Vast.ai instances
-  `67878517`, `67899901`, `67901852` all destroyed, `0` active):**
-  - Full `3.686 mm` (`192`-plane) Paris4 run on RTX 4090 (`m=130949`, `cuDNN 9.1`,
+  re-verification (see `PARIS4_REPORT.md` Section 6.7; cloud GPU instances
+  `cloud-run-2`, `cloud-run-3a`, `cloud-run-3b` all destroyed, `0` active):**
+  - Full `3.686 mm` (`192`-plane) Paris4 run on RTX 4090 (`cloud-rtx4090`, `cuDNN 9.1`,
     `WF_NN_CUDNN_FRONTEND=1`): `SPZOBS1` `4.75 GB` (`16.4x` compression),
     5-band Schwarz `fp32` seams `|res| p95 = 0.0388–0.0422`,
     `relative_windings med_slope = 0.9862` (`adj = 0.1274`,
@@ -3211,7 +3218,7 @@ and `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cu
     `batch:2` (`first_heur_b1=3.78`, `first_heur_b2=3.72` vs
     `last_heur_b1=2.46 win/s`).
   - Archived outside Git at
-    `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/main_504f941_gpu_val/`.
+    `<external-campaign>/main_504f941_gpu_val/`.
     Patched `z_band_planes` real-GPU re-run and full-3,552-window low-RAM
     `synchronise()` re-run remain pending.
 - **Colab sub-2 TB `COMPACT_WHOLE_SCROLL` mode & auto `cudnn-frontend` setup
@@ -3354,8 +3361,8 @@ and `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cu
     (including live `BENCHMARK_SECONDS=0.5` run on `03_surfaces/01` producing
     `BENCHMARK.json` with `mesh` and `slim` `OK`), and `make check-fast`.
 - **RTX 5090 baseline & `sprezzatura benchmark` full audit/fixes:**
-  - Measured 5-stage `sprezzatura benchmark` baseline on Vast.ai `1x RTX 5090`
-    (`m:155967`, `32607 MiB`, `sm_120`, EPYC 32T, instance destroyed cleanly):
+  - Measured 5-stage `sprezzatura benchmark` baseline on cloud GPU `1x RTX 5090`
+    (`cloud-rtx5090`, `32607 MiB`, `sm_120`, EPYC 32T, instance destroyed cleanly):
     `winding` `5.45 win/s` (`PHerc1447` `3.01 h` mean), `fibres` `39.62 win/s`
     (`1.94 h` mean), `mesh+sheet-lock` `138.9 kface/s` (`16.1 min/turn`),
     `slim` `88.6 kface/s` (`25.3 min/turn`).
@@ -3504,7 +3511,7 @@ and `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cu
     (`0.25/0.45` turns, matching `winding_cut.hpp`).
   - Exposed `--huber-pairs` and `--max-lag` in
     `benchmarks/paris4/run_whole_scroll.sh` for robust Field B IRLS solves.
-  - Verified with `FIBRES_R14_SELF_TEST=PASS` locally and on `68075605`,
+  - Verified with `FIBRES_R14_SELF_TEST=PASS` locally and on `cloud-run-4`,
     independent diff review (`R14 Pairs Filter Diff Reviewer`: `APPROVE` after
     resolving all 9 initial findings), and `make check-fast`.
 

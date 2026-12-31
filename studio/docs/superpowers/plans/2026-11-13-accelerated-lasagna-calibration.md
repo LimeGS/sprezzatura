@@ -79,9 +79,9 @@
 - Real exhaustive field reference `794da1f1-10b8-4406-bdd4-69f26e61415f` launched via MCP on the supported small ROI; preparation completed in 41.85s. Field comparison awaits completion of AFV import/solver and a paired candidate run.
 - No candidate deployment and no full-region relaunch yet. Retained logs and detailed rulings are in the plan workspace ledger.
 
-## gpu-1 precision and timing evidence
+## self-hosted Linux runner precision and timing evidence
 
-2026-11-13: isolated reference/candidate field benchmarks completed on gpu-1 for ROI [4249,4309,5632,5888,4096,4352], 172.8 um requested spacing, same CUDA solver and original Lasagna/CT. A whole-fibre AFV superset for the ROI (399 complete fibres, geometry/IDs unchanged) avoids rescanning 934424 unrelated fibres in each comparison. All original block coordinates were scanned to select this conservative superset; original AFV SHA verified before and after. Original files and interrupted baselines remain intact.
+2026-11-13: isolated reference/candidate field benchmarks completed on self-hosted Linux runner for ROI [4249,4309,5632,5888,4096,4352], 172.8 um requested spacing, same CUDA solver and original Lasagna/CT. A whole-fibre AFV superset for the ROI (399 complete fibres, geometry/IDs unchanged) avoids rescanning 934424 unrelated fibres in each comparison. All original block coordinates were scanned to select this conservative superset; original AFV SHA verified before and after. Original files and interrupted baselines remain intact.
 
 - Both FIELD_READY, global_converged=true, same 74 imported curve pieces from 72 source fibres and 588 identical bounded constraint pairs. FIELD.json's legacy fibre_constraint_rows=0 is not populated by the bounded PairCatalog path; checked actual pairs.sqlite and matching PAIRS.json hashes rather than interpreting that counter as absence of constraints. A larger real region is also being compared before promotion.
 - Gauge-aligned field relative L2 error 0; maximum absolute error 0. Support masks equal, orientation mode equal, signed axis difference 0 degrees, mean density difference 0, centre displacement 1.24097 um (within half-cell bound).

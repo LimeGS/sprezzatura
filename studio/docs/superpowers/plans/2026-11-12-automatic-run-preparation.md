@@ -21,7 +21,7 @@ Reuse is conservative: only existing validated donor formats supported by the CL
 
 ## Deployment (authorized)
 
-- Deployed plans.py and frontend to gpu-1 release `20261112-automatic-run-preparation`; rollback copies retained.
+- Deployed plans.py and frontend to self-hosted Linux runner release `20261112-automatic-run-preparation`; rollback copies retained.
 - API/scheduler/worker PIDs 3912296/3912297/3912298, start tokens 62268665/62268665/62268666. Source hash, service identities, runtime.env, donor receipt and mount guards verified.
 - Authenticated TLS HTML/JS/CSS hashes match build; worker ONLINE.
 - Live MCP direct-pair preflight `2843fd23-33d3-4610-b881-0e7fc941a818` is READY with no errors, `--bounded-preparation`, stride 1, spacing 40 µm, ROI [1490,1538,0,48,0,48], and field goal. No scientific run launched.

@@ -1,7 +1,20 @@
 # Contributing to Sprezzatura
 
+Contributions are welcome under the [MIT License](LICENSE).
+Read the [Code of Conduct](CODE_OF_CONDUCT.md) before you participate.
 This guide covers the build, the checks, the documentation rules and CI.
 Start with the [quick start](README.md#quick-start) to build the command.
+
+## Submit a contribution
+
+1. Open an [issue or discussion](SUPPORT.md) before a large interface change.
+2. Fork the repository and create a branch from `main`.
+3. Keep each pull request focused and follow the [coding standards](docs/ref/coding-standards.md).
+4. Run the applicable local checks listed below.
+5. Submit your pull request with the [template](.github/pull_request_template.md).
+
+By submitting a contribution, you agree to license it under the root [MIT License](LICENSE).
+External pull requests from forks run the fast CI checks automatically on GitHub-hosted `ubuntu-latest` runners.
 
 ## Before you change code
 
@@ -150,7 +163,8 @@ The wheel requires external contract and migration files. Keep this test separat
   To compare the stage throughput of two machines, run the
   [stage benchmark](docs/guides/operations/benchmark.md) on each.
 - Review [migration checks](.github/workflows/migration.yml), [Lean proofs](.github/workflows/lean-pilot.yml) and [GPU checks](.github/workflows/gpu-qualification.yml).
-  Use the [private runner guide](docs/migration/ci-runner.md) to enable CI.
+  CPU workflows and GitHub Pages run on GitHub-hosted `ubuntu-latest` runners.
+  Use the [self-hosted GPU runner guide](docs/migration/ci-runner.md) only for maintainer-dispatched GPU qualification.
   Merge a pull request after its fast checks pass. Examine the nightly Linux and Lean results before a release.
   Run GPU and Apple Silicon checks separately.
 - Examine the CI evidence. Skipped jobs supply no evidence.
@@ -187,8 +201,9 @@ Run `make docs-examples BUILD=build/cpp` against the Linux workflow build for tu
 
 ## Continuous integration
 
-GitHub-hosted runners are not available for this repository.
-The [fast checks](.github/workflows/ci-fast.yml) run on the private gpu-1 runner.
-Use the [runner guide](docs/migration/ci-runner.md) to set one up.
+The [fast checks](.github/workflows/ci-fast.yml), [documentation site](.github/workflows/pages.yml), [Lean proofs](.github/workflows/lean-pilot.yml), and Linux CPU jobs in [migration checks](.github/workflows/migration.yml) run on GitHub-hosted `ubuntu-latest` runners.
+Pull requests from forks run `ci-fast` automatically.
+The [GPU qualification workflow](.github/workflows/gpu-qualification.yml) runs on a maintainer-controlled self-hosted Linux runner (`gpu-1`) for reviewed `main` commits.
+Use the [runner guide](docs/migration/ci-runner.md) to provision that GPU host.
 When no runner is available, run `make check-fast`, `make docs-check` and the native CPU tests locally.
 For each pull request, use the [template](.github/pull_request_template.md).

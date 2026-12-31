@@ -1,5 +1,7 @@
 # ADR 1 — Preserve private snapshots
 
+**Status:** Partially superseded by [ADR 13](0013-public-mit-release.md) for public MIT licensing and release of the full repository (including `studio/`).
+
 Import only the reviewed trees at the cut under components/core, components/cli and studio.
 Full history would require an additional audit for private data and publication triggers.
 Keep the upstream Git IDs, license boundaries, mode and byte hashes. Nested workflows

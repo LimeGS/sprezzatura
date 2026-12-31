@@ -16,20 +16,20 @@ Acceptance examples describe probes. A simulated assignment cannot qualify a dep
 
 **Postconditions** The source audit reports its scope, counts and file map digest. The local snapshot check does not authenticate remote origins.
 
-**Invariants** Original Git identities remain distinct from the integrated tree. The two MIT licenses apply within their respective components.
+**Invariants** Original Git identities remain distinct from the integrated tree. The root MIT license covers the repository including `studio/`, while component and third-party notices retain their upstream terms.
 
 **Failures** A mismatch invalidates the comparison. Investigate the selected revision and manifest before using the result.
 
 **Effects** The default audit reads repository data and constructs temporary indexes. Map creation is a separate operation.
 
-**Implementation** `tools/repo/sources.cpp`, `tools/repo/sources.sh`, `provenance/import.json`, `components/core/LICENSE`, `engine/licenses/cli/LICENSE`, `studio/CONTRIBUTING.md`
+**Implementation** `tools/repo/sources.cpp`, `tools/repo/sources.sh`, `provenance/import.json`, `LICENSE`, `studio/LICENSE`, `components/core/LICENSE`, `engine/licenses/cli/LICENSE`, `studio/CONTRIBUTING.md`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
 | SRC-001 | `docs/adr/0001-private-snapshots.md` | The maintainer MUST preserve the reviewed source identities. | Compare the original commit, tree and file map records against the source lock. Record any missing objects separately. | INSPECTION | `tools/repo/sources.cpp` |
 | SRC-002 | `docs/adr/0001-private-snapshots.md` | The maintainer MUST preserve each imported file's identity (Git mode, exact bytes). | Compare each reviewed tree against its corresponding manifest. Distinguish recorded integration edits from unexplained differences. Require zero unexplained differences. | ANALYSIS | `tools/repo/sources.cpp` |
-| SRC-003 | `docs/adr/0001-private-snapshots.md` | The distributor MUST preserve each component's license scope. | Inspect the distribution manifest against the two MIT notices and CLI third-party terms. Reject a blanket license covering Studio. | INSPECTION | `engine/licenses/cli/THIRD_PARTY.md` |
-| SRC-004 | `docs/adr/0001-private-snapshots.md` | The distributor MUST keep Studio private. | Inspect public package contents and access settings. Reject public exposure of Studio sources or assets. | INSPECTION | `studio/CONTRIBUTING.md` |
+| SRC-003 | `docs/adr/0013-public-mit-release.md` | The distributor MUST preserve the root MIT license and every component and third-party notice. | Inspect the repository and distribution manifests against `LICENSE`, `studio/LICENSE`, `components/core/LICENSE`, `components/core/DATA.md`, `engine/licenses/cli/LICENSE`, `engine/licenses/cli/THIRD_PARTY.md`, and `studio/apps/web/public/fonts/OFL.txt`. | INSPECTION | `engine/licenses/cli/THIRD_PARTY.md` |
+| SRC-004 | `docs/adr/0013-public-mit-release.md` | The distributor MUST exclude secrets, credentials, real CT data, model weights, and host-specific internal paths from public repository trees and packages. | Inspect public repository trees, documentation, and package contents against the exclusion list and internal-path checks. Reject exposed secrets, scan data, weights, or host-specific paths. | INSPECTION | `SECURITY.md` |
 | SRC-005 | `AGENTS.md` | IF a file contains secrets, CT data, model weights or bulk results, THEN the contributor MUST NOT commit it. | Inspect additions and staged artifacts against the exclusion list. Record findings without reproducing sensitive data. | INSPECTION | `components/core/CONTRIBUTING.md` |
 
 ## C-SRC-004 Map Studio operations

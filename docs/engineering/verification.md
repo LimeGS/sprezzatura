@@ -59,7 +59,7 @@ parent=$(mktemp -d)
 make test-packages PYTHON=python OUT="$parent/packages"
 ```
 
-Examine the [fast workflow](../../.github/workflows/ci-fast.yml) for the private runner and path selection.
+Examine the [fast workflow](../../.github/workflows/ci-fast.yml) for the GitHub-hosted runner and path selection.
 The [site workflow](../../.github/workflows/pages.yml) builds the guides and generated API. Publication has a separate gate.
 A green pilot covers its executed checks. A successful plan reports `NOT_RUN` for campaign work.
 

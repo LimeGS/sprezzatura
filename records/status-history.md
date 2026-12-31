@@ -315,10 +315,10 @@ No real scan, GPU, full disk or Studio redeploy exercised these paths.
 
 ## Tiered CI · 14 December 2026
 
-Pull requests and pushes to `main` run the [fast checks](../../.github/workflows/ci-fast.yml) on `gpu-1`.
+Pull requests and pushes to `main` run the [fast checks](../../.github/workflows/ci-fast.yml) on `self-hosted Linux runner`.
 Core and CLI suites run only when their sources change. The heavy Linux suites run nightly.
 Lean runs on its own paths. See [incremental CI](qualification.md#incremental-ci).
-Hosted runners are unavailable for this account. The fast checks have not run on `gpu-1` yet.
+Hosted runners are unavailable for this account. The fast checks have not run on `self-hosted Linux runner` yet.
 
 ## Extended two-card replay · 14 December 2026
 
@@ -418,7 +418,7 @@ This covers a stale directory listing observed in [the pilot](https://github.com
 
 ## Linux CPU replay · 14 December 2026
 
-The [preflight](https://github.com/LimeGS/sprezzatura/actions/runs/49292033234) passed on `gpu-1`.
+The [preflight](https://github.com/LimeGS/sprezzatura/actions/runs/49292033234) passed on `self-hosted Linux runner`.
 The [first Linux run](https://github.com/LimeGS/sprezzatura/actions/runs/49292737330/job/151664123838)
 matched all nine products across the three trees. Three Haswell UV hashes differed from the SkylakeX recording.
 The independent portable check passed. The [CI profile check](golden-cpu.md#private-linux-ci) keeps nine exact comparisons.

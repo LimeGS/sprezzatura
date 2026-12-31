@@ -20,6 +20,10 @@
 
 ## Handoff checklist
 
+- [ ] Followed [CONTRIBUTING.md](../CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md)
+- [ ] Confirmed contributions are submitted under the root [MIT License](../LICENSE)
 - [ ] Added user-visible changes under `Unreleased` in `CHANGELOG.md` (when applicable)
 - [ ] Updated `docs/migration/STATUS.md` and `records/state.json` (when qualification/evidence changed)
 - [ ] Kept `components/core/`, `engine/`, and `studio/` aligned with `provenance/import.json`
+
+<!-- Fork pull requests run `ci-fast` automatically on GitHub-hosted `ubuntu-latest` runners. -->

@@ -25,6 +25,9 @@ end
 docs = {}
 ARGV.each do |path|
   name = File.basename(path, ".*")
+  if path.include?("ubuntu-deps/")
+    name = "ubuntu-deps"
+  end
   abort "Duplicate workflow: #{name}" if docs.key?(name)
   stream = Psych.parse_stream(File.binread(path), filename: path)
   abort "Expected one document in #{path}" unless stream.children.size == 1
@@ -35,7 +38,7 @@ RUBY
 }
 
 shopt -s dotglob
-parse_yaml .github/workflows/*.y*ml .github/actions/runner-guard/action.yml > "$work/workflows"
+parse_yaml .github/workflows/*.y*ml .github/actions/runner-guard/action.yml .github/actions/ubuntu-deps/action.yml > "$work/workflows"
 printf 'on: push\non: pull_request\n' > "$work/duplicate.yml"
 expect 1 'Duplicate key: on' parse_yaml "$work/duplicate.yml"
 printf 'steps: [\n' > "$work/broken.yml"
@@ -54,12 +57,12 @@ reject() {
 reject '.pages.jobs.site.steps[].run |= if . then sub("make docs-ste"; "echo skipped") else "" end' 'missing make docs-ste'
 reject '.pages.jobs.site.steps[].run |= if . then sub("make docs-site"; "echo skipped") else "" end' 'missing make docs-site'
 reject '."ci-fast".jobs.fast.steps[].run |= if . then sub("make docs-browser-test"; "echo skipped") else "" end' 'missing make docs-browser-test'
-reject '."ci-fast".jobs.fast."timeout-minutes" = "16"' 'fast budget'
+reject '."ci-fast".jobs.fast."timeout-minutes" = "31"' 'fast budget'
 reject '."ci-fast".jobs.fast.steps[].run |= if . then sub("make -j4 docs-audit"; "make -j8 docs-audit") else "" end' 'missing make -j4'
 reject '."ci-fast".jobs.fast.steps[0].uses = "actions/checkout@main"' 'unpinned action'
 reject '."ci-fast".jobs.fast.steps[0].with."persist-credentials" = "true"' 'unsafe checkout'
-reject '."ci-fast".jobs.fast.if |= sub("head.repo.full_name"; "base.repo.full_name")' 'head.repo.full_name'
-reject '.migration.jobs.pilot.steps[1].with.docker = "false"' 'wrong Docker guard'
+reject '."ci-fast".jobs.fast.if = "github.event.repository.private"' 'repository.private'
+reject '.migration.jobs.preflight.steps[1].with.docker = "false"' 'wrong Docker guard'
 reject '.migration.jobs."installed-science".steps[].run |= if . then sub("ctest "; "ctest -R grid ") else "" end' 'missing'
 reject '.action.runs.steps[0].run += "\nsudo true"' 'privileged command'
 cat "$work/pins" "$work/pins" > "$work/duplicate"

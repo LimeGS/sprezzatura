@@ -61,9 +61,9 @@
 - Private Mac tunnel was absent during verification; restored the previously approved loopback SSH forward, authenticated access remains mandatory (unauthenticated HTTP 401).
 
 ## Deployment evidence
-- Deployed through `gpu-1-remoto` to `/mnt/bulk/vesuvius/winding-field-studio-20261109`; verified deployed baseline checksums before overwriting existing Python files. No active runs were present. Only API/scheduler/worker restarted; Caddy bindings/authentication and preview service were unchanged.
-- Backup: `/mnt/bulk/vesuvius/winding-field-studio-20261109/backups/coverage-20261109T180821Z.tar.gz`. Old browser assets retained; new index published after uploading its assets.
+- Deployed through `remote-linux-host` to `<studio-data-dir>`; verified deployed baseline checksums before overwriting existing Python files. No active runs were present. Only API/scheduler/worker restarted; Caddy bindings/authentication and preview service were unchanged.
+- Backup: `<studio-data-dir>/backups/coverage-20261109T180821Z.tar.gz`. Old browser assets retained; new index published after uploading its assets.
 - Live browser verified bundle `index-iiCX5XAd.js`, authenticated Simple loading, actual imported field region `8 × 9 × 10`, hidden CT ROI for that field, and switching back to Demo.
-- Server API environment has no pytest installed; no test dependencies were added to production. Instead an assert-based TestClient check used the deployed service in an isolated temporary database and verified disjoint Lasagna crops, rejection of a gap-spanning ROI, and unknown-AFV blocking. Artifact directory: `/mnt/bulk/vesuvius/winding-field-studio-20261109/tmp/coverage-selfcheck-lh9zynup`.
+- Server API environment has no pytest installed; no test dependencies were added to production. Instead an assert-based TestClient check used the deployed service in an isolated temporary database and verified disjoint Lasagna crops, rejection of a gap-spanning ROI, and unknown-AFV blocking. Artifact directory: `<studio-data-dir>/tmp/coverage-selfcheck-lh9zynup`.
 - Actual Docker image execution and CUDA/full-scroll computation remain unverified. Docker COPY-layout build was separately checked RED→GREEN without privileged Docker access.
 - Existing untracked `tmp/` artifacts preserved; no merge, push or branch cleanup performed.

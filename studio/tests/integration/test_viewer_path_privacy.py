@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from jsonschema import Draft202012Validator
@@ -27,7 +27,7 @@ def _seed_path_bearing_records(project_id: str) -> dict[str, str]:
     cache_file.parent.mkdir(parents=True, exist_ok=True)
     cache_file.write_bytes(b"cache-bytes")
 
-    expired_at = datetime.now(timezone.utc) - timedelta(days=30)
+    expired_at = datetime.now(UTC) - timedelta(days=30)
     with SessionLocal() as session:
         run = Run(
             project_id=project_id,

@@ -6,7 +6,16 @@ import type { EngineAttemptReport, EngineEvent, EngineEvents } from "../api/sche
 import { AttemptHistory, EngineProducts } from "../screens/Engine";
 import type { EngineOperation, EngineRun } from "../screens/engineHelpers";
 import { Square } from "lucide-react";
-import { Badge, Disclosure, ErrorNotice, Loading, Panel, RuntimeVerificationDisclosure, useConfirm, useProject } from "../ui";
+import {
+  Badge,
+  Disclosure,
+  ErrorNotice,
+  Loading,
+  Panel,
+  RuntimeVerificationDisclosure,
+  useConfirm,
+  useProject,
+} from "../ui";
 import { LifecycleActionBar, type LifecycleAction } from "./LifecycleActionBar";
 import { ProgressBar } from "./ui/progress";
 import { extractLatestNativeProgress, formatSpan, isNativeTerminal, nativeStatusTone } from "./nativeMonitorHelpers";

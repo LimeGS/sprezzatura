@@ -473,6 +473,96 @@ test("openRunEvents parses split SSE frames, deduplicates IDs, handles terminal 
   }
 });
 
+test("openRunEvents forwards after cursor, sets Last-Event-ID when non-zero, and batches frames per chunk", async () => {
+  const env = installBrowserEnv("http://localhost:5173/");
+  const encoder = new TextEncoder();
+
+  // 1. Default after=0 omits Last-Event-ID header.
+  let mock = stubFetch(() => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('event: terminal\ndata: {"state":"COMPLETED"}\n\n'));
+        controller.close();
+      },
+    });
+    return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      openRunEvents("p1", "r0", {
+        onEvents: () => {},
+        onTerminal: () => resolve(),
+        onError: reject,
+      });
+    });
+    assert.equal(mock.calls.length, 1);
+    assert.equal(mock.calls[0].url, "/v1/projects/p1/runs/r0/events?after=0");
+    assert.equal(new Headers(mock.calls[0].init?.headers).get("Last-Event-ID"), null);
+    mock.restore();
+
+    // 2. Non-zero after sets query param + Last-Event-ID, filters <= cursor, and batches all frames in a chunk.
+    const singleChunkWithThreeEvents = [
+      'data: {"id":42,"type":"stale","payload":{},"created_at":"2026-01-01T00:00:00Z"}\n\n',
+      'data: {"id":43,"type":"step","payload":{"k":1},"created_at":"2026-01-01T00:00:01Z"}\n\n',
+      'data: {"id":44,"type":"step","payload":{"k":2},"created_at":"2026-01-01T00:00:02Z"}\n\n',
+      'data: {"id":45,"type":"step","payload":{"k":3},"created_at":"2026-01-01T00:00:03Z"}\n\n',
+    ].join("");
+    const terminalChunkWithTrailingEvent = [
+      'data: {"id":46,"type":"step","payload":{"k":4},"created_at":"2026-01-01T00:00:04Z"}\n\n',
+      'event: terminal\ndata: {"state":"COMPLETED"}\n\n',
+    ].join("");
+
+    mock = stubFetch(() => {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode(singleChunkWithThreeEvents));
+          controller.enqueue(encoder.encode(terminalChunkWithTrailingEvent));
+          controller.close();
+        },
+      });
+      return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+    });
+
+    const batches: StreamEvent[][] = [];
+    const callOrder: string[] = [];
+    await new Promise<void>((resolve, reject) => {
+      openRunEvents(
+        "p1",
+        "r1",
+        {
+          onEvents: (batch) => {
+            batches.push(batch);
+            callOrder.push(`batch:${batch.map((e) => e.id).join(",")}`);
+          },
+          onTerminal: (state) => {
+            callOrder.push(`terminal:${state}`);
+            resolve();
+          },
+          onError: reject,
+        },
+        { after: 42 },
+      );
+    });
+
+    assert.equal(mock.calls.length, 1);
+    assert.equal(mock.calls[0].url, "/v1/projects/p1/runs/r1/events?after=42");
+    assert.equal(new Headers(mock.calls[0].init?.headers).get("Last-Event-ID"), "42");
+    assert.equal(batches.length, 2);
+    assert.deepEqual(
+      batches[0].map((e) => e.id),
+      [43, 44, 45],
+    );
+    assert.deepEqual(
+      batches[1].map((e) => e.id),
+      [46],
+    );
+    assert.deepEqual(callOrder, ["batch:43,44,45", "batch:46", "terminal:COMPLETED"]);
+  } finally {
+    mock.restore();
+    env.restore();
+  }
+});
+
 test("listResources paginates until next_cursor is null", async () => {
   const env = installBrowserEnv("http://localhost:5173/");
   let page = 0;

@@ -947,7 +947,13 @@ test("buildNativeExtractionSubmission builds run, sheets, and extract-sheet payl
         flattening: "slim",
         pitchUm: 19.2,
       }),
-    /sheet-lock/,
+    (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /enabling flattening and selecting a CT volume/i);
+      assert.match(error.message, /single W level/i);
+      assert.doesNotMatch(error.message, /sheet-lock/i);
+      return true;
+    },
   );
   assert.throws(
     () =>

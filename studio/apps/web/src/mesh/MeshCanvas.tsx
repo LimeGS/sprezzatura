@@ -61,7 +61,7 @@ export function MeshCanvas({
   report.current = onError;
   useEffect(() => {
     const element = canvas.current!;
-    const gl = element.getContext("webgl2", { antialias: true, alpha: false, preserveDrawingBuffer: true });
+    const gl = element.getContext("webgl2", { antialias: true, alpha: false, preserveDrawingBuffer: false });
     if (!gl) {
       report.current(new Error("WebGL2 is unavailable. Original mesh download remains available."));
       return;
@@ -104,6 +104,20 @@ export function MeshCanvas({
       gl.linkProgram(program);
       if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error("Mesh graphics initialization failed.");
       gl.useProgram(program);
+      const uniforms = {
+        flattened: gl.getUniformLocation(program, "flattened"),
+        angle: gl.getUniformLocation(program, "angle"),
+        fit: gl.getUniformLocation(program, "fit"),
+        pan: gl.getUniformLocation(program, "pan"),
+        zoom: gl.getUniformLocation(program, "zoom"),
+        radius: gl.getUniformLocation(program, "radius"),
+        textured: gl.getUniformLocation(program, "textured"),
+        ct: gl.getUniformLocation(program, "ct"),
+      };
+      gl.clearColor(0.035, 0.04, 0.05, 1);
+      gl.enable(gl.DEPTH_TEST);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.uniform1i(uniforms.ct, 0);
       vao = gl.createVertexArray();
       gl.bindVertexArray(vao);
       for (const [location, size, values] of [
@@ -128,6 +142,11 @@ export function MeshCanvas({
       buffers.push(index);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, index);
       gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, geometry.indices, gl.STATIC_DRAW);
+      if (gl.getError() !== gl.NO_ERROR) {
+        cleanup();
+        report.current(new Error("Mesh exceeds available GPU resources; no faces were reduced."));
+        return;
+      }
       image = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, image);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
@@ -145,7 +164,6 @@ export function MeshCanvas({
       if (geometry.flat)
         for (let i = 0; i < geometry.flat.length; i += 2)
           radiusFlat = Math.max(radiusFlat, Math.hypot(geometry.flat[i], geometry.flat[i + 1]));
-      const uniform = (name: string) => gl.getUniformLocation(program!, name);
       const draw = () => {
         frame = 0;
         if (gl.isContextLost()) return;
@@ -153,28 +171,26 @@ export function MeshCanvas({
           height = element.clientHeight;
         if (!width || !height) return;
         const dpr = Math.min(devicePixelRatio || 1, 2);
-        element.width = Math.round(width * dpr);
-        element.height = Math.round(height * dpr);
-        gl.viewport(0, 0, element.width, element.height);
-        gl.clearColor(0.035, 0.04, 0.05, 1);
+        const targetWidth = Math.round(width * dpr);
+        const targetHeight = Math.round(height * dpr);
+        if (element.width !== targetWidth || element.height !== targetHeight) {
+          element.width = targetWidth;
+          element.height = targetHeight;
+          gl.viewport(0, 0, targetWidth, targetHeight);
+        }
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-        gl.enable(gl.DEPTH_TEST);
         gl.useProgram(program);
         gl.bindVertexArray(vao);
         const isFlat = activeMode.startsWith("flat");
-        gl.uniform1i(uniform("flattened"), Number(isFlat));
-        gl.uniform2f(uniform("angle"), isFlat ? 0 : ax, isFlat ? 0 : ay);
-        gl.uniform2f(uniform("fit"), Math.min(1, height / width), Math.min(1, width / height));
-        gl.uniform2f(uniform("pan"), px, py);
-        gl.uniform1f(uniform("zoom"), zoom);
-        gl.uniform1f(uniform("radius"), Math.max(1e-10, isFlat ? radiusFlat : radius3d));
-        gl.uniform1i(uniform("textured"), Number(activeMode.endsWith("-ct") && Boolean(bitmap)));
-        gl.uniform1i(uniform("ct"), 0);
-        gl.activeTexture(gl.TEXTURE0);
+        gl.uniform1i(uniforms.flattened, Number(isFlat));
+        gl.uniform2f(uniforms.angle, isFlat ? 0 : ax, isFlat ? 0 : ay);
+        gl.uniform2f(uniforms.fit, Math.min(1, height / width), Math.min(1, width / height));
+        gl.uniform2f(uniforms.pan, px, py);
+        gl.uniform1f(uniforms.zoom, zoom);
+        gl.uniform1f(uniforms.radius, Math.max(1e-10, isFlat ? radiusFlat : radius3d));
+        gl.uniform1i(uniforms.textured, Number(activeMode.endsWith("-ct") && Boolean(bitmap)));
         gl.bindTexture(gl.TEXTURE_2D, image);
         gl.drawElements(gl.TRIANGLES, geometry.indices.length, gl.UNSIGNED_INT, 0);
-        if (gl.getError() !== gl.NO_ERROR)
-          report.current(new Error("Mesh exceeds available GPU resources; no faces were reduced."));
       };
       const schedule = () => {
         if (!frame) frame = requestAnimationFrame(draw);
@@ -203,6 +219,10 @@ export function MeshCanvas({
             gl.bindTexture(gl.TEXTURE_2D, image);
             gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
             gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, next);
+            if (gl.getError() !== gl.NO_ERROR) {
+              report.current(new Error("Mesh exceeds available GPU resources; no faces were reduced."));
+              return;
+            }
           }
           schedule();
         },

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { NAV_LABELS } from "./copy";
 
 const listeners = new Set<() => void>();
 
@@ -116,19 +117,19 @@ export function matchRoute(pathname: string): Match | null {
 export const NATIVE_REDIRECT_SCREENS = new Set<ScreenName>(["catalog", "simple", "plan", "experiments"]);
 
 const ROUTE_TITLES: Record<ScreenName, string> = {
-  simple: "WF Builder",
-  catalog: "Catalog",
-  resources: "Resources",
-  "mesh-extractor": "Mesh extractor",
-  "mesh-flattener": "Mesh flattener",
-  plan: "Plan a run",
-  engine: "C++ engine",
-  runs: "Runs",
-  run: "Run detail",
-  viewer: "Mesh viewer",
-  explorer: "Explorer",
-  experiments: "Experiments",
-  admin: "Admin & library",
+  simple: NAV_LABELS.workflowBuilder,
+  catalog: NAV_LABELS.catalog,
+  resources: NAV_LABELS.assets,
+  "mesh-extractor": NAV_LABELS.meshExtractor,
+  "mesh-flattener": NAV_LABELS.meshFlattener,
+  plan: NAV_LABELS.plan,
+  engine: NAV_LABELS.engine,
+  runs: NAV_LABELS.runs,
+  run: NAV_LABELS.runDetail,
+  viewer: NAV_LABELS.meshViewer,
+  explorer: NAV_LABELS.explorer,
+  experiments: NAV_LABELS.experiments,
+  admin: NAV_LABELS.admin,
 };
 
 export function routeTitle(
@@ -138,10 +139,10 @@ export function routeTitle(
   const match = matchRoute(pathname);
   if (!match) return "Studio";
   if (native) {
-    if (NATIVE_REDIRECT_SCREENS.has(match.screen)) return "C++ engine";
+    if (NATIVE_REDIRECT_SCREENS.has(match.screen)) return NAV_LABELS.engine;
     return ROUTE_TITLES[match.screen];
   }
-  if (view === "simple" && match.screen === "catalog") return "WF Builder";
-  if (view === "simple" && match.screen === "resources") return "Assets";
+  if (view === "simple" && match.screen === "catalog") return NAV_LABELS.workflowBuilder;
+  if (view === "simple" && match.screen === "resources") return NAV_LABELS.assets;
   return ROUTE_TITLES[match.screen];
 }

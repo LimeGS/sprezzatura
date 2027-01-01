@@ -193,10 +193,45 @@ _TILES: _Options = {
 }
 
 _SWEEPS: _Options = {
+    "schema": (
+        "`sprezzatura-native-v1`",
+        "Required",
+        "Use the native recipe schema for grid preparation and global sweeps.",
+    ),
+    "frame": (
+        "Nonblank string",
+        "Required",
+        "Name the coordinate frame shared by the grid and all inputs.",
+    ),
+    "calibration": (
+        "Nonblank string",
+        "Required",
+        "Record the scale and winding convention for the recipe receipt.",
+    ),
+    "sheet_step": (
+        "Positive raw field increment",
+        "Required",
+        "Give the calibrated field change per sheet.",
+    ),
+    "grid": (
+        "Object",
+        "Required",
+        "Declare the shape, origin and spacing of the full field grid.",
+    ),
     "grid.shape_zyx": (
         "Three integers of at least 2",
         "Required",
         "Use the full field shape. Supply explicit `grid.origin_xyz` and `grid.spacing_xyz` in µm.",
+    ),
+    "grid.origin_xyz": (
+        "Three finite values in µm",
+        "Required",
+        "Locate field index zero in physical space.",
+    ),
+    "grid.spacing_xyz": (
+        "Three positive values in µm",
+        "Required",
+        "Specify the physical distance between field nodes along each axis.",
     ),
     "solver": (
         "Schwarz controls",
@@ -527,6 +562,6 @@ VOLUME: dict[str, dict[str, tuple[str, str, str]]] = {
     "scroll prepare": _PREPARE,
     "scroll solve": _SOLVE,
     "scroll tiles": _TILES,
-    "scroll plan": _LAYOUT,
+    "scroll plan": _TILES,
     "sheets": _SHEETS,
 }

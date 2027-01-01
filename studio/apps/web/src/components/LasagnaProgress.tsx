@@ -1,5 +1,6 @@
 const channels = ["grad_mag", "nx", "ny", "cos"];
 import type { RunMonitoring } from "../api/types";
+import { Disclosure } from "../ui";
 type Progress = { total?: number; processed?: number; reads?: number; elapsed: number; done: boolean };
 
 export function LasagnaProgress({
@@ -140,8 +141,7 @@ export function LasagnaProgress({
                   : "Total not yet known"}
               </div>
               {row ? (
-                <details className="pt-1 text-muted-foreground">
-                  <summary className="cursor-pointer">Cycle details</summary>
+                <Disclosure summary="Cycle details" variant="subtle" className="pt-1 text-muted-foreground">
                   <div>
                     {row.total === undefined ? "Candidate total unknown · " : ""}
                     {remaining !== undefined ? `${remaining} remaining` : "Remaining unknown"} ·{" "}
@@ -153,7 +153,7 @@ export function LasagnaProgress({
                       : "Reads / skips pending"}
                   </div>
                   {eta !== undefined ? <div>Channel ETA ≈ {eta} min</div> : null}
-                </details>
+                </Disclosure>
               ) : null}
             </div>
           );

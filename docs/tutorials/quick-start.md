@@ -29,12 +29,14 @@ cd sprezzatura
 ## 2. Build the C++ command
 
 ```sh
-cmake -S . -B build/cpp -DCMAKE_BUILD_TYPE=Release -DWF_WORKFLOW=ON -DWF_CT=ON
+cmake -S . -B build/cpp -DCMAKE_BUILD_TYPE=Release -DWF_WORKFLOW=ON -DWF_CT=ON -DBUILD_TESTING=OFF
 cmake --build build/cpp --target sprezzatura --parallel 2
 ```
 
 The executable is `build/cpp/sprezzatura`. Use this path to select the [C++ command](native-workflow.md).
 The optional Python package installs `sprezzatura-sdk`.
+
+Passing `-DBUILD_TESTING=OFF` disables the CTest suite. The standalone C++ executable needs no Python, while running CTest on a full checkout requires Python 3. To run `ctest --test-dir build/cpp` later, install Python 3 and reconfigure with `-DBUILD_TESTING=ON`.
 
 ## 3. Reconstruct and verify a sheet
 

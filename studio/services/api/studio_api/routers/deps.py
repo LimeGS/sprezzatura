@@ -38,6 +38,10 @@ CorrelationId = Annotated[str | None, Header()]
 OptionalIdempotencyKey = Annotated[str | None, Header(alias="Idempotency-Key")]
 
 
+def include_paths(role: str) -> bool:
+    return role == "admin"
+
+
 def page_params(limit: int = 50, cursor: str | None = None) -> tuple[int, int]:
     limit = max(1, min(int(limit), 200))
     offset = 0

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from datetime import timezone
+from datetime import UTC
 
 from sqlalchemy import select
 
@@ -60,8 +60,8 @@ def measurement(result, attempt, observed_at, generations, blocks, rtol):
         or not math.isclose(relative, residual / rhs if rhs else 0, rel_tol=1e-9, abs_tol=1e-15)
     ):
         return None
-    created = attempt.created_at.replace(tzinfo=timezone.utc).timestamp()
-    ended = attempt.ended_at.replace(tzinfo=timezone.utc).timestamp()
+    created = attempt.created_at.replace(tzinfo=UTC).timestamp()
+    ended = attempt.ended_at.replace(tzinfo=UTC).timestamp()
     if number(observed_at) is None or not created <= observed_at <= ended + 60:
         return None
     return dict(

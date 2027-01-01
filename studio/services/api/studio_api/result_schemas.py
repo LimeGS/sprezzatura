@@ -114,7 +114,9 @@ PROGRESS = nullable(
         counters=mapping(NUMBER),
     )
 )
-ARCHIVE = record(id=STRING, path=STRING, sha256=SHA256, bytes=INTEGER, progress=PROGRESS, created_at=STRING)
+ARCHIVE = record(
+    id=STRING, sha256=SHA256, bytes=INTEGER, progress=PROGRESS, created_at=STRING, optional={"path": STRING}
+)
 RESTORE = record(
     id=STRING,
     archive_id=STRING,
@@ -137,7 +139,6 @@ RESTORE = record(
 ROOT = record(
     id=STRING,
     name=STRING,
-    path=STRING,
     kind=STRING,
     managed=BOOLEAN,
     read_only=BOOLEAN,
@@ -145,6 +146,7 @@ ROOT = record(
     used_bytes=INTEGER,
     free_bytes=INTEGER,
     reserved_bytes=INTEGER,
+    optional={"path": STRING},
 )
 USAGE = record(
     run_count=INTEGER, workspace_bytes=INTEGER, published_bytes=INTEGER, reserved_bytes=INTEGER, pin_count=INTEGER
@@ -160,9 +162,14 @@ RETENTION = record(
         {
             "oneOf": [
                 record(
-                    kind={"const": "workspace"}, run_id=STRING, path=STRING, bytes=INTEGER, state=STRING, reason=STRING
+                    kind={"const": "workspace"},
+                    run_id=STRING,
+                    bytes=INTEGER,
+                    state=STRING,
+                    reason=STRING,
+                    optional={"path": STRING},
                 ),
-                record(kind={"const": "cache"}, path=STRING, bytes=INTEGER, reason=STRING),
+                record(kind={"const": "cache"}, bytes=INTEGER, reason=STRING, optional={"path": STRING}),
             ]
         }
     ),

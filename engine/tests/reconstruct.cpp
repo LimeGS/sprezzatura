@@ -977,6 +977,141 @@ void test_extract_sheet_and_advanced_options(const Path& dir) {
     }
 }
 
+void test_extract_sheet_spiral_audit(const Path& dir) {
+    const std::size_t nz = 6, ny = 48, nx = 48;
+    const double cy = 0.5 * static_cast<double>(ny - 1);
+    const double cx = 0.5 * static_cast<double>(nx - 1);
+    const Path rings_ct = dir / "es_spiral_rings.npy";
+    {
+        Array rings{{nz, ny, nx}, std::vector<double>(nz * ny * nx)};
+        for (std::size_t z = 0; z < nz; ++z)
+            for (std::size_t y = 0; y < ny; ++y)
+                for (std::size_t x = 0; x < nx; ++x) {
+                    const double r = std::hypot(static_cast<double>(x) - cx, static_cast<double>(y) - cy);
+                    rings.data[(z * ny + y) * nx + x] =
+                        std::sin(2.0 * std::numbers::pi * r / 8.0) > 0.0 ? 255.0 : 0.0;
+                }
+        save_array(rings_ct, rings, "|u1");
+    }
+
+    auto make_base = [&] {
+        ReconstructOptions o;
+        o.ct = rings_ct;
+        o.voxel_um = 1.0;
+        o.z_range = {1, 5};
+        o.frame = "synthetic/es-spiral-audit";
+        o.sheet_step = 1.0;
+        o.spiral = true;
+        o.flattening = "turn-slim";
+        o.umbilicus = {{23.5, 23.5, 0.0}, {23.5, 23.5, 6.0}};
+        o.handedness = 1;
+        o.phase = 0.25;
+        o.write_npy = false;
+        o.offsets_um = {0.0};
+        o.audit = true;
+        return o;
+    };
+
+    // 1) Default single level (omitted level flags) -> products/tifxyz
+    std::int64_t default_turn = 0;
+    {
+        ReconstructOptions o = make_base();
+        RunOptions run;
+        run.output = dir / "es_spiral_single";
+        run.binary_sha256 = dummy_binary_sha();
+
+        const auto res = parse_json(reconstruct(o, run));
+        check(res.at("status").str() == "COMPLETE", "es spiral single-level status");
+        check(res.at("stages").at("audit").at("kind").str() == "spiral-quality",
+              "es spiral single-level audit kind");
+        check(fs::is_regular_file(run.output / "spiral_quality" / "SPIRAL-QUALITY.json"),
+              "es spiral single-level SPIRAL-QUALITY.json written");
+
+        const auto es_cfg = read_json(run.output / "configs" / "extract_sheet.json");
+        default_turn = static_cast<std::int64_t>(std::llround(es_cfg.at("level").number()));
+        const auto sq_cfg = read_json(run.output / "configs" / "spiral_quality.json");
+        const auto& turns = sq_cfg.at("turns").array();
+        check(turns.size() == 1, "es spiral single-level turns count");
+        check(turns[0].at("turn").integer() == default_turn, "es spiral single-level turn key");
+        check(turns[0].at("tifxyz").str() == (run.output / "products" / "tifxyz").string(),
+              "es spiral single-level tifxyz path");
+        const auto sq_rep = read_json(run.output / "spiral_quality" / "SPIRAL-QUALITY.json");
+        check(sq_rep.at("per_turn").array().size() == 1 &&
+                  sq_rep.at("per_turn").array()[0].at("turn").integer() == default_turn,
+              "es spiral single-level SPIRAL-QUALITY per_turn");
+
+        // Idempotent replay reuses SPIRAL-QUALITY.json.
+        const auto replay = parse_json(reconstruct(o, run));
+        check(replay.at("status").str() == "COMPLETE", "es spiral single-level replay");
+    }
+
+    // 2) Explicit --levels -> products/sheet-XXXX/tifxyz
+    {
+        ReconstructOptions o = make_base();
+        o.levels = {static_cast<double>(default_turn - 1), static_cast<double>(default_turn)};
+        RunOptions run;
+        run.output = dir / "es_spiral_levels";
+        run.binary_sha256 = dummy_binary_sha();
+
+        const auto res = parse_json(reconstruct(o, run));
+        check(res.at("status").str() == "COMPLETE", "es spiral levels status");
+        check(res.at("stages").at("audit").at("kind").str() == "spiral-quality",
+              "es spiral levels audit kind");
+        check(fs::is_regular_file(run.output / "spiral_quality" / "SPIRAL-QUALITY.json"),
+              "es spiral levels SPIRAL-QUALITY.json written");
+
+        const auto sq_cfg = read_json(run.output / "configs" / "spiral_quality.json");
+        const auto& turns = sq_cfg.at("turns").array();
+        check(turns.size() == 2, "es spiral levels turns count");
+        check(turns[0].at("turn").integer() == default_turn - 1, "es spiral levels turn[0]");
+        check(turns[0].at("tifxyz").str() ==
+                  (run.output / "products" / "sheet-0000" / "tifxyz").string(),
+              "es spiral levels tifxyz[0]");
+        check(turns[1].at("turn").integer() == default_turn, "es spiral levels turn[1]");
+        check(turns[1].at("tifxyz").str() ==
+                  (run.output / "products" / "sheet-0001" / "tifxyz").string(),
+              "es spiral levels tifxyz[1]");
+        const auto sq_rep = read_json(run.output / "spiral_quality" / "SPIRAL-QUALITY.json");
+        check(sq_rep.at("per_turn").array().size() == 2 &&
+                  sq_rep.at("per_turn").array()[0].at("turn").integer() == default_turn - 1 &&
+                  sq_rep.at("per_turn").array()[1].at("turn").integer() == default_turn,
+              "es spiral levels SPIRAL-QUALITY per_turn");
+    }
+
+    // 3) --level-range -> expanded integer turns under products/sheet-XXXX/tifxyz
+    {
+        ReconstructOptions o = make_base();
+        o.level_range = {default_turn - 1, default_turn};
+        RunOptions run;
+        run.output = dir / "es_spiral_level_range";
+        run.binary_sha256 = dummy_binary_sha();
+
+        const auto res = parse_json(reconstruct(o, run));
+        check(res.at("status").str() == "COMPLETE", "es spiral level_range status");
+        check(res.at("stages").at("audit").at("kind").str() == "spiral-quality",
+              "es spiral level_range audit kind");
+        check(fs::is_regular_file(run.output / "spiral_quality" / "SPIRAL-QUALITY.json"),
+              "es spiral level_range SPIRAL-QUALITY.json written");
+
+        const auto sq_cfg = read_json(run.output / "configs" / "spiral_quality.json");
+        const auto& turns = sq_cfg.at("turns").array();
+        check(turns.size() == 2, "es spiral level_range turns count");
+        check(turns[0].at("turn").integer() == default_turn - 1, "es spiral level_range turn[0]");
+        check(turns[0].at("tifxyz").str() ==
+                  (run.output / "products" / "sheet-0000" / "tifxyz").string(),
+              "es spiral level_range tifxyz[0]");
+        check(turns[1].at("turn").integer() == default_turn, "es spiral level_range turn[1]");
+        check(turns[1].at("tifxyz").str() ==
+                  (run.output / "products" / "sheet-0001" / "tifxyz").string(),
+              "es spiral level_range tifxyz[1]");
+        const auto sq_rep = read_json(run.output / "spiral_quality" / "SPIRAL-QUALITY.json");
+        check(sq_rep.at("per_turn").array().size() == 2 &&
+                  sq_rep.at("per_turn").array()[0].at("turn").integer() == default_turn - 1 &&
+                  sq_rep.at("per_turn").array()[1].at("turn").integer() == default_turn,
+              "es spiral level_range SPIRAL-QUALITY per_turn");
+    }
+}
+
 void test_nn_pipeline(const Path& cli, const Path& worker) {
     using namespace inference;
     Workspace ws;
@@ -1159,6 +1294,7 @@ int main(int argc, char** argv) try {
     test_spiral_slice(tmp.path);
     test_sheet_lock_fibre_slim(tmp.path);
     test_extract_sheet_and_advanced_options(tmp.path);
+    test_extract_sheet_spiral_audit(tmp.path);
     return 0;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

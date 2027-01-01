@@ -445,7 +445,9 @@ export function AdminScreen() {
                     {root.read_only ? <Badge tone="warn">read-only</Badge> : null}
                     <span className="ml-auto text-sm text-muted-foreground">{formatBytes(root.free_bytes)} free</span>
                   </div>
-                  <p className="mt-2 break-all font-mono text-xs leading-5 text-muted-foreground">{root.path}</p>
+                  {root.path ? (
+                    <p className="mt-2 break-all font-mono text-xs leading-5 text-muted-foreground">{root.path}</p>
+                  ) : null}
                 </div>
               ))}
             </div>
@@ -516,9 +518,9 @@ export function AdminScreen() {
           {preview ? (
             <div className="mt-4 space-y-3 text-sm">
               {preview.candidates.length ? (
-                preview.candidates.map((candidate) => (
+                preview.candidates.map((candidate, index) => (
                   <div
-                    key={candidate.path}
+                    key={candidate.path ?? `${candidate.kind}:${candidate.run_id ?? index}`}
                     className="flex flex-wrap items-center gap-3 rounded-lg border border-border p-3"
                   >
                     <Badge tone="warn">{candidate.kind}</Badge>
@@ -629,7 +631,7 @@ export function AdminScreen() {
                 {archives.data.archives.map((archive) => (
                   <TableRow key={archive.id}>
                     <TableCell className="max-w-72 whitespace-normal break-all font-mono text-sm text-stone-300">
-                      {archive.path}
+                      {archive.path ?? archive.id}
                     </TableCell>
                     <TableCell
                       className="max-w-40 truncate font-mono text-xs text-muted-foreground"

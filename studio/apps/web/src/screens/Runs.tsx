@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
 import type { Run } from "../api/types";
@@ -81,15 +81,72 @@ export function ActiveRuns() {
   );
 }
 
+function mergeRunsById(primary: Run[], extra: Run[]): Run[] {
+  if (!extra.length) return primary;
+  const seen = new Set(primary.map((run) => run.id));
+  const merged = [...primary];
+  for (const run of extra) {
+    if (!seen.has(run.id)) {
+      seen.add(run.id);
+      merged.push(run);
+    }
+  }
+  return merged;
+}
+
 /** Compact run list beside a run's monitor: in flight and failed first, then recent. */
 export function RunsRail({ currentId }: { currentId: string }) {
+  const { project } = useProject();
   const native = isNativeEngine();
   const runs = useRecentRuns();
-  const rows = runs.data?.runs ?? [];
+  const [extraRuns, setExtraRuns] = useState<Run[]>([]);
+  const [extraNextCursor, setExtraNextCursor] = useState<string | null | undefined>(undefined);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState<unknown>(null);
+  const loadToken = useRef(0);
+
+  useEffect(() => {
+    loadToken.current += 1;
+    setExtraRuns([]);
+    setExtraNextCursor(undefined);
+    setLoadingMore(false);
+    setLoadMoreError(null);
+  }, [project.id]);
+
+  const rows = useMemo(() => mergeRunsById(runs.data?.runs ?? [], extraRuns), [runs.data?.runs, extraRuns]);
+  const nextCursor = extraNextCursor !== undefined ? extraNextCursor : (runs.data?.next_cursor ?? null);
+
+  const loadMore = async () => {
+    if (!nextCursor || loadingMore) return;
+    const token = loadToken.current;
+    setLoadingMore(true);
+    setLoadMoreError(null);
+    try {
+      const page = await api<{ runs: Run[]; total: number; next_cursor: string | null }>(
+        "list_runs_v1_projects__project_id__runs_get",
+        {
+          path: { project_id: project.id },
+          query: { limit: 100, cursor: nextCursor },
+        },
+      );
+      if (loadToken.current !== token) return;
+      setExtraRuns((prev) => mergeRunsById(prev, page.runs));
+      setExtraNextCursor(page.next_cursor);
+    } catch (reason) {
+      if (loadToken.current === token) setLoadMoreError(reason);
+    } finally {
+      if (loadToken.current === token) setLoadingMore(false);
+    }
+  };
+
+  const recentLimit = 8 + extraRuns.length;
   const groups: Array<[string, Run[]]> = [
     ["In flight", rows.filter((run) => !isTerminalRunState(run.state))],
     ["Needs attention", rows.filter((run) => ATTENTION.includes(run.state))],
-    ["Recent", rows.filter((run) => isTerminalRunState(run.state) && !ATTENTION.includes(run.state)).slice(0, 8)],
+    [
+      "Recent",
+      rows.filter((run) => isTerminalRunState(run.state) && !ATTENTION.includes(run.state)).slice(0, recentLimit),
+    ],
   ];
   return (
     <nav aria-label="Run list" className="space-y-4 rounded-xl border border-border bg-card/60 p-4">
@@ -100,6 +157,7 @@ export function RunsRail({ currentId }: { currentId: string }) {
         </Link>
       </div>
       {runs.error ? <ErrorNotice error={runs.error} onRetry={() => void runs.refetch()} /> : null}
+      {loadMoreError ? <ErrorNotice error={loadMoreError} onRetry={() => void loadMore()} /> : null}
       {groups.map(([label, items]) =>
         items.length ? (
           <div key={label}>
@@ -125,6 +183,11 @@ export function RunsRail({ currentId }: { currentId: string }) {
           </div>
         ) : null,
       )}
+      {nextCursor ? (
+        <Button size="sm" variant="subtle" className="w-full" disabled={loadingMore} onClick={() => void loadMore()}>
+          {loadingMore ? "Loading more…" : "Load more"}
+        </Button>
+      ) : null}
       <Link to="/runs" className="block text-xs text-muted-foreground underline">
         Full table with filters
       </Link>
@@ -138,6 +201,19 @@ export function RunsScreen({ embedded = false }: { embedded?: boolean }) {
   const native = isNativeEngine();
   const [state, setState] = useState("");
   const [search, setSearch] = useState("");
+  const [extraRuns, setExtraRuns] = useState<Run[]>([]);
+  const [extraNextCursor, setExtraNextCursor] = useState<string | null | undefined>(undefined);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState<unknown>(null);
+  const loadToken = useRef(0);
+
+  useEffect(() => {
+    loadToken.current += 1;
+    setExtraRuns([]);
+    setExtraNextCursor(undefined);
+    setLoadingMore(false);
+    setLoadMoreError(null);
+  }, [project.id, state, search]);
 
   const runs = useQuery({
     queryKey: ["runs", project.id, state, search],
@@ -149,9 +225,33 @@ export function RunsScreen({ embedded = false }: { embedded?: boolean }) {
     refetchInterval: 4_000,
   });
 
-  const rows = runs.data?.runs ?? [];
+  const rows = useMemo(() => mergeRunsById(runs.data?.runs ?? [], extraRuns), [runs.data?.runs, extraRuns]);
+  const nextCursor = extraNextCursor !== undefined ? extraNextCursor : (runs.data?.next_cursor ?? null);
   const active = rows.filter((run) => !isTerminalRunState(run.state)).length;
   const needsAttention = rows.filter((run) => ATTENTION.includes(run.state)).length;
+
+  const loadMore = async () => {
+    if (!nextCursor || loadingMore) return;
+    const token = loadToken.current;
+    setLoadingMore(true);
+    setLoadMoreError(null);
+    try {
+      const page = await api<{ runs: Run[]; total: number; next_cursor: string | null }>(
+        "list_runs_v1_projects__project_id__runs_get",
+        {
+          path: { project_id: project.id },
+          query: { state: state || undefined, q: search || undefined, limit: 100, cursor: nextCursor },
+        },
+      );
+      if (loadToken.current !== token) return;
+      setExtraRuns((prev) => mergeRunsById(prev, page.runs));
+      setExtraNextCursor(page.next_cursor);
+    } catch (reason) {
+      if (loadToken.current === token) setLoadMoreError(reason);
+    } finally {
+      if (loadToken.current === token) setLoadingMore(false);
+    }
+  };
 
   return (
     <div className={embedded ? "space-y-6" : "space-y-6 pt-3"}>
@@ -183,13 +283,13 @@ export function RunsScreen({ embedded = false }: { embedded?: boolean }) {
         <Stat
           label="In flight"
           value={active}
-          detail={runs.data?.next_cursor ? "In loaded results only" : "Queued, dispatched, or running"}
+          detail={nextCursor ? "In loaded results only" : "Queued, dispatched, or running"}
           icon={<Play />}
         />
         <Stat
           label="Needs attention"
           value={needsAttention}
-          detail={runs.data?.next_cursor ? "In loaded results only" : "Failed, missing receipt, or reconciliation"}
+          detail={nextCursor ? "In loaded results only" : "Failed, missing receipt, or reconciliation"}
           icon={<TriangleAlert />}
         />
       </div>
@@ -214,7 +314,15 @@ export function RunsScreen({ embedded = false }: { embedded?: boolean }) {
             className="pl-10"
           />
         </div>
-        <Button onClick={() => void runs.refetch()}>
+        <Button
+          onClick={() => {
+            loadToken.current += 1;
+            setExtraRuns([]);
+            setExtraNextCursor(undefined);
+            setLoadMoreError(null);
+            void runs.refetch();
+          }}
+        >
           <RefreshCw />
           Refresh
         </Button>
@@ -304,9 +412,21 @@ export function RunsScreen({ embedded = false }: { embedded?: boolean }) {
               ))}
             </TableBody>
           </Table>
-          <p className="border-t border-border px-5 py-4 text-xs text-muted-foreground">
-            Showing {rows.length} of {runs.data?.total ?? rows.length} runs
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-5 py-4">
+            <p className="text-xs text-muted-foreground">
+              Showing {rows.length} of {runs.data?.total ?? rows.length} runs
+            </p>
+            {nextCursor ? (
+              <Button size="sm" variant="subtle" disabled={loadingMore} onClick={() => void loadMore()}>
+                {loadingMore ? "Loading more…" : "Load more"}
+              </Button>
+            ) : null}
+          </div>
+          {loadMoreError ? (
+            <div className="border-t border-border px-5 py-3">
+              <ErrorNotice error={loadMoreError} onRetry={() => void loadMore()} />
+            </div>
+          ) : null}
         </div>
       ) : null}
     </div>

@@ -855,6 +855,8 @@ test("nativeMonitorHelpers extracts progress, ETA, tones, terminal flags, and sp
   assert.equal(nativeStatusTone("SUCCEEDED"), "good");
   assert.equal(nativeStatusTone("RUNNING"), "info");
   assert.equal(nativeStatusTone("PAUSED"), "warn");
+  assert.equal(nativeStatusTone("STOPPED"), "warn");
+  assert.equal(nativeStatusTone("CANCELLED"), "warn");
   assert.equal(nativeStatusTone("FAILED"), "bad");
   assert.equal(nativeStatusTone("UNKNOWN"), "neutral");
 

@@ -997,3 +997,77 @@ test("NativeRunsScreen and filterNativeRuns render loading, populated, paginated
     env.restore();
   }
 });
+
+test("AttemptHistory renders flat tabs, active attempt highlight, structured report summary, bidirectional pagination, auto-follow, and log download", async () => {
+  const env = installBrowserEnv("http://localhost:5173/engine?run=r1");
+  const baseRun = {
+    run_id: "r1",
+    attempt_id: "a2",
+    operation: "run",
+    command: "run",
+    status: "RUNNING",
+    binary_sha256: "b".repeat(64),
+    products: {},
+    submitted_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:05:00Z",
+  };
+  const qc = makeQueryClient();
+  qc.setQueryData(["engine-attempts", "proj-1", "r1", "a2", null], {
+    attempts: [
+      { attempt_id: "a2", command: "run", submitted_at: "2026-01-01T00:00:00Z" },
+      { attempt_id: "a1", command: "run", submitted_at: "2025-12-31T23:00:00Z" },
+    ],
+    next_cursor: null,
+  });
+  qc.setQueryData(["engine-events", "proj-1", "r1", "a2", 0], {
+    status: "RUNNING",
+    terminal: false,
+    events: [{ seq: 1, event: "progress", ts: "12:00:01", stage: "field", level: "INFO", done: 2, total: 4 }],
+    next_cursor: 10,
+  });
+  qc.setQueryData(["engine-logs", "proj-1", "r1", "a2", 0, "", "", "", false], {
+    status: "RUNNING",
+    terminal: false,
+    logs: [{ seq: 1, ts: "12:00:00", level: "INFO", component: "solver", message: "step ok" }],
+    next_cursor: 10,
+  });
+  qc.setQueryData(["engine-report", "proj-1", "r1", "a2"], {
+    terminal: true,
+    elapsed_s: 42.5,
+    stages: ["prepare", "field"],
+    counts_by_level: { INFO: 12, WARN: 1 },
+    warnings: ["high residual on block 3"],
+    errors: ["block 4 diverged"],
+  });
+
+  try {
+    // Active attempt uses aria-pressed="true", flat tabs use role="tablist" with no outer <details>
+    const eventsHtml = renderWithQuery(<AttemptHistory project="proj-1" run={baseRun} initialView="events" />, qc);
+    assert.ok(eventsHtml.includes('role="tablist"'));
+    assert.ok(eventsHtml.includes('aria-selected="true"'));
+    assert.ok(eventsHtml.includes('aria-pressed="true"'));
+    assert.ok(eventsHtml.includes("Previous"));
+    assert.ok(eventsHtml.includes("Next events"));
+    assert.ok(eventsHtml.includes("Follow output"));
+    assert.ok(!eventsHtml.startsWith("<details"));
+
+    // Logs view exposes Download logs, Follow output, Previous, and Next logs
+    const logsHtml = renderWithQuery(<AttemptHistory project="proj-1" run={baseRun} initialView="logs" />, qc);
+    assert.ok(logsHtml.includes("Download logs"));
+    assert.ok(logsHtml.includes("Follow output"));
+    assert.ok(logsHtml.includes("Previous"));
+    assert.ok(logsHtml.includes("Next logs"));
+
+    // Structured report summary renders stages, level counts, warnings, errors, and expandable raw JSON
+    const reportHtml = renderWithQuery(<AttemptHistory project="proj-1" run={baseRun} initialView="report" />, qc);
+    assert.ok(reportHtml.includes("Elapsed"));
+    assert.ok(reportHtml.includes("prepare"));
+    assert.ok(reportHtml.includes("field"));
+    assert.ok(reportHtml.includes("INFO: 12"));
+    assert.ok(reportHtml.includes("high residual on block 3"));
+    assert.ok(reportHtml.includes("block 4 diverged"));
+    assert.ok(reportHtml.includes("Raw report JSON"));
+  } finally {
+    env.restore();
+  }
+});

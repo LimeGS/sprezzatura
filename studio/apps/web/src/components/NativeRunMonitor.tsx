@@ -5,9 +5,12 @@ import { newIdempotencyKey } from "../api/idempotency";
 import type { EngineAttemptReport, EngineEvent, EngineEvents } from "../api/schema";
 import { AttemptHistory, EngineProducts } from "../screens/Engine";
 import type { EngineOperation, EngineRun } from "../screens/engineHelpers";
-import { Badge, Button, ErrorNotice, Loading, Panel, useProject } from "../ui";
+import { Badge, ErrorNotice, Loading, Panel, useProject } from "../ui";
+import { LifecycleActionBar, type LifecycleAction } from "./LifecycleActionBar";
 import { ProgressBar } from "./ui/progress";
 import { extractLatestNativeProgress, formatSpan, isNativeTerminal, nativeStatusTone } from "./nativeMonitorHelpers";
+
+type NativeLifecycleAction = "stop" | "resume" | "verify";
 
 export function NativeRunMonitor({
   projectId,
@@ -21,7 +24,7 @@ export function NativeRunMonitor({
   actions?: ReactNode;
 }) {
   const path = { project_id: projectId, run_id: runId };
-  const stopKey = useRef<{ attempt: string; key: string } | null>(null);
+  const actionKeys = useRef<Partial<Record<NativeLifecycleAction, { attempt: string; key: string }>>>({});
   const { role } = useProject();
   const canOperate = role === "operator" || role === "admin";
   const [eventCursor, setEventCursor] = useState(0);
@@ -89,20 +92,20 @@ export function NativeRunMonitor({
     }
   }, [events.data, eventCursor]);
 
-  const stop = useMutation({
-    mutationFn: () => {
+  const continueRun = useMutation({
+    mutationFn: (action: NativeLifecycleAction) => {
       if (!data) throw new Error("Run metadata is unavailable.");
-      if (stopKey.current?.attempt !== data.attempt_id) {
-        stopKey.current = { attempt: data.attempt_id, key: newIdempotencyKey() };
-      }
+      const existing = actionKeys.current[action];
+      const key = existing?.attempt === data.attempt_id ? existing.key : newIdempotencyKey();
+      actionKeys.current[action] = { attempt: data.attempt_id, key };
       return api<EngineRun>("continue_engine_run_v1_projects__project_id__engine_runs__run_id__post", {
         path,
-        headers: { "Idempotency-Key": stopKey.current.key },
-        body: { action: "stop", expected_attempt_id: data.attempt_id },
+        headers: { "Idempotency-Key": key },
+        body: action === "stop" ? { action: "stop", expected_attempt_id: data.attempt_id } : { action },
       });
     },
-    onSuccess: async () => {
-      stopKey.current = null;
+    onSuccess: async (_result, action) => {
+      delete actionKeys.current[action];
       await run.refetch();
     },
   });
@@ -116,12 +119,52 @@ export function NativeRunMonitor({
     canOperate &&
     Boolean(selectedOp?.resume) &&
     Boolean(data && ["QUEUED", "RUNNING"].includes(data.status) && !data.command.endsWith("verify"));
+  const canResume = canOperate && Boolean(data?.manifest_sha256 && selectedOp?.resume);
+  const canVerify = canResume && Boolean(selectedOp?.verify);
+
+  const lifecycleActions: LifecycleAction[] = [];
+  if (canStop) {
+    lifecycleActions.push({
+      id: "stop",
+      label: "Request stop",
+      variant: "subtle",
+      className:
+        "border border-red-500/70 bg-transparent text-red-400 hover:bg-red-500/10 dark:border-red-500/70 dark:bg-transparent dark:text-red-400 dark:hover:bg-red-500/10",
+      disabled: continueRun.isPending,
+      onSelect: () => continueRun.mutate("stop"),
+    });
+  }
+  if (canResume) {
+    lifecycleActions.push({
+      id: "resume",
+      label: "Resume",
+      variant: "primary",
+      disabled: continueRun.isPending,
+      onSelect: () => continueRun.mutate("resume"),
+    });
+  }
+  if (canVerify) {
+    lifecycleActions.push({
+      id: "verify",
+      label: "Verify",
+      variant: "subtle",
+      disabled: continueRun.isPending,
+      onSelect: () => continueRun.mutate("verify"),
+    });
+  }
 
   return (
     <Panel title={title} actions={actions}>
       {run.isPending ? <Loading label="Loading native run status" /> : null}
       {run.error ? <ErrorNotice error={run.error} onRetry={() => void run.refetch()} /> : null}
-      {stop.error ? <ErrorNotice error={stop.error} onRetry={() => stop.mutate()} /> : null}
+      {continueRun.error ? (
+        <ErrorNotice
+          error={continueRun.error}
+          onRetry={() => {
+            if (continueRun.variables) continueRun.mutate(continueRun.variables);
+          }}
+        />
+      ) : null}
       {data ? (
         <div className="space-y-4">
           {report.error ? <ErrorNotice error={report.error} onRetry={() => void report.refetch()} /> : null}
@@ -138,11 +181,7 @@ export function NativeRunMonitor({
               {warningsCount > 0 ? <Badge tone="warn">{warningsCount} warnings</Badge> : null}
               {errorsCount > 0 ? <Badge tone="bad">{errorsCount} errors</Badge> : null}
             </div>
-            {canStop ? (
-              <Button size="sm" disabled={stop.isPending} onClick={() => stop.mutate()}>
-                Request stop
-              </Button>
-            ) : null}
+            {lifecycleActions.length > 0 ? <LifecycleActionBar primaryActions={lifecycleActions} /> : null}
           </div>
 
           <div className="space-y-1 break-all font-mono text-xs text-muted-foreground">

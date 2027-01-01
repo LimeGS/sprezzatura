@@ -108,3 +108,4 @@ The [event reader](../../engine/src/workflow/events.cpp) also accepts `WARNING`,
 
 See [the remote client](../../apps/native/remote.cpp) and [worker verification](native-worker.md).
 The supervisor owns the queue policy. Never place credentials in a recipe or notebook.
+For Studio API, scheduler, worker, preview, and adapter settings, see [Studio environment variables](../../studio/docs/ENVIRONMENT.md).

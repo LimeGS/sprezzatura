@@ -22,13 +22,11 @@ containers and `start` refuses without both images:
 
 - `WINDING_FIELD_CLI_IMAGE` (or `STUDIO_WORKER_CONTAINER_IMAGE`): the pinned CLI
   image; the worker runs every CLI job as `docker run <image> <cli args>`.
-- `STUDIO_SCIENCE_IMAGE`: the Studio image built `FROM` that CLI image
-  (`deploy/Dockerfile`); the `preview` process is this science service, started
-  with `docker run --network host` and a read-only, same-path view of
-  `STUDIO_DATA_ROOT`, `STUDIO_IMPORT_ROOTS` and `STUDIO_SCIENCE_MOUNTS`. Set
-  `STUDIO_SCIENCE_GPUS` (default `all`) so its torch/CUDA probe sees the GPUs. Open http://127.0.0.1:8000 after
-startup; when `STUDIO_WEB_ROOT` is set, the API also serves the built UI and its
-client-side routes. Missing frontend builds fail clearly. Preview remains internal.
+- `studio-preview`: the science service that inspects geometry, coverage, tiles,
+  and runtime probes with read-only access to `STUDIO_DATA_ROOT` and any extra
+  comma-separated paths in `STUDIO_PREVIEW_ROOTS`. Open http://127.0.0.1:8000 after
+  startup; when `STUDIO_WEB_ROOT` is set, the API also serves the built UI and its
+  client-side routes. Missing frontend builds fail clearly. Preview remains internal.
 
 Host processes write logs and owned process-group records to `<STUDIO_DATA_ROOT>/dev/`
 (default `studio-data/dev/`):
@@ -50,37 +48,28 @@ Compose; they are not the native installer lifecycle. Use them knowingly for E2E
 
 ## Configuration
 
-All backend settings use the `STUDIO_` prefix. Defaults are safe for a
-single-user local stack only.
+All Studio backend settings use the `STUDIO_` prefix. Defaults are safe for a
+single-user local stack only. See [ENVIRONMENT.md](ENVIRONMENT.md) for the
+complete, CI-verified reference of every API, scheduler, worker, preview, and
+adapter variable with its exact type and default.
 
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `STUDIO_ENV` | `dev` | `production` enables strict configuration checks |
-| `STUDIO_DATA_ROOT` | `./studio-data` | managed roots, workspaces, published, cache, scratch |
-| `STUDIO_WEB_ROOT` | unset | serve a built frontend directory; native installer sets `apps/web/dist` |
-| `STUDIO_CONTRACT_PATH` | source-layout path | frozen snapshot; installer/image sets an explicit absolute path |
-| `STUDIO_DATABASE_URL` | `sqlite:///./studio-data/studio.db` | SQLAlchemy URL; PostgreSQL in deployment |
-| `STUDIO_AUTH_MODE` | `dev` | `dev` header auth or `oidc` bearer/JWKS |
-| `STUDIO_DEV_USER` | `dev` | identity used by dev header auth |
-| `STUDIO_DEV_ADMIN` | `1` | dev identity is a deployment admin |
-| `STUDIO_OIDC_ISSUER` / `_AUDIENCE` / `_JWKS_URL` | — | required for OIDC |
-| `STUDIO_OIDC_ADMIN_GROUP` | — | group that grants deployment admin |
-| `STUDIO_REQUIRE_HTTPS` | `0` | required in production |
-| `STUDIO_WORKER_TOKEN` | dev value | bootstrap token for worker registration |
-| `STUDIO_PREVIEW_TOKEN` | dev value | API-to-preview token |
-| `STUDIO_PREVIEW_URL` | `http://127.0.0.1:8010` | preview service base URL |
-| `STUDIO_IMPORT_ROOTS` | `managed-data,incoming` | where `register` imports may point |
-| `STUDIO_IMPORT_AUTHORIZATION_ROOT` | unset (off) | dataset disk inside which operators may authorize read-only folders |
-| `STUDIO_MCP_ALLOWED_HOSTS` / `_ORIGINS` | loopback / none | MCP transport trust lists ([MCP access](MCP.md)) |
-| `STUDIO_ALLOW_REMOTE_IMPORTS` | `0` | enable remote import |
-| `STUDIO_REMOTE_IMPORT_ALLOWLIST` | empty | host allowlist for remote imports |
-| `STUDIO_RUN_HEARTBEAT_SECONDS` | `5` | worker heartbeat cadence |
-| `STUDIO_RUN_STALE_SECONDS` | `60` | attempt staleness cutoff |
-| `STUDIO_STOP_GRACE_SECONDS` | `120` | cooperative stop window |
-| `STUDIO_KILL_AFTER_SECONDS` | `30` | grace before force kill |
-| `STUDIO_PLAN_TTL_SECONDS` | `900` | plan validity before dispatch |
-| `STUDIO_RETENTION_GRACE_DAYS` | `30` | default retention grace |
-| `STUDIO_MAX_UPLOAD_BYTES` / `_MAX_IMPORT_BYTES` | 8/64 GiB | ingest limits |
+Key groups:
+
+- **API and storage:** `STUDIO_ENV`, `STUDIO_BIND_HOST`, `STUDIO_API_PORT`,
+  `STUDIO_DATABASE_URL`, `STUDIO_DATA_ROOT`, `STUDIO_MANAGED_ROOTS`,
+  `STUDIO_IMPORT_ROOTS`, `STUDIO_IMPORT_AUTHORIZATION_ROOT`, `STUDIO_WEB_ROOT`,
+  `STUDIO_CORS_ORIGINS`, `STUDIO_LOG_LEVEL`, and `STUDIO_OFFLINE`.
+- **Native mode and readiness:** `STUDIO_NATIVE_ONLY` (default `True`, required
+  in production) and `STUDIO_ENGINE_SHA256` (required for native `/readyz` to
+  return `200`), plus optional plugin digests (`STUDIO_ENGINE_CUDA_SHA256`,
+  `STUDIO_ENGINE_SURFACE_CUDA_SHA256`, `STUDIO_ENGINE_CUDSS_SHA256`,
+  `STUDIO_ENGINE_PROVIDER_SHA256`).
+- **Authentication and transport:** `STUDIO_AUTH_MODE`, `STUDIO_OIDC_*`,
+  `STUDIO_REQUIRE_HTTPS`, `STUDIO_WORKER_TOKEN`, `STUDIO_PREVIEW_TOKEN`,
+  `STUDIO_MCP_ALLOWED_HOSTS`, and `STUDIO_MCP_ALLOWED_ORIGINS` ([MCP access](MCP.md)).
+- **Preview (science) service:** `STUDIO_PREVIEW_URL`, `STUDIO_PREVIEW_HOST`,
+  `STUDIO_PREVIEW_PORT`, `STUDIO_PREVIEW_ROOTS` (extra read-only mounts), and
+  `STUDIO_CLI_IMAGE`.
 
 ### Science boundary
 
@@ -93,16 +82,18 @@ served by `studio-preview` in the Studio image). The API calls it over HTTP with
 fails if the API imports scientific code again. An unreachable service is a
 `503 SCIENCE_SERVICE_UNAVAILABLE`, never a host fallback.
 
-Worker container settings:
+Worker container settings (see [ENVIRONMENT.md](ENVIRONMENT.md#worker-service-studio-worker)
+for all defaults and worker polling options):
 
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `STUDIO_WORKER_CONTAINER_IMAGE` | — (required) | pinned CLI image; production requires `@sha256:` |
-| `STUDIO_WORKER_CONTAINER_MOUNTS` | none | extra same-path binds `path[:ro\|rw]` |
-| `STUDIO_WORKER_CONTAINER_GPUS` | `all` (compose, `local_stack.sh`) | value for `--gpus`; Studio always runs CUDA |
-| `STUDIO_WORKER_CONTAINER_USER` | `1000:1000` | uid:gid of job containers |
-| `STUDIO_WORKER_CONTAINER_MEMORY` / `_MEMORY_SWAP` | no limit | Docker `--memory` / `--memory-swap` for each job, e.g. `21g` / `64g` |
-| `STUDIO_WORKER_CONTAINER_NETWORK` | `none` | job network |
+- `STUDIO_WORKER_CONTAINER_IMAGE`: pinned CLI image. `STUDIO_ENV=production`
+  requires an `@sha256:` digest.
+- `STUDIO_WORKER_CONTAINER_NETWORK`: native jobs always force `--network none`.
+  Non-native jobs fall back to `host` when unset.
+- `STUDIO_WORKER_CONTAINER_GPUS`: unset by default. The launcher passes `--gpus`
+  to Docker on non-native jobs only when this variable has a value.
+- `STUDIO_WORKER_CONTAINER_USER` (default `1000:1000`),
+  `STUDIO_WORKER_CONTAINER_MOUNTS`, `STUDIO_WORKER_CONTAINER_MEMORY`, and
+  `STUDIO_WORKER_CONTAINER_MEMORY_SWAP`.
 
 Each attempt also mounts its workspace and output read-write, and
 `WINDING_CT_ROOTS` and absolute argument paths read-only.
@@ -247,8 +238,11 @@ Published Compose ports stay on loopback; use a reviewed proxy instead of weaken
 local authentication or binding insecure development services to a network.
 
 Production settings refuse to start unless `STUDIO_ENV=production`,
-`STUDIO_AUTH_MODE=oidc`, issuer/audience, `STUDIO_REQUIRE_HTTPS=1` and
-separate worker and preview tokens of at least 24 characters are set.
+`STUDIO_NATIVE_ONLY=1` (enabled), `STUDIO_AUTH_MODE=oidc`, issuer/audience,
+`STUDIO_REQUIRE_HTTPS=1` and separate worker and preview tokens of at least
+24 characters are set. In native mode, `/readyz` returns `200` only when
+`STUDIO_ENGINE_SHA256` matches the running native engine and the native worker
+reports `ONLINE` (see [ENVIRONMENT.md](ENVIRONMENT.md#production-and-native-readiness-rules)).
 Before upgrading a deployment that reused one token, provision distinct values
 for the API and their matching services while writers are stopped. The API
 rejects a shared value at startup.
@@ -412,7 +406,7 @@ pins protect resources. Review the preview before applying.
 
 | Symptom | Check |
 | --- | --- |
-| API 503 at `/readyz` | database reachability and `STUDIO_DATA_ROOT` existence |
+| API 503 at `/readyz` | database reachability, `STUDIO_DATA_ROOT` existence, `STUDIO_ENGINE_SHA256`, and native worker status |
 | plan not `READY` | preflight errors, runtime profile capabilities, input revisions |
 | run queued forever | worker online in Admin, claim token, allowed executables |
 | `RECONCILIATION_REQUIRED` | worker log, heartbeat age, workspace contents |

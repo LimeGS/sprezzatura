@@ -1,6 +1,6 @@
 """Read-only mesh model discovery and source-bound display components."""
 
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query, Request
 
@@ -25,7 +25,7 @@ def list_mesh_models(
     run_id: str,
     context: ViewerProject,
     session: DbSession,
-    limit: int = Query(default=50, ge=1, le=100),
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
     cursor: str | None = None,
     mesh: str | None = None,
 ):

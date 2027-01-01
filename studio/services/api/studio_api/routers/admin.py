@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import fcntl
 import os
+from typing import Annotated
 
-from fastapi import APIRouter, Header, Query, status
+from fastapi import APIRouter, Query, status
 from sqlalchemy import select
 
 from ..auth import CurrentPrincipal, DbSession
@@ -14,7 +15,7 @@ from ..models import Archive, ModelTool, RestoreJob, RuntimeProfile, Worker
 from ..schemas import ArchiveCreate, ModelToolCreate, RestoreCreate, RuntimeProfileCreate
 from ..services import admin as admin_service
 from ..settings import settings
-from .deps import AdminProject, ViewerProject
+from .deps import AdminProject, CorrelationId, ViewerProject
 
 router = APIRouter(tags=["admin"])
 
@@ -32,7 +33,7 @@ def create_runtime(
     payload: RuntimeProfileCreate,
     session: DbSession,
     principal: CurrentPrincipal,
-    x_correlation_id: str | None = Header(default=None),
+    x_correlation_id: CorrelationId = None,
 ) -> dict:
     if not principal.is_admin:
         raise ApiError(403, "FORBIDDEN", "studio admin role required")
@@ -92,7 +93,7 @@ def create_model_tool(
     payload: ModelToolCreate,
     session: DbSession,
     principal: CurrentPrincipal,
-    x_correlation_id: str | None = Header(default=None),
+    x_correlation_id: CorrelationId = None,
 ) -> dict:
     if not principal.is_admin:
         raise ApiError(403, "FORBIDDEN", "studio admin role required")
@@ -107,8 +108,8 @@ def audit_events(
     session: DbSession,
     principal: CurrentPrincipal,
     project_id: str | None = None,
-    after_id: int = Query(default=0, ge=0),
-    limit: int = Query(default=200, ge=1, le=500),
+    after_id: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=500)] = 200,
 ) -> dict:
     if not principal.is_admin:
         raise ApiError(403, "FORBIDDEN", "studio admin role required")
@@ -145,7 +146,7 @@ def create_archive(
     context: AdminProject,
     session: DbSession,
     principal: CurrentPrincipal,
-    x_correlation_id: str | None = Header(default=None),
+    x_correlation_id: CorrelationId = None,
 ) -> dict:
     from ..services.job_progress import read_progress
 
@@ -174,7 +175,7 @@ def create_restore(
     context: AdminProject,
     session: DbSession,
     principal: CurrentPrincipal,
-    x_correlation_id: str | None = Header(default=None),
+    x_correlation_id: CorrelationId = None,
 ) -> dict:
     archive = session.get(Archive, archive_id)
     if archive is None or archive.project_id != context.project.id:

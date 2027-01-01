@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+from typing import Annotated
 
 import anyio
 from fastapi import APIRouter, Header, Query, Request, status
@@ -24,7 +25,14 @@ from ..services import plans as plans_service
 from ..services import runs as runs_service
 from ..services.capabilities import build_capabilities
 from ..settings import settings
-from .deps import OperatorProject, ViewerProject, next_cursor, page_params
+from .deps import (
+    CorrelationId,
+    OperatorProject,
+    OptionalIdempotencyKey,
+    ViewerProject,
+    next_cursor,
+    page_params,
+)
 
 router = APIRouter(tags=["execution"])
 
@@ -86,7 +94,7 @@ def create_plan(
     context: OperatorProject,
     session: DbSession,
     principal: CurrentPrincipal,
-    x_correlation_id: str | None = Header(default=None),
+    x_correlation_id: CorrelationId = None,
 ) -> dict:
     if settings().native_only:
         raise ApiError(
@@ -141,8 +149,8 @@ def create_run(
     context: OperatorProject,
     session: DbSession,
     principal: CurrentPrincipal,
-    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
-    x_correlation_id: str | None = Header(default=None),
+    idempotency_key: OptionalIdempotencyKey = None,
+    x_correlation_id: CorrelationId = None,
 ) -> dict:
     if settings().native_only:
         raise ApiError(
@@ -175,7 +183,7 @@ def list_runs(
     operation_id: str | None = None,
     experiment_id: str | None = None,
     q: str | None = None,
-    limit: int = Query(default=50, ge=1, le=200),
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
     cursor: str | None = None,
 ) -> dict:
     limit, offset = page_params(limit, cursor)
@@ -277,8 +285,8 @@ def run_action(
     context: OperatorProject,
     session: DbSession,
     principal: CurrentPrincipal,
-    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
-    x_correlation_id: str | None = Header(default=None),
+    idempotency_key: OptionalIdempotencyKey = None,
+    x_correlation_id: CorrelationId = None,
 ) -> dict:
     run = session.get(Run, run_id)
     if run is None or run.project_id != context.project.id:
@@ -347,9 +355,9 @@ def run_events(
     request: Request,
     context: ViewerProject,
     session: DbSession,
-    after: int = Query(default=0, ge=0),
-    last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
-    limit: int = Query(default=200, ge=1, le=500),
+    after: Annotated[int, Query(ge=0)] = 0,
+    last_event_id: Annotated[str | None, Header(alias="Last-Event-ID")] = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 200,
 ) -> Response:
     run = session.get(Run, run_id)
     if run is None or run.project_id != context.project.id:
@@ -400,10 +408,10 @@ def run_logs(
     run_id: str,
     context: ViewerProject,
     session: DbSession,
-    stream: str = Query(default="stdout", pattern="^(stdout|stderr|both|lasagna|lasagna_bounded|fibres|surfaces)$"),
-    offset: int = Query(default=0, ge=0, le=(1 << 63) - 1),
-    cursor: str | None = Query(default=None, max_length=128),
-    limit: int = Query(default=65536, ge=1, le=1 << 20),
+    stream: Annotated[str, Query(pattern="^(stdout|stderr|both|lasagna|lasagna_bounded|fibres|surfaces)$")] = "stdout",
+    offset: Annotated[int, Query(ge=0, le=(1 << 63) - 1)] = 0,
+    cursor: Annotated[str | None, Query(max_length=128)] = None,
+    limit: Annotated[int, Query(ge=1, le=1 << 20)] = 65536,
     tail: bool = False,
     attempt_id: str | None = None,
 ) -> dict:
@@ -435,7 +443,7 @@ def list_artifacts(
     session: DbSession,
     run_id: str | None = None,
     kind: str | None = None,
-    limit: int = Query(default=100, ge=1, le=200),
+    limit: Annotated[int, Query(ge=1, le=200)] = 100,
     cursor: str | None = None,
 ) -> dict:
     limit, offset = page_params(limit, cursor)
@@ -513,7 +521,7 @@ def artifact_tile(
     context: ViewerProject,
     session: DbSession,
     level: str = "0",
-    plane: str = Query(default="xy", pattern="^(xy|xz|yz)$"),
+    plane: Annotated[str, Query(pattern="^(xy|xz|yz)$")] = "xy",
     index: int = 0,
     y0: int = 0,
     y1: int = 256,

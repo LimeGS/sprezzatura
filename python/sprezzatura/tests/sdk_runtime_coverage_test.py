@@ -1087,6 +1087,123 @@ class PreparedAndMigrationTests(unittest.TestCase):
     def tearDown(self) -> None:
         self._env.stop()
 
+    def test_prepared_batch_io_hashing_and_single_anchor_scan(self) -> None:
+        shape = (2, 3, 4)
+        with tempfile.TemporaryDirectory() as td:
+            t = Path(td)
+            target = np.zeros((*shape, 3), dtype=np.float32)
+            target[..., 0] = 1.0
+            target[..., 1] = 0.5
+            weights = np.ones(shape, dtype=np.float32)
+            observed = np.ones(shape, dtype=np.bool_)
+            fixed = np.full(shape, np.nan, dtype=np.float64)
+            fixed[0, 0, 0] = 0.0
+            fixed[1, 2, 3] = 2.5
+
+            def _save_npy(name, arr):
+                p = t / name
+                np.save(p, arr)
+                return {"path": str(p), "sha256": prepared._digest(p)}
+
+            t_ent = _save_npy("target.npy", target)
+            w_ent = _save_npy("weights.npy", weights)
+            o_ent = _save_npy("observed.npy", observed)
+            f_ent = _save_npy("fixed.npy", fixed)
+            cfg = {
+                "grid": {"shape_zyx": list(shape)},
+                "solver": {"device": "cpu", "dtype": "float64", "preconditioner": "jacobi"},
+                "execution": {},
+                "observations": {"target": t_ent, "weights": w_ent, "observed": o_ent},
+                "fixed": f_ent,
+            }
+
+            inputs = prepared._load(cfg, spill=True)
+            _, loader, _, _ = inputs
+
+            # Default loader(lo, hi) still produces receipts for global_residual.verify
+            _, _, _, receipts_default = loader((0, 0, 0), (1, 1, 2))
+            self.assertGreaterEqual(len(receipts_default), 6)
+            # include_receipts=False skips SHA-256 crop hashing
+            with patch.object(
+                prepared.hashlib, "sha256", side_effect=AssertionError("unexpected sha256")
+            ):
+                _, _, _, receipts_omitted = loader(
+                    (0, 0, 0), (1, 1, 2), include_receipts=False
+                )
+            self.assertEqual(receipts_omitted, {})
+
+            # _crop_reader.read avoids per-batch file opens (uses os.stat) and detects changes
+            reader = prepared._crop_reader(w_ent, shape, "weights")
+            orig_open = Path.open
+            open_calls = 0
+
+            def _counting_open(self_path, *args, **kwargs):
+                nonlocal open_calls
+                open_calls += 1
+                return orig_open(self_path, *args, **kwargs)
+
+            with patch.object(Path, "open", _counting_open):
+                crop = reader((0, 0, 0), (1, 2, 2))
+            self.assertEqual(open_calls, 0)
+            self.assertEqual(crop.shape, (1, 2, 2))
+
+            # File modification is still detected via os.stat
+            w_path = Path(w_ent["path"])
+            st = w_path.stat()
+            os.utime(w_path, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+            with self.assertRaisesRegex(ValueError, "source changed"):
+                reader((0, 0, 0), (1, 2, 2))
+            # Restore original mtime so subsequent _write works
+            os.utime(w_path, ns=(st.st_atime_ns, st.st_mtime_ns))
+
+            # _write invokes _anchors once, _observations skips SHA-256 hashing, and writes per batch
+            class _CountingBytesIO(io.BytesIO):
+                def __init__(self) -> None:
+                    super().__init__()
+                    self.write_calls = 0
+
+                def write(self, b):
+                    self.write_calls += 1
+                    return super().write(b)
+
+            anchor_calls = 0
+            orig_anchors = prepared._anchors
+
+            def _counting_anchors(*args, **kwargs):
+                nonlocal anchor_calls
+                anchor_calls += 1
+                return orig_anchors(*args, **kwargs)
+
+            with (
+                patch.object(prepared, "_CROP_NODES", 4),
+                patch.object(prepared, "_anchors", _counting_anchors),
+                patch.object(
+                    prepared.hashlib,
+                    "sha256",
+                    side_effect=AssertionError("unexpected sha256"),
+                ),
+            ):
+                stream = _CountingBytesIO()
+                obs_out = prepared._write(stream, inputs, (1.0, 1.0, 1.0), spill=True)
+            self.assertEqual(anchor_calls, 1)
+            self.assertTrue(obs_out.all())
+            # 1 header + 1 batched anchor write + 6 observation batches (24/4) = 8 writes
+            # (far fewer than the 50+ per-edge writes before batching)
+            self.assertLessEqual(stream.write_calls, 8)
+            self.assertTrue(stream.getvalue().startswith(b"WFROWS1 2 3 4 2 "))
+
+            # Custom 2-arg loader without include_receipts still works with _observations
+            def _legacy_loader(lo, hi):
+                sl = tuple(slice(a, b) for a, b in zip(lo, hi, strict=True))
+                return target[sl], weights[sl], observed[sl], {}
+
+            legacy_stream = _CountingBytesIO()
+            legacy_obs = prepared._observations(
+                legacy_stream, _legacy_loader, shape, (1.0, 1.0, 1.0), spill=False
+            )
+            self.assertTrue(legacy_obs.all())
+            self.assertEqual(legacy_stream.write_calls, 1)
+
     @unittest.skipUnless(
         SOLVER_LIB.is_file() and NATIVE_BIN.is_file(),
         "libwf_solver.so and sprezzatura-native not built",

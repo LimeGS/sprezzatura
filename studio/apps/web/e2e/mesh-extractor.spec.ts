@@ -218,4 +218,65 @@ test.describe("Mesh extractor (native C++)", () => {
     await expect(page.getByLabel("Field source", { exact: true })).toHaveValue("");
     await expect(page.getByRole("region", { name: "Submitted extraction" })).toHaveCount(0);
   });
+
+  test("defaults detected multi-level range to a single valid midpoint W level without validation error", async ({
+    page,
+  }) => {
+    const fixture = await setup(page);
+    await page.goto("/mesh-extractor");
+    await page.getByLabel("Field source", { exact: true }).selectOption("asset:field");
+
+    // Detected range is phi 0..7 (W 0..7, 8 layers). Default should pick single midpoint W=3.
+    await expect(page.getByText("1 W level selected")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Start C++ extraction", exact: true })).toBeEnabled();
+    await expect(page.getByText(/sheet-lock/i).filter({ hasText: /Multi-level/i })).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Start C++ extraction", exact: true }).click();
+    await expect(page.getByRole("region", { name: "Submitted extraction" })).toBeVisible();
+    expect(fixture.enginePosts).toHaveLength(1);
+    expect(fixture.enginePosts[0].body.operation).toBe("run");
+    expect(fixture.enginePosts[0].body.until).toBe("mesh");
+    expect(fixture.enginePosts[0].body.recipe.surface.level).toBe(3);
+  });
+
+  test("discloses truncated W levels above 200, supports show more and deselect hidden, and shows actionable multi-level guidance", async ({
+    page,
+  }) => {
+    await setup(page);
+    await page.route("**/v1/projects/*/mesh-field-range*", (route) =>
+      route.fulfill({ json: { available: true, phi_min: -0.5, phi_max: 320.5, shape_zyx: [512, 512, 512] } }),
+    );
+    await page.goto("/mesh-extractor");
+    await page.getByLabel("Field source", { exact: true }).selectOption("asset:field");
+
+    // Initial default for 321 layers (stride 5 -> 65 candidates) selects single midpoint W=160 and is valid.
+    await expect(page.getByText("1 W level selected")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Start C++ extraction", exact: true })).toBeEnabled();
+
+    // Selecting "Every 1 (321)" selects all 321 levels, triggering >200 disclosure and actionable multi-level guidance.
+    await page.getByRole("button", { name: "Every 1 (321)", exact: true }).click();
+    await expect(page.getByText("321 W levels selected")).toBeVisible();
+    await expect(
+      page.getByText("Showing 200 of 321 matching W levels · 121 hidden levels remain selected"),
+    ).toBeVisible();
+    await expect(
+      page
+        .getByText(
+          "Multi-level extraction requires enabling flattening and selecting a CT volume, or selecting a single W level.",
+        )
+        .first(),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Start C++ extraction", exact: true })).toBeDisabled();
+
+    // Deselect hidden reduces selection to the 200 visible levels and updates disclosure text.
+    await page.getByRole("button", { name: "Deselect hidden", exact: true }).click();
+    await expect(page.getByText("200 W levels selected")).toBeVisible();
+    await expect(page.getByText("Showing 200 of 321 matching W levels · 0 hidden levels selected")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Deselect hidden", exact: true })).toHaveCount(0);
+
+    // Expanding shows the remaining 121 levels and removes the truncation bar.
+    await page.getByRole("button", { name: "Show 121 more", exact: true }).click();
+    await expect(page.getByRole("list", { name: "Winding levels" }).getByRole("listitem")).toHaveCount(321);
+    await expect(page.getByText(/Showing \d+ of 321 matching W levels/)).toHaveCount(0);
+  });
 });

@@ -30,8 +30,12 @@ WF_FIELD_THREADS=2 SPREZZATURA_WATCHDOG=warn sprezzatura run --config recipe.jso
 | `WF_SURFACE_CUDA_LIBRARY` | Surface plugin path | If the reader permits a library from the environment, select it here for GPU surface solves. |
 | `WF_SURFACE_PRECISION` | `auto`, `fp64` or `mixed` | For sheet extraction, start with automatic selection. Compare mixed precision with FP64. |
 | `WF_GPU_SLIM_PCG` | Set `1` to force the low-VRAM FP64 Block-2x2 Jacobi PCG path. Unset by default | Compare GPU PCG against direct cuDSS or test the fallback path in sheet extraction. |
-| `WF_SURFACE_THREADS` | Positive decimal count, up to 32 | Limit parallel surface sampling when memory or CPU contention requires it. |
-| `WF_BRICK_CACHE_MB` | Positive decimal mebibytes | Limit the brick cache for the native surface sampler. |
+| `WF_DISABLE_CUDSS` | Set `1` to skip `dlopen` of `libcudss.so` variants. Unset by default | Force the fallback solver instead of loading cuDSS. |
+| `WF_CUDSS_DETERMINISTIC` | Set `1` to enable `CUDSS_CONFIG_DETERMINISTIC_MODE` on SPD and HPD paths. Off by default | Request deterministic cuDSS solves. Off by default because cuDSS 0.8.0 SPD deterministic mode deadlocks on non-positive pivots during regularized retries. |
+| `WF_CUDSS_PRECISION` | `fp64` or `mixed`. Automatic when unset: mixed on GPUs with at least a 16x FP32-to-FP64 ratio, otherwise FP64 | Override automatic SLIM cuDSS factorization precision when the caller requests automatic selection. |
+| `WF_CUDA_RAST_MAX_VRAM_BYTES` | Decimal byte cap applied to the default budget of 65% of free VRAM up to 2 GiB. `0` raises an out-of-memory error; non-numeric values are ignored | Cap GPU rasterizer VRAM usage or test out-of-memory handling during surface extraction. |
+| `WF_SURFACE_THREADS` | Positive decimal count capped at 128. Default is `hardware_concurrency` clamped to 1–64; forced to 1 when `RLIMIT_AS` is at most 512 MiB or unreadable | Limit parallel surface sampling when memory or CPU contention requires it. Address-space limits override explicit values. |
+| `WF_BRICK_CACHE_MB` | Positive decimal mebibytes clamped to 32–4096 MiB. Default is available memory divided by 16 clamped to 256–2048 MiB; forced to 32 MiB when `RLIMIT_AS` is at most 512 MiB or unreadable | Limit the brick cache for the native surface sampler. Address-space limits override explicit values. |
 | `WF_REQUIRE_EXPLICIT_PLUGINS` | `1` enables the restriction | Require explicit, pinned solver plugins in a managed worker. |
 | `WF_CONFINED_PLUGINS` | `1` enables confinement | Limit plugin lookup to approved paths in a managed worker. |
 | `STUDIO_ENGINE_SURFACE_CUDA_SHA256` | 64 lowercase SHA-256 hex digits | Pin the surface CUDA library selected for a managed job. |
@@ -108,3 +112,4 @@ The [event reader](../../engine/src/workflow/events.cpp) also accepts `WARNING`,
 
 See [the remote client](../../apps/native/remote.cpp) and [worker verification](native-worker.md).
 The supervisor owns the queue policy. Never place credentials in a recipe or notebook.
+For Studio API, scheduler, worker, preview, and adapter settings, see [Studio environment variables](../../studio/docs/ENVIRONMENT.md).

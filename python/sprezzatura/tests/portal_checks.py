@@ -16,6 +16,9 @@ from xml.etree import ElementTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "docs_tools"))
 import generate_reference as portal
+import recipe_options
+import surface_options
+import volume_options
 from command_options import resolve
 from real_ct_preview import check_output, illustrate
 
@@ -69,13 +72,28 @@ class ReferenceChecks(unittest.TestCase):
         catalogue = {flag for row in rows for flag in row["options"]}
         parser = (root / "apps/native/workflow.cpp").read_text()
         flags = set(re.findall(r'"--([a-z][a-z0-9-]+)"', parser))
-        for flag in ("--help", "--version", "--engine", "--native-iterations"):
-            self.assertIn(flag, (DOCS / "ref/commands.md").read_text())
+        for match in re.finditer(
+            r'for\s*\(\s*std::string\s+\w+\s*:\s*\{([^}]+)\}\s*\)\s*if\s*\(\s*args\.has\("--"\+',
+            parser,
+            re.DOTALL,
+        ):
+            flags.update(re.findall(r'"([a-z][a-z0-9-]+)"', match.group(1)))
+        non_catalogue = {"help", "version", "engine", "native-iterations"}
+        self.assertTrue(non_catalogue <= flags)
+        self.assertEqual(catalogue, flags - non_catalogue)
+        commands_doc = (DOCS / "ref/commands.md").read_text()
+        for flag in sorted(non_catalogue):
+            self.assertIn(f"--{flag}", commands_doc)
 
         variables = set()
-        for directory in ("apps/native", "engine/src", "python/sprezzatura/src"):
+        for directory in (
+            "apps/native",
+            "engine/src",
+            "engine/backends/cuda",
+            "python/sprezzatura/src",
+        ):
             for path in (root / directory).rglob("*"):
-                if path.suffix in {".cu", ".cpp", ".hpp", ".py", ".h"}:
+                if path.suffix in {".cu", ".cuh", ".cpp", ".hpp", ".py", ".h"}:
                     variables.update(
                         re.findall(
                             r'"((?:SPREZZATURA_|WF_|STUDIO_ENGINE_|CUDA_VISIBLE_|HF_TOKEN|HUGGING_FACE_HUB_TOKEN|PATH)[A-Z_0-9]*)"',
@@ -113,6 +131,21 @@ class ReferenceChecks(unittest.TestCase):
                 del row["options"]["config"]
         with self.assertRaisesRegex(ValueError, "Unexpected native recipe readers"):
             portal.command_pages(self.root, self.data)
+
+    def test_inline_option_parity(self) -> None:
+        added = json.loads(portal.CATALOGUE.read_text())
+        for row in added["commands"]:
+            if row["command"] == ["plan"]:
+                row["options"]["unexpected-inline"] = {"type": "string", "required": False}
+        with self.assertRaisesRegex(ValueError, "Unexpected inline controls on plan"):
+            portal.command_pages(self.root, added)
+
+        removed = json.loads(portal.CATALOGUE.read_text())
+        for row in removed["commands"]:
+            if row["command"] == ["plan"]:
+                del row["options"]["slab-cells"]
+        with self.assertRaisesRegex(ValueError, "Unexpected inline controls on plan"):
+            portal.command_pages(self.root, removed)
 
     def test_missing_guide(self) -> None:
         self.data["commands"][0]["guide"] = "docs/absent.md"
@@ -303,6 +336,266 @@ class ReferenceChecks(unittest.TestCase):
                 )
                 self.assertNotRegex(prose, ambiguous, str(page))
 
+    @staticmethod
+    def _cpp_brace_keys(text: str, marker: str) -> set[str]:
+        idx = text.index(marker)
+        start = text.index("{", idx)
+        depth = 0
+        for pos in range(start, len(text)):
+            if text[pos] == "{":
+                depth += 1
+            elif text[pos] == "}":
+                depth -= 1
+                if depth == 0:
+                    return set(re.findall(r'"([^"]+)"', text[start : pos + 1]))
+        raise AssertionError(f"Unclosed initializer list after {marker!r}")
+
+    def test_cpp_parser_key_parity(self) -> None:
+        root = portal.ROOT
+
+        # 1. engine/src/workflow/sheet_extract.cpp -> surface_options.EXTRACTION
+        se = (root / "engine/src/workflow/sheet_extract.cpp").read_text()
+        extraction = set(surface_options.EXTRACTION.keys())
+        se_checks = [
+            ("extract-sheet", "", 'check_keys(cfg,\n               {"schema"'),
+            (
+                "phase_calibration",
+                "phase_calibration.",
+                'check_keys(pc,\n                       {"enabled"',
+            ),
+            (
+                "phase_calibration.anchors",
+                "phase_calibration.anchors[].",
+                'check_keys(item, {"xyz"',
+            ),
+            (
+                "sheet_lock",
+                "sheet_lock.",
+                'check_keys(sl,\n                       {"enabled"',
+            ),
+            ("fibre_align", "fibre_align.", 'check_keys(fa, {"align_weight"'),
+            (
+                "material_fit",
+                "material_fit.",
+                'check_keys(m, {"iterations", "max_shift_px"',
+            ),
+            ("turn_metric", "turn_metric.", 'check_keys(m, {"iterations", "limit"'),
+        ]
+        for label, prefix, marker in se_checks:
+            with self.subTest(source="sheet_extract.cpp", section=label):
+                expected = {prefix + k for k in self._cpp_brace_keys(se, marker)}
+                missing = sorted(expected - extraction)
+                self.assertEqual(
+                    missing,
+                    [],
+                    f"Undocumented keys in sheet_extract.cpp ({label}): {missing}",
+                )
+
+        # 2. engine/src/workflow/recipe.cpp -> recipe_options.RECIPE
+        rc = (root / "engine/src/workflow/recipe.cpp").read_text()
+        recipe = set(recipe_options.RECIPE.keys())
+        rc_checks = [
+            ("root", "", 'keys(input,{"schema","frame","grid","map_grid"'),
+            (
+                "solver",
+                "solver.",
+                'keys(j,{"device","dtype","rtol","maxiter","preconditioner","mode"',
+            ),
+            ("surface", "surface.", 'keys(j,{"level","pitch_um"'),
+            ("surface.recover_cut", "surface.recover_cut.", 'keys(cut,{"head"'),
+            ("surface.sheet_lock", "surface.sheet_lock.", 'keys(sl,{"enabled"'),
+            (
+                "surface.fibre_align",
+                "surface.fibre_align.",
+                'keys(fa,{"align_weight"',
+            ),
+            ("surface.spiral", "surface.spiral.", 'keys(spec,{"umbilicus"'),
+            ("merge", "merge.", 'keys(j,{"tiles","overlap"'),
+            ("merge.tiles[]", "merge.tiles[].", 'keys(it,{"lo","field","mask"'),
+            (
+                "merge.prior_grid",
+                "merge.prior_grid.",
+                'keys(j.at("prior_grid")',
+            ),
+            ("grid", "grid.", 'keys(g,{"origin_xyz"'),
+            ("map_grid", "map_grid.", 'keys(m,{"origin_xyz"'),
+            ("ct_grid", "ct_grid.", 'keys(input.at("ct_grid")'),
+            (
+                "observations",
+                "observations.",
+                'keys(j,{"target","weights","observed"',
+            ),
+            ("presence", "presence.", 'keys(p,{"probability","validity"'),
+            ("lasagna", "lasagna.", 'keys(p,{"grad_mag"'),
+            (
+                "winding",
+                "winding.",
+                'keys(j,{"probability","normal","phase","sign"',
+            ),
+            (
+                "winding_tiles[]",
+                "winding_tiles[].",
+                'keys(j,{"probability","normal","phase","lo"',
+            ),
+            ("fibres (pairs)", "fibres.", 'keys(f,{"fibre_pairs"'),
+            ("fibres (afv)", "fibres.", 'keys(f,{"afv"'),
+            ("fibres (qual)", "fibres.", 'keys(f,{"qual"'),
+            (
+                "fibres.winding",
+                "fibres.winding.",
+                'keys(w,{"probability","phase","embedding","feather"',
+            ),
+            (
+                "ct_pitch.ct_grid",
+                "ct_pitch.ct_grid.",
+                'keys(cp.at("ct_grid")',
+            ),
+        ]
+        for label, prefix, marker in rc_checks:
+            with self.subTest(source="recipe.cpp", section=label):
+                expected = {prefix + k for k in self._cpp_brace_keys(rc, marker)}
+                missing = sorted(expected - recipe)
+                self.assertEqual(
+                    missing,
+                    [],
+                    f"Undocumented keys in recipe.cpp ({label}): {missing}",
+                )
+
+        # 3. apps/native/workflow.cpp (inline_document + expand_inline) -> recipe_options.INLINE
+        wf = (root / "apps/native/workflow.cpp").read_text()
+        inline_doc = set(recipe_options.INLINE.keys())
+        inline_body = wf[wf.index("Json inline_document(") : wf.index("Recipe recipe(")]
+        inline_flags = set(re.findall(r'"--([a-z][a-z0-9-]+)"', inline_body))
+        for match in re.finditer(r"for \(std::string k:\{([^}]+)\}\)", inline_body):
+            inline_flags.update(re.findall(r'"([^"]+)"', match.group(1)))
+        missing_inline = sorted(inline_flags - inline_doc)
+        self.assertEqual(
+            missing_inline,
+            [],
+            f"Undocumented inline_document options in workflow.cpp: {missing_inline}",
+        )
+
+        expand_body = wf[
+            wf.index("wf::flow::expand_inline(") : wf.index("#ifndef SPREZZATURA_SDK")
+        ]
+        expand_keys: set[str] = set()
+        for match in re.finditer(
+            r"std::set<std::string> (?:strings|flags)\{([^}]+)\}", expand_body
+        ):
+            expand_keys.update(re.findall(r'"([^"]+)"', match.group(1)))
+        missing_expand = sorted(expand_keys - inline_doc)
+        self.assertEqual(
+            missing_expand,
+            [],
+            f"Undocumented expand_inline keys in workflow.cpp: {missing_expand}",
+        )
+
+        # 4. prepare_grid.cpp, sweeps.cpp, scroll.cpp -> volume_options.VOLUME
+        pg = (root / "engine/src/workflow/prepare_grid.cpp").read_text()
+        prepare_doc = set(volume_options.VOLUME["scroll prepare"].keys())
+        for label, prefix, marker in (
+            (
+                "root",
+                "",
+                'keys(j,{"schema","frame","calibration","sheet_step","grid","solver",\n                "ct"',
+            ),
+            ("grid", "grid.", 'keys(g,{"shape_zyx","origin_xyz","spacing_xyz"}'),
+        ):
+            with self.subTest(source="prepare_grid.cpp", section=label):
+                expected = {prefix + k for k in self._cpp_brace_keys(pg, marker)}
+                missing = sorted(expected - prepare_doc)
+                self.assertEqual(
+                    missing,
+                    [],
+                    f"Undocumented keys in prepare_grid.cpp ({label}): {missing}",
+                )
+
+        sw = (root / "engine/src/workflow/sweeps.cpp").read_text()
+        solve_doc = set(volume_options.VOLUME["scroll solve"].keys())
+        for label, prefix, marker in (
+            (
+                "root",
+                "",
+                'keys(j,{"schema","frame","calibration","sheet_step","grid","observations"',
+            ),
+            ("solver", "solver.", 'keys(s,{"method","device","workers"'),
+            ("grid", "grid.", 'keys(g,{"shape_zyx","origin_xyz","spacing_xyz"}'),
+            (
+                "observations",
+                "observations.",
+                'keys(obs,{"target","weights","observed"}',
+            ),
+        ):
+            with self.subTest(source="sweeps.cpp", section=label):
+                expected = {prefix + k for k in self._cpp_brace_keys(sw, marker)}
+                missing = sorted(expected - solve_doc)
+                self.assertEqual(
+                    missing,
+                    [],
+                    f"Undocumented keys in sweeps.cpp ({label}): {missing}",
+                )
+
+        sc = (root / "engine/src/workflow/scroll.cpp").read_text()
+        sc_root = self._cpp_brace_keys(sc, 'keys(input, {"schema","shape_zyx"')
+        for cmd in ("scroll tiles", "scroll plan"):
+            with self.subTest(source="scroll.cpp", command=cmd):
+                missing = sorted(sc_root - set(volume_options.VOLUME[cmd].keys()))
+                self.assertEqual(
+                    missing,
+                    [],
+                    f"Undocumented scroll.cpp root keys in {cmd}: {missing}",
+                )
+
+    def test_format_inventory(self) -> None:
+        root = portal.ROOT
+        formats_path = DOCS / "ref/formats.md"
+        formats_text = formats_path.read_text()
+
+        # Verify active binary format tokens and pipeline schemas from C++ appear in docs/ref/formats.md.
+        cpp_text = "\n".join(
+            path.read_text(errors="ignore")
+            for directory in ("engine/include", "engine/src", "apps/native")
+            for path in (root / directory).rglob("*")
+            if path.suffix in {".h", ".hpp", ".cpp", ".cu"}
+        )
+        binary_tokens = set(re.findall(r'"(WFROWS1|SPZ[A-Z0-9]+1)(?:\\0)?"', cpp_text))
+        self.assertTrue(
+            {"WFROWS1", "SPZOBS1", "SPZFIBR1", "SPZPAIR1"} <= binary_tokens,
+            f"Unexpected binary format tokens in C++: {sorted(binary_tokens)}",
+        )
+        missing_binary = sorted(t for t in binary_tokens if t not in formats_text)
+        self.assertEqual(
+            missing_binary,
+            [],
+            f"Binary formats missing from docs/ref/formats.md: {missing_binary}",
+        )
+
+        active_schemas = {
+            "sprezzatura-events-v1",
+            "sprezzatura-sheet-extract-v1",
+            "sprezzatura-phase-lattice-v1",
+        }
+        for schema in sorted(active_schemas):
+            self.assertIn(
+                f'"{schema}"',
+                cpp_text,
+                f"Expected active schema {schema} in C++ sources",
+            )
+            self.assertIn(
+                schema,
+                formats_text,
+                f"Active schema {schema} missing from docs/ref/formats.md",
+            )
+
+        # Verify every internal link in docs/ref/formats.md resolves to an existing file.
+        for target in re.findall(r"\]\(([^)#]+)(?:#[^)]+)?\)", formats_text):
+            if target.startswith(("http://", "https://")):
+                continue
+            resolved = (formats_path.parent / target).resolve()
+            self.assertTrue(
+                resolved.is_file(),
+                f"Broken link in docs/ref/formats.md: {target} -> {resolved}",
+            )
     def test_mcp_docs_generator(self) -> None:
         import generate_mcp_docs as mcp_docs
 

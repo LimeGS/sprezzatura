@@ -10,7 +10,7 @@ import subprocess
 import sys
 import threading
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1003,7 +1003,7 @@ def test_scheduler_expire_reservations_mark_workers_offline_tick_and_main(client
     # Empty reservations table returns 0 immediately.
     assert scheduler.expire_reservations() == 0
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     with session_scope() as session:
         session.add_all(
             [

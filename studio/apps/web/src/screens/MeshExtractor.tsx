@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, apiJson } from "../api/client";
 import { newIdempotencyKey } from "../api/idempotency";
+import { fetchAllCursorPages } from "../api/pagination";
 import { listResources } from "../api/resources";
 import type { MeshFieldRange, MeshSource } from "../api/types";
 import { NativeRunMonitor } from "../components/NativeRunMonitor";
@@ -112,22 +113,14 @@ export function MeshExtractorScreen() {
 
   const catalog = useQuery({
     queryKey: ["mesh-sources", project.id],
-    queryFn: async ({ signal }) => {
-      const sources: MeshSource[] = [];
-      const seen = new Set<string>();
-      let cursor: string | null = null;
-      do {
-        const page: { sources: MeshSource[]; next_cursor: string | null } = await api(
+    queryFn: ({ signal }) =>
+      fetchAllCursorPages<MeshSource>(async (cursor) => {
+        const page = await api<{ sources: MeshSource[]; next_cursor: string | null }>(
           "list_mesh_sources_v1_projects__project_id__mesh_sources_get",
           { path: { project_id: project.id }, query: { cursor }, signal },
         );
-        sources.push(...page.sources);
-        cursor = page.next_cursor;
-        if (cursor && seen.has(cursor)) throw new Error("Source pagination repeated a cursor. Refresh the catalog.");
-        if (cursor) seen.add(cursor);
-      } while (cursor);
-      return sources;
-    },
+        return { items: page.sources, next_cursor: page.next_cursor };
+      }, "Source pagination repeated a cursor. Refresh the catalog."),
     staleTime: 0,
     gcTime: 0,
   });

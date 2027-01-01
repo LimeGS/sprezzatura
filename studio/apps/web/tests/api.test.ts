@@ -501,6 +501,22 @@ test("listResources paginates until next_cursor is null", async () => {
   }
 });
 
+test("listResources throws when a pagination cursor repeats", async () => {
+  const env = installBrowserEnv("http://localhost:5173/");
+  const mock = stubFetch(
+    () =>
+      new Response(JSON.stringify({ resources: [{ id: "r1", name: "ct" }], next_cursor: "c2" }), {
+        status: 200,
+      }),
+  );
+  try {
+    await assert.rejects(() => listResources("p1"), /Resource pagination repeated a cursor/);
+  } finally {
+    mock.restore();
+    env.restore();
+  }
+});
+
 test("resumeUpload handles fresh, resumed, complete, 404, importing, consumed, cached-sha, and hash-mismatch states", async () => {
   const env = installBrowserEnv("http://localhost:5173/");
   const file = new File(["hello-world"], "scan.bin");

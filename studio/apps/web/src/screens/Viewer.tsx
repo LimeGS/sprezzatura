@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2 } from "lucide-react";
+import { Loader2, Play } from "lucide-react";
 import { apiUrl, downloadBoundFile, sessionHeaders, studioFetch, type DownloadStage } from "../api/client";
 import { MeshCanvas } from "../mesh/MeshCanvas";
 import type { MeshGeometry, MeshModel, ViewMode } from "../mesh/geometry";
 import { admitTexture, readBounded } from "../mesh/geometry";
 import type { MeshLoadProgress, MeshWorkerMessage } from "../mesh/mesh.worker";
-import { useSearchParam } from "../router";
+import { Link, useSearchParam } from "../router";
 import { Badge, Button, Empty, ErrorNotice, Field, Loading, PageHeader, Panel, Select, useProject } from "../ui";
 import {
   collectModeReasons,
@@ -118,7 +118,19 @@ function MeshViewer({ projectId }: { projectId: string }) {
         />
       ) : null}
       {!runsLoading && !availableRuns.length ? (
-        <Empty title="No runs available">Existing authorized mesh outputs appear here.</Empty>
+        <Empty
+          title="No runs available"
+          action={
+            <Button asChild variant="primary" size="sm">
+              <Link to="/engine">
+                <Play className="size-4" aria-hidden="true" />
+                Start a run
+              </Link>
+            </Button>
+          }
+        >
+          Existing authorized mesh outputs appear here.
+        </Empty>
       ) : null}
       {availableRuns.length ? (
         <Panel title="Saved mesh models">

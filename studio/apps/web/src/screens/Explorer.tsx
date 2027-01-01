@@ -19,7 +19,7 @@ import {
   useProject,
 } from "../ui";
 import { Link, useLocation } from "../router";
-import { Database, Layers, SlidersHorizontal, Scan, Box, RotateCcw } from "lucide-react";
+import { Database, Layers, SlidersHorizontal, Scan, Box, Play, RotateCcw } from "lucide-react";
 import { arrayShapeName, AXES, clampInt as clamp, initialWindow, type Plane, type WindowValues } from "./screenHelpers";
 
 interface ArrayInfo {
@@ -189,6 +189,14 @@ export function ExplorerScreen() {
   }, [tile.data, previewValid, source, level, plane, validWindow, tile.error]);
 
   const artifactOptions = useMemo(() => artifacts.data?.artifacts ?? [], [artifacts.data]);
+  const resourceOptions = useMemo(() => resources.data?.resources ?? [], [resources.data]);
+  const bothSourcesEmpty =
+    !artifacts.isPending &&
+    !resources.isPending &&
+    !artifacts.error &&
+    !resources.error &&
+    artifactOptions.length === 0 &&
+    resourceOptions.length === 0;
   const revisionOptions = useMemo(
     () => (revisionResource.data?.revisions ?? []).slice().reverse(),
     [revisionResource.data],
@@ -419,8 +427,30 @@ export function ExplorerScreen() {
           actions={objectUrl && tile.data ? <Badge tone="neutral">{formatBytes(tile.data.size)} PNG</Badge> : null}
         >
           {!isArtifact && !isRevision ? (
-            <Empty title="Choose a Zarr artifact or a managed revision">
-              Array metadata is read first; the preview pool only decodes the requested window.
+            <Empty
+              title={bothSourcesEmpty ? "No previewable sources yet" : "Choose a Zarr artifact or a managed revision"}
+              action={
+                bothSourcesEmpty ? (
+                  <>
+                    <Button asChild variant="primary" size="sm">
+                      <Link to="/resources">
+                        <Box className="size-4" aria-hidden="true" />
+                        Import assets
+                      </Link>
+                    </Button>
+                    <Button asChild variant="subtle" size="sm">
+                      <Link to="/engine">
+                        <Play className="size-4" aria-hidden="true" />
+                        Run C++ engine
+                      </Link>
+                    </Button>
+                  </>
+                ) : undefined
+              }
+            >
+              {bothSourcesEmpty
+                ? "Import a managed asset or run a C++ workflow to generate Zarr outputs for plane inspection."
+                : "Array metadata is read first; the preview pool only decodes the requested window."}
             </Empty>
           ) : null}
           {tile.isPending && metadata.data ? <Loading label="Rendering tile" /> : null}

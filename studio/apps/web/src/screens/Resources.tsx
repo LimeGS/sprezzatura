@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Tabs } from "radix-ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
@@ -137,6 +137,16 @@ export function ResourcesScreen() {
   const [kindFilter, setKindFilter] = useState("");
   const [search, setSearch] = useState("");
   const [cursor, setCursor] = useState<string | null>(null);
+  const [importOpenOverride, setImportOpenOverride] = useState<boolean | null>(null);
+  const importSectionRef = useRef<HTMLDivElement>(null);
+  const importNameInputRef = useRef<HTMLInputElement>(null);
+  const focusImportForm = () => {
+    setImportOpenOverride(true);
+    requestAnimationFrame(() => {
+      importSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      importNameInputRef.current?.focus();
+    });
+  };
   const needsCtBinding =
     mode === "lasagna_stream" || mode === "prepared_assets" || (mode === "register" && bindLocalCt);
   const folderToAuthorize = folderPath ?? sourcePath.trim().slice(0, sourcePath.trim().lastIndexOf("/"));
@@ -367,7 +377,12 @@ export function ResourcesScreen() {
               </Select>
             </Field>
             <Field label="Name" hint="defaults to filename">
-              <Input value={name} onChange={(event) => setName(event.target.value)} placeholder="Volume 04" />
+              <Input
+                ref={importNameInputRef}
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                placeholder="Volume 04"
+              />
             </Field>
           </div>
 
@@ -768,7 +783,19 @@ export function ResourcesScreen() {
           ) : registered.length || query ? (
             <Empty title="No matching assets">Try another kind or search.</Empty>
           ) : !resources.isPending && !resources.error ? (
-            <Empty title="No resources yet">Upload a payload or register one inside an authorized root.</Empty>
+            <Empty
+              title="No resources yet"
+              action={
+                canOperate ? (
+                  <Button variant="primary" size="sm" onClick={focusImportForm}>
+                    <Upload className="size-4" aria-hidden="true" />
+                    Import first asset
+                  </Button>
+                ) : undefined
+              }
+            >
+              Upload a payload or register one inside an authorized root.
+            </Empty>
           ) : null}
           {cursor && <Button onClick={() => setCursor(null)}>First page</Button>}
           {resources.data?.next_cursor && (
@@ -846,6 +873,7 @@ export function ResourcesScreen() {
       ) : null}
     </Panel>
   );
+  const importOpen = importOpenOverride ?? Boolean(resources.data && registered.length === 0);
 
   return (
     <div className="space-y-6 pt-3">
@@ -956,16 +984,18 @@ export function ResourcesScreen() {
 
       {simple ? (
         <>
-          <Collapsible className="panel overflow-hidden">
-            <CollapsibleTrigger className="flex w-full items-center gap-5 px-6 py-5 text-base font-semibold [&[data-state=open]>svg:last-child]:rotate-180">
-              <Upload className="size-6" aria-hidden="true" />
-              Import assets
-              <ChevronDown className="ml-auto size-4" aria-hidden="true" />
-            </CollapsibleTrigger>
-            <CollapsibleContent forceMount className="p-4 pt-0 data-[state=closed]:hidden">
-              {ingest}
-            </CollapsibleContent>
-          </Collapsible>
+          <div ref={importSectionRef}>
+            <Collapsible open={importOpen} onOpenChange={setImportOpenOverride} className="panel overflow-hidden">
+              <CollapsibleTrigger className="flex w-full items-center gap-5 px-6 py-5 text-base font-semibold [&[data-state=open]>svg:last-child]:rotate-180">
+                <Upload className="size-6" aria-hidden="true" />
+                Import assets
+                <ChevronDown className="ml-auto size-4" aria-hidden="true" />
+              </CollapsibleTrigger>
+              <CollapsibleContent forceMount className="p-4 pt-0 data-[state=closed]:hidden">
+                {ingest}
+              </CollapsibleContent>
+            </Collapsible>
+          </div>
           <Collapsible className="panel overflow-hidden">
             <CollapsibleTrigger className="flex w-full items-center gap-5 px-6 py-5 text-base font-semibold [&[data-state=open]>svg:last-child]:rotate-180">
               <Clock className="size-6" aria-hidden="true" />

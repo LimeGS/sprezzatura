@@ -350,11 +350,11 @@ def build_plan(
 
     module_parameters = _module_parameters(recipe.operation_id, parameters, input_revisions)
     blocked = FORBIDDEN_PARAMETERS | OPERATION_FORBIDDEN_PARAMETERS.get(recipe.operation_id, set())
-    from studio_adapters.stages import SPIRAL_OPERATIONS
 
     protected = {"winding_tiles", "winding_model_path", "support_mask", "correction"}
-    if recipe.operation_id in SPIRAL_OPERATIONS or recipe.operation_id == "wf.scroll_plan":
-        protected.update(name for name, spec in adapter.contract["parameters"].items() if spec["value_kind"] == "path")
+    protected.update(name for name, spec in adapter.contract["parameters"].items() if spec.get("value_kind") == "path")
+    if module_parameters is not None:
+        protected.difference_update(module_parameters)
     if protected & set(parameters or {}):
         raise ApiError(
             422,

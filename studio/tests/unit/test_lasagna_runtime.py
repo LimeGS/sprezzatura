@@ -44,10 +44,11 @@ def test_probe_preserves_explicit_runtime_and_does_not_cache_readiness(tmp_path,
     assert "missing: /configured/python" in probes.lasagna("/configured/python")
     marker.touch()
     assert probes.lasagna("/configured/python") is None
-    # The API asks the service on every plan; readiness is never cached.
-    assert capabilities._lasagna_runtime_error("/configured/python") is None
+    # The API asks the service on every plan without client overrides; readiness is never cached.
+    assert capabilities._lasagna_runtime_error(None) is None
+    assert "not allowed" in (capabilities._lasagna_runtime_error("/configured/python") or "")
     marker.unlink()
-    assert "missing" in capabilities._lasagna_runtime_error("/configured/python")
+    assert "missing" in capabilities._lasagna_runtime_error(None)
 
 
 def test_probe_timeout_is_bounded_and_reaps_the_process_group(tmp_path, monkeypatch):

@@ -128,3 +128,63 @@ def test_missing_chunks_render_but_stay_marked(preview):
     )
     assert response.status_code == 200
     assert response.content.startswith(b"\x89PNG")
+
+
+@pytest.mark.parametrize(
+    "name,args",
+    [
+        ("probe.flatten_settings", {"path": "/etc/passwd"}),
+        ("probe.field_continuation", {"run": "/etc"}),
+        ("field.range", {"kind": "npy", "path": "/etc/passwd"}),
+        ("geometry.zarr_inventory", {"root": "/etc"}),
+        ("geometry.lasagna_boxes", {"path": "/etc/passwd", "ct": {}}),
+        ("geometry.ct_frame", {"source": "/etc", "parameters": {}}),
+        ("coverage.compute", {"paths": {"source": "/etc"}, "parameters": {}}),
+        ("coverage.compute", {"paths": {}, "parameters": {}, "source": "/etc"}),
+        ("mesh.describe", {"root": "/etc", "path": "/etc/passwd"}),
+    ],
+)
+def test_science_endpoint_rejects_paths_outside_managed_roots(preview, monkeypatch, name, args):
+    from studio_preview import main as preview_main
+
+    called = False
+
+    def should_not_run(**kwargs):
+        nonlocal called
+        called = True
+        return {}
+
+    monkeypatch.setattr(preview_main, "resolve", lambda _name: (should_not_run, False))
+    response = preview.post(f"/science/{name}", headers=TOKEN, json={"args": args})
+    assert response.status_code == 403, (name, args, response.text)
+    assert response.json()["code"] == "PATH_OUTSIDE_ROOTS"
+    assert called is False
+
+
+def test_science_probe_lasagna_rejects_client_override(preview, monkeypatch):
+    from studio_preview import main as preview_main
+
+    seen: list[object] = []
+
+    def fake_lasagna(lasagna_python=None):
+        seen.append(lasagna_python)
+        return None
+
+    monkeypatch.setattr(preview_main, "resolve", lambda _name: (fake_lasagna, False))
+    refused = preview.post(
+        "/science/probe.lasagna",
+        headers=TOKEN,
+        json={"args": {"lasagna_python": "/nonexistent/probe-sentinel"}},
+    )
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["code"] == "SERVER_OWNED_PATH"
+    assert seen == []
+
+    allowed = preview.post(
+        "/science/probe.lasagna",
+        headers=TOKEN,
+        json={"args": {"lasagna_python": None}},
+    )
+    assert allowed.status_code == 200, allowed.text
+    assert allowed.json() == {"result": None}
+    assert seen == [None]

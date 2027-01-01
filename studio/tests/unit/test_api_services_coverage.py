@@ -397,6 +397,7 @@ def test_storage_npy_npz_sqlite_json_image_obj_and_inspect_path(tmp_path, monkey
     assert err.value.code == "MESH_TOO_LARGE"
 
     # inspect_path across file and directory types
+    monkeypatch.setenv("STUDIO_PREVIEW_ROOTS", str(tmp_path))
     bundle_dir = tmp_path / "bundle"
     bundle_dir.mkdir()
     (bundle_dir / "RUN.json").write_text(json.dumps({"status": "COMPLETE"}))

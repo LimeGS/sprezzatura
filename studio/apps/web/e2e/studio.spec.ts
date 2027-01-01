@@ -508,9 +508,13 @@ test("admin exposes workers, storage and audit without membership management", a
   await expect(page.getByRole("heading", { name: "Runtime profiles" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Workers" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Project memberships" })).toHaveCount(0);
+  await expect(page.getByText("ONLINE", { exact: true }).first()).toBeVisible();
+
+  await page.getByRole("tab", { name: "Storage & Archives" }).click();
   await expect(page.getByRole("heading", { name: "Storage", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Retention" })).toBeVisible();
-  await expect(page.getByText("ONLINE", { exact: true }).first()).toBeVisible();
   await expect(page.getByText("managed-data", { exact: true }).first()).toBeVisible();
+
+  await page.getByRole("tab", { name: "Audit" }).click();
   await expect(page.getByRole("heading", { name: /Audit · [1-9]/ })).toBeVisible();
 });

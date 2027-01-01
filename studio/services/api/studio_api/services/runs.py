@@ -8,10 +8,11 @@ import json
 import math
 import re
 import struct
-from datetime import datetime, timezone
+from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 from studio_adapters.recipes import RECIPES, get_recipe
 from studio_adapters.registry import get_adapter
@@ -71,11 +72,11 @@ RESUME_SET = re.compile(r"^\s*[A-Za-z_][A-Za-z0-9_-]*\s*=")
 
 
 def _utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def resume_operation(operation_id: str, until: str | None = None) -> str | None:
@@ -84,12 +85,7 @@ def resume_operation(operation_id: str, until: str | None = None) -> str | None:
     return RESUME_OPERATION.get(operation_id)
 
 
-def run_dict(session: Session, run: Run) -> dict:
-    attempts = list(
-        session.scalars(select(Attempt).where(Attempt.run_id == run.id).order_by(Attempt.attempt_no.desc()))
-    )
-    latest = attempts[0] if attempts else None
-    native_only = settings().native_only
+def _run_dict(run: Run, *, attempt_count: int, latest: Attempt | None, native_only: bool) -> dict:
     return {
         "id": run.id,
         "project_id": run.project_id,
@@ -107,13 +103,52 @@ def run_dict(session: Session, run: Run) -> dict:
         "created_by": run.created_by,
         "created_at": run.created_at.isoformat(),
         "updated_at": run.updated_at.isoformat(),
-        "attempt_count": len(attempts),
+        "attempt_count": attempt_count,
         "latest_attempt": attempt_dict(latest) if latest else None,
         "allowed_actions": [],
         "stage_operations": [] if native_only else stage_operations(run.operation_id),
         "stage_parameters": {} if native_only else stage_parameter_schemas(run.operation_id),
         "resume_parameters": {} if native_only else resume_parameter_schemas(run),
     }
+
+
+def run_page(session: Session, runs: Sequence[Run]) -> list[dict]:
+    if not runs:
+        return []
+    run_ids = list(dict.fromkeys(run.id for run in runs))
+    stats = (
+        select(
+            Attempt.run_id,
+            func.count(Attempt.id).label("attempt_count"),
+            func.max(Attempt.attempt_no).label("latest_no"),
+        )
+        .where(Attempt.run_id.in_(run_ids))
+        .group_by(Attempt.run_id)
+        .subquery()
+    )
+    latest_by_run: dict[str, tuple[int, Attempt]] = {
+        attempt.run_id: (attempt_count, attempt)
+        for attempt, attempt_count in session.execute(
+            select(Attempt, stats.c.attempt_count).join(
+                stats,
+                (Attempt.run_id == stats.c.run_id) & (Attempt.attempt_no == stats.c.latest_no),
+            )
+        )
+    }
+    native_only = settings().native_only
+    return [
+        _run_dict(
+            run,
+            attempt_count=latest_by_run[run.id][0] if run.id in latest_by_run else 0,
+            latest=latest_by_run[run.id][1] if run.id in latest_by_run else None,
+            native_only=native_only,
+        )
+        for run in runs
+    ]
+
+
+def run_dict(session: Session, run: Run) -> dict:
+    return run_page(session, [run])[0]
 
 
 def attempt_dict(attempt: Attempt) -> dict:

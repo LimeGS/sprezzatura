@@ -110,13 +110,13 @@ def test_donor_retry_is_coordinated_with_consumer_dispatch(
         assignment = claim(client, worker)
         assert assignment["run_id"] == consumer["id"]
         if dispatched == "lost":
-            from datetime import datetime, timedelta, timezone
+            from datetime import UTC, datetime, timedelta
 
             from studio_api.services.worker_service import reconcile_stale
             from studio_api.settings import settings
 
             with SessionLocal() as db:
-                db.get(Attempt, assignment["attempt_id"]).heartbeat_at = datetime.now(timezone.utc) - timedelta(days=1)
+                db.get(Attempt, assignment["attempt_id"]).heartbeat_at = datetime.now(UTC) - timedelta(days=1)
                 db.flush()
                 assert consumer["id"] in reconcile_stale(db, settings())
                 db.commit()

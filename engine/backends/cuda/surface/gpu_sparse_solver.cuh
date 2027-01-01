@@ -671,7 +671,6 @@ public:
 
     bool used_cudss() const noexcept { return use_cudss_; }
     bool used_mixed() const noexcept { return last_used_mixed_; }
-    bool used_pcg() const noexcept { return use_pcg_; }
 
 private:
     int n_ = 0;

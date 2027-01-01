@@ -1,7 +1,7 @@
 """Validate optional runtime sidecars; measurements never establish scientific completion."""
 
 import math
-from datetime import timezone
+from datetime import UTC
 
 
 def measured(value):
@@ -36,7 +36,7 @@ def parse(value, attempt, now):
         return None
     created = getattr(attempt, "created_at", None)
     if created is not None:
-        created = created.replace(tzinfo=timezone.utc) if created.tzinfo is None else created
+        created = created.replace(tzinfo=UTC) if created.tzinfo is None else created
         if value["phase_started_at"] < created.timestamp() - 1:
             return None
     advanced = value.get("advanced_at")

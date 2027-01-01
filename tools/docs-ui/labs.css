@@ -5,6 +5,7 @@
   font-size: 14px;
 }
 .lab-frame {
+  --focus: #5ad5bf;
   border: 1px solid var(--line);
   border-radius: 14px;
   background:
@@ -58,6 +59,7 @@
   font: 500 15px var(--mono);
 }
 .lab-result {
+  --focus: var(--accent);
   background: var(--paper);
   color: var(--text);
   padding: 14px 18px 16px;

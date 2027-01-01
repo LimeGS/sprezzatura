@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { RunMonitoring } from "../api/types";
-import { formatBytes } from "../ui";
+import { Disclosure, formatBytes } from "../ui";
 
 export function ResumeActivity({ monitoring }: { monitoring: RunMonitoring }) {
   const [now, setNow] = useState(Date.now() / 1000);
@@ -36,8 +36,11 @@ export function ResumeActivity({ monitoring }: { monitoring: RunMonitoring }) {
       <p className="text-xs text-muted-foreground">
         Validation counts and ETA are not reported by this runtime. No completion percentage is inferred.
       </p>
-      <details className="border-t border-border pt-2 text-xs text-muted-foreground">
-        <summary className="w-fit cursor-pointer py-1">Startup diagnostics</summary>
+      <Disclosure
+        summary="Startup diagnostics"
+        variant="subtle"
+        className="border-t border-border pt-2 text-xs text-muted-foreground"
+      >
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <div>
             <p className="text-muted-foreground">Worker heartbeat</p>
@@ -76,7 +79,7 @@ export function ResumeActivity({ monitoring }: { monitoring: RunMonitoring }) {
           contact, not validation completion.
         </p>
         <p className="mt-2">Previous checkpoints are retained work, not checks completed in this attempt.</p>
-      </details>
+      </Disclosure>
     </section>
   );
 }

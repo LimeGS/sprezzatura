@@ -53,7 +53,7 @@ export function isNativeTerminal(status: string | undefined): boolean {
 export function nativeStatusTone(status: string | undefined): "good" | "warn" | "bad" | "info" | "neutral" {
   if (status === "SUCCEEDED") return "good";
   if (status === "RUNNING" || status === "QUEUED" || status === "STOP_REQUESTED") return "info";
-  if (status === "PAUSED") return "warn";
+  if (status === "PAUSED" || status === "STOPPED" || status === "CANCELLED") return "warn";
   if (status === "FAILED" || status === "REJECTED" || status === "RECONCILIATION_REQUIRED") return "bad";
   return "neutral";
 }

@@ -1,5 +1,6 @@
 #include "wf/patches.hpp"
 
+#include <chrono>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -116,8 +117,128 @@ void rigid() {
     charts[0].mesh.faces[0][2]=55;
     reject([&]{seam_links(charts);});
 }
+void large_chart_weld() {
+    constexpr Index n=200;
+    constexpr Index side=n+1;
+    Mesh m;
+    m.vertices.reserve(side*side);
+    m.uv.reserve(side*side);
+    m.faces.reserve(2*n*n);
+    for (Index j=0;j<=n;++j) for (Index i=0;i<=n;++i) {
+        double u=static_cast<double>(i);
+        double v=static_cast<double>(j);
+        if (i>0 && i<n && j>0 && j<n) {
+            u+=.15*std::sin(.3*static_cast<double>(i)+.2*static_cast<double>(j));
+            v+=.15*std::cos(.2*static_cast<double>(i)-.3*static_cast<double>(j));
+        }
+        m.vertices.push_back({u,v,0});
+        m.uv.push_back({u,v});
+    }
+    for (Index j=0;j<n;++j) for (Index i=0;i<n;++i) {
+        Index k=j*side+i;
+        m.faces.push_back({k,k+1,k+side+1});
+        m.faces.push_back({k,k+side+1,k+side});
+    }
+    // Affine boundary displacement is an exact harmonic solution for any cotangent mesh.
+    auto affine=[](PatchUV p) -> PatchUV {
+        return {1.03*p[0]-.02*p[1]+3.5,.01*p[0]+.98*p[1]-2.25};
+    };
+    PatchTargets fixed;
+    for (Index j=0;j<=n;++j) for (Index i=0;i<=n;++i) {
+        if (i==0 || i==n || j==0 || j==n) {
+            Index idx=j*side+i;
+            fixed[idx]=affine(m.uv[idx]);
+        }
+    }
+    auto t0=std::chrono::steady_clock::now();
+    auto out=weld_chart(m,{0,0,0},fixed);
+    auto t1=std::chrono::steady_clock::now();
+    double ms=std::chrono::duration<double,std::milli>(t1-t0).count();
+    check(out.size()==side*side,"wrong large chart output size");
+    for (const auto& [idx,p]:fixed) check(out[idx]==p,"large chart fixed target drift");
+    for (Index i=0;i<out.size();++i) {
+        auto expected=affine(m.uv[i]);
+        near(out[i][0],expected[0]);
+        near(out[i][1],expected[1]);
+    }
+#ifdef NDEBUG
+    check(ms<2000.,"large chart weld exceeded latency budget");
+#else
+    (void)ms;
+#endif
+
+    // Non-linear boundary perturbation on 200x200 grid.
+    PatchTargets wave;
+    for (Index i=0;i<=n;++i) {
+        double di=static_cast<double>(i);
+        wave[i]={di+1.5,.5+.2*std::sin(.1*di)};
+        wave[n*side+i]={di+1.5,static_cast<double>(n)+.5-.2*std::cos(.1*di)};
+    }
+    auto welded=weld_chart(m,{0,0,0},wave);
+    check(welded.size()==side*side,"wrong wave chart output size");
+    for (const auto& [idx,p]:wave) check(welded[idx]==p,"wave fixed target drift");
+    for (const auto& p:welded) check(std::isfinite(p[0]) && std::isfinite(p[1]),"nonfinite wave UV");
+
+    // Skewed/obtuse triangulation above the dense threshold (>192 unknowns).
+    constexpr Index on=20;
+    constexpr Index oside=on+1;
+    Mesh obtuse;
+    obtuse.vertices.reserve(oside*oside);
+    obtuse.uv.reserve(oside*oside);
+    obtuse.faces.reserve(2*on*on);
+    for (Index j=0;j<=on;++j) for (Index i=0;i<=on;++i) {
+        double u=static_cast<double>(i)+.75*static_cast<double>(j);
+        double v=.5*static_cast<double>(j);
+        obtuse.vertices.push_back({u,v,0});
+        obtuse.uv.push_back({u,v});
+    }
+    for (Index j=0;j<on;++j) for (Index i=0;i<on;++i) {
+        Index k=j*oside+i;
+        obtuse.faces.push_back({k,k+1,k+oside+1});
+        obtuse.faces.push_back({k,k+oside+1,k+oside});
+    }
+    PatchTargets ofixed;
+    for (Index j=0;j<=on;++j) for (Index i=0;i<=on;++i) {
+        if (i==0 || i==on || j==0 || j==on) {
+            Index idx=j*oside+i;
+            ofixed[idx]=affine(obtuse.uv[idx]);
+        }
+    }
+    auto oout=weld_chart(obtuse,{0,0,0},ofixed);
+    for (const auto& [idx,p]:ofixed) check(oout[idx]==p,"obtuse fixed target drift");
+    for (Index i=0;i<oout.size();++i) {
+        auto expected=affine(obtuse.uv[i]);
+        near(oout[i][0],expected[0]);
+        near(oout[i][1],expected[1]);
+    }
+}
+void large_seam_targets() {
+    // Two charts sharing a 201-vertex seam (>192 unknowns in seam_targets).
+    constexpr Index n=200;
+    std::vector<PatchChart> charts={square(0,0,n),square(n,0,n)};
+    for (Index j=0;j<=n;++j) {
+        charts[1].mesh.uv[j*(n+1)][0]+=.05*std::sin(.1*static_cast<double>(j));
+        charts[1].mesh.uv[j*(n+1)][1]+=.03*std::cos(.1*static_cast<double>(j));
+    }
+    auto l=seam_links(charts);
+    check(l.links.size()==1 && l.links[0].vertices.size()==n+1,"wrong large seam size");
+    std::array<Index,2> component{0,1};
+    auto fit=fit_poses(charts,l.links,component);
+    check(fit.converged,"large seam fit did not converge");
+    auto targets=seam_targets(charts,l.links,fit);
+    check(targets[0].size()==n+1 && targets[1].size()==n+1,"wrong large seam target count");
+    for (auto [i,j]:l.links[0].vertices)
+        check(targets[0].at(i)==targets[1].at(j),"large seam target mismatch");
+}
 } // namespace
 int main() {
-    try { seam_cycle(); large_extension(); large_registration(); rigid(); }
+    try {
+        seam_cycle();
+        large_extension();
+        large_registration();
+        rigid();
+        large_chart_weld();
+        large_seam_targets();
+    }
     catch (const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
 }

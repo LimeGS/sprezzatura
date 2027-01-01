@@ -52,6 +52,7 @@ docs-notebooks: docs-portal-test
 	@PYTHON="$(PYTHON)" bash tests/integration/docs_notebooks.sh "$(or $(BUILD),build/cpp)"
 docs-portal-test:
 	@$(PYTHON) python/sprezzatura/generate_commands.py --check
+	@$(PYTHON) python/sprezzatura/docs_tools/generate_mcp_docs.py --check
 	@$(PYTHON) python/sprezzatura/tests/portal_checks.py
 	@$(PYTHON) python/sprezzatura/tests/ct_data_checks.py
 	@$(PYTHON) python/sprezzatura/tests/ste_checks.py

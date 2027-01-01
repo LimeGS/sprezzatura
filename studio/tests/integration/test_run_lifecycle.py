@@ -198,7 +198,7 @@ def test_run_outputs_list_and_serve_only_viewable_files(client, headers, project
 
 
 def test_freshly_claimed_attempt_is_not_declared_stale(client, headers, project_id, worker):
-    from datetime import datetime, timedelta, timezone
+    from datetime import UTC, datetime, timedelta
 
     from studio_api.db import session_scope
     from studio_api.models import Attempt
@@ -220,7 +220,7 @@ def test_freshly_claimed_attempt_is_not_declared_stale(client, headers, project_
 
     with session_scope() as session:
         attempt = session.get(Attempt, assignment["attempt_id"])
-        attempt.heartbeat_at = datetime.now(timezone.utc) - timedelta(seconds=600)
+        attempt.heartbeat_at = datetime.now(UTC) - timedelta(seconds=600)
     with session_scope() as session:
         assert worker_service.reconcile_stale(session, settings()) == [run["id"]]
 
@@ -347,7 +347,7 @@ def test_settings_are_reachable_for_the_scheduler():
 
 
 def test_the_original_process_reattaches_after_an_api_outage(client, headers, project_id, worker):
-    from datetime import datetime, timedelta, timezone
+    from datetime import UTC, datetime, timedelta
 
     from studio_api.db import session_scope
     from studio_api.models import Attempt
@@ -361,7 +361,7 @@ def test_the_original_process_reattaches_after_an_api_outage(client, headers, pr
     assert client.post(url, headers=token, json={"process_identity": {"pid": 1}}).status_code == 200
     with session_scope() as session:
         attempt = session.get(Attempt, assignment["attempt_id"])
-        attempt.heartbeat_at = datetime.now(timezone.utc) - timedelta(seconds=600)
+        attempt.heartbeat_at = datetime.now(UTC) - timedelta(seconds=600)
         fencing = attempt.fencing_token
     with session_scope() as session:
         assert worker_service.reconcile_stale(session, settings()) == [run["id"]]

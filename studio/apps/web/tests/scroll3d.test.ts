@@ -500,3 +500,63 @@ test("Scroll3D renders strictly on demand for pointer drag and wheel zoom when s
     h.restore();
   }
 });
+
+test("Scroll3D controller imperative rotate, zoom, and reset clamp bounds and redraw when pausing spin", () => {
+  const fixture = makeFixture();
+  const h = createHarness(false);
+  try {
+    const controller = createScroll3DController({
+      canvas: h.canvas,
+      wrapper: h.wrapper,
+      viewRef: h.viewRef,
+      onReady: () => {
+        h.metrics.readyCalls += 1;
+      },
+    });
+    const state: Scroll3DRenderState = {
+      ...fixture,
+      size: { width: 200, height: 150 },
+      spinning: true,
+      visibleLayers: 3,
+    };
+    controller.update(state);
+    const putBefore = h.metrics.putImageData;
+
+    // Manual orbit + pausing spinning in the same turn still redraws the rotated frame
+    controller.rotate(1, 1);
+    assert.ok(h.viewRef.current.yaw > 0.7);
+    assert.ok(h.viewRef.current.pitch > 0.35);
+    controller.update({ ...state, spinning: false });
+    assert.equal(h.metrics.putImageData, putBefore + 1, "dirty view must redraw when spinning pauses");
+    assert.equal(h.pendingFrames.size, 0);
+
+    // Pitch clamps to [-1.2, 1.2]
+    for (let i = 0; i < 30; i += 1) controller.rotate(0, 1);
+    assert.equal(h.viewRef.current.pitch, 1.2);
+    for (let i = 0; i < 60; i += 1) controller.rotate(0, -1);
+    assert.equal(h.viewRef.current.pitch, -1.2);
+
+    // Zoom clamps to [0.5, 60]
+    for (let i = 0; i < 40; i += 1) controller.zoom(1);
+    assert.equal(h.viewRef.current.zoom, 60);
+    for (let i = 0; i < 60; i += 1) controller.zoom(-1);
+    assert.equal(h.viewRef.current.zoom, 0.5);
+
+    // Reset restores default camera and schedules redraw
+    h.flushNextFrame(100);
+    controller.reset();
+    assert.deepEqual(h.viewRef.current, { yaw: 0.7, pitch: 0.35, zoom: 1 });
+    assert.equal(h.pendingFrames.size, 1);
+    h.flushNextFrame(200);
+    assert.equal(h.pendingFrames.size, 0);
+
+    // Disposed controller ignores imperative calls
+    controller.dispose();
+    controller.rotate(1, 0);
+    controller.zoom(1);
+    controller.reset();
+    assert.deepEqual(h.viewRef.current, { yaw: 0.7, pitch: 0.35, zoom: 1 });
+  } finally {
+    h.restore();
+  }
+});

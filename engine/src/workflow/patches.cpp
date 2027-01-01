@@ -1,7 +1,9 @@
 #include "wf/patches.hpp"
+#include "surface_solver.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <numeric>
 #include <queue>
 #include <set>
@@ -15,8 +17,112 @@ using Edge=std::array<Index,2>;
 using Values=std::vector<double>;
 using Charts=std::span<const PatchChart>;
 using Links=std::span<const PatchLink>;
-using Matrix=std::vector<std::map<Index,double>>;
 constexpr Index absent=std::numeric_limits<Index>::max();
+constexpr Index kDirectSolveLimit=1'000'000;
+constexpr Index kMaxDirectEntries=45'000'000;
+
+struct CsrMatrix {
+    Index n=0;
+    Values diag;
+    std::vector<Index> row_ptr;
+    std::vector<Index> col_idx;
+    Values values;
+
+    void apply(const Values& v,Values& out) const {
+        for (Index i=0;i<n;++i) {
+            double sum=diag[i]*v[i];
+            for (Index k=row_ptr[i],end=row_ptr[i+1];k<end;++k)
+                sum+=values[k]*v[col_idx[k]];
+            out[i]=sum;
+        }
+    }
+    std::vector<Edge> upper_edges() const {
+        std::vector<Edge> edges;
+        edges.reserve(col_idx.size()/2);
+        for (Index i=0;i<n;++i) {
+            for (Index k=row_ptr[i],end=row_ptr[i+1];k<end;++k) {
+                if (col_idx[k]>i) edges.push_back({i,col_idx[k]});
+            }
+        }
+        return edges;
+    }
+};
+
+struct SparseBuilder {
+    struct Entry {
+        Index u;
+        Index v;
+        double w;
+    };
+    Index n=0;
+    Values diag;
+    std::vector<Entry> off;
+
+    explicit SparseBuilder(Index size=0):n(size),diag(size,0.) {}
+
+    void add_diag(Index i,double w) { diag[i]+=w; }
+    void add_symmetric(Index i,Index j,double w) {
+        if (i==j) { diag[i]+=w; return; }
+        if (i>j) std::swap(i,j);
+        off.push_back({i,j,w});
+    }
+    void add_laplace(Index i,Index j,double w) {
+        diag[i]+=w;
+        diag[j]+=w;
+        if (i==j) return;
+        if (i>j) std::swap(i,j);
+        off.push_back({i,j,-w});
+    }
+
+    CsrMatrix build() const {
+        CsrMatrix m;
+        m.n=n;
+        m.diag=diag;
+        m.row_ptr.assign(n+1,0);
+        if (n==0 || off.empty()) return m;
+
+        for (const auto& e:off) {
+            ++m.row_ptr[e.u+1];
+            ++m.row_ptr[e.v+1];
+        }
+        for (Index i=0;i<n;++i) m.row_ptr[i+1]+=m.row_ptr[i];
+
+        struct Pair { Index col; double val; };
+        std::vector<Pair> work(m.row_ptr[n]);
+        std::vector<Index> cur(m.row_ptr.begin(),m.row_ptr.begin()+static_cast<std::ptrdiff_t>(n));
+        for (const auto& e:off) {
+            work[cur[e.u]++]={e.v,e.w};
+            work[cur[e.v]++]={e.u,e.w};
+        }
+
+        m.col_idx.reserve(work.size());
+        m.values.reserve(work.size());
+        Index write_pos=0;
+        for (Index i=0;i<n;++i) {
+            Index b=m.row_ptr[i],e=m.row_ptr[i+1];
+            m.row_ptr[i]=write_pos;
+            if (e-b>1) {
+                std::sort(work.begin()+static_cast<std::ptrdiff_t>(b),
+                          work.begin()+static_cast<std::ptrdiff_t>(e),
+                          [](const Pair& a,const Pair& b_item) { return a.col<b_item.col; });
+            }
+            for (Index k=b;k<e;) {
+                Index col=work[k].col;
+                double sum=work[k].val;
+                ++k;
+                while (k<e && work[k].col==col) {
+                    sum+=work[k].val;
+                    ++k;
+                }
+                m.col_idx.push_back(col);
+                m.values.push_back(sum);
+                ++write_pos;
+            }
+        }
+        m.row_ptr[n]=write_pos;
+        return m;
+    }
+};
 
 void check(bool ok,const char* message) {
     if (!ok) throw std::invalid_argument(message);
@@ -84,49 +190,35 @@ struct Groups {
     void join(Index a,Index b){ parent[find(b)]=find(a); }
 };
 
-// Small systems use Cholesky. Keep large charts sparse throughout and
-// verify the actual residual of Jacobi-preconditioned conjugate gradients.
-Values solve(const Matrix& a,const Values& rhs) {
-    Index n=a.size();
-    check(finite(rhs),"nonfinite patch right-hand side");
-    if (n<=192) {
-        Values l(n*n),x=rhs;
-        for (Index i=0;i<n;++i) {
-            for (auto [j,v]:a[i]) l[i*n+j]=v;
-            for (Index j=0;j<=i;++j) {
-                double& s=l[i*n+j];
-                for (Index k=0;k<j;++k) s-=l[i*n+k]*l[j*n+k];
-                if (i==j) {
-                    check(s>0 && std::isfinite(s),"singular patch system");
-                    s=std::sqrt(s);
-                } else s/=l[j*n+j];
-            }
-            for (Index j=0;j<i;++j) x[i]-=l[i*n+j]*x[j];
-            x[i]/=l[i*n+i];
-        }
-        for (Index i=n;i-->0;) {
-            for (Index j=i+1;j<n;++j) x[i]-=l[j*n+i]*x[j];
-            x[i]/=l[i*n+i];
-        }
-        check(finite(x),"nonfinite patch solution");
-        return x;
+double dot_vec(const Values& u,const Values& v) {
+    return std::inner_product(u.begin(),u.end(),v.begin(),0.);
+}
+
+bool try_analyze_direct(detail::SymbolicCholesky& sym,Index n,
+                        const std::vector<Edge>& edges) {
+    if (n==0 || n>kDirectSolveLimit) return false;
+    try {
+        sym.analyze(n,edges);
+    } catch (const std::invalid_argument&) {
+        sym=detail::SymbolicCholesky{};
+        return false;
     }
-    auto product=[](const Values& u,const Values& v) {
-        return std::inner_product(u.begin(),u.end(),v.begin(),0.);
-    };
+    if (sym.entry_count>kMaxDirectEntries) {
+        sym=detail::SymbolicCholesky{};
+        return false;
+    }
+    return true;
+}
+
+Values solve_cg_csr(const CsrMatrix& a,const Values& rhs) {
+    Index n=a.n;
     Values x(n),r=rhs,p(n),ap(n),inv(n);
-    auto apply=[&](const Values& v) {
-        for (Index i=0;i<n;++i) {
-            ap[i]=0;
-            for (auto [j,c]:a[i]) ap[i]+=c*v[j];
-        }
-    };
     for (Index i=0;i<n;++i) {
-        auto d=a[i].at(i);
+        double d=a.diag[i];
         check(d>0 && std::isfinite(d),"invalid patch diagonal");
-        inv[i]=1/d;
+        inv[i]=1./d;
     }
-    double norm=product(r,r),last=0;
+    double norm=dot_vec(r,r),last=0;
     check(std::isfinite(norm),"invalid patch residual");
     if (!norm) return x;
     for (Index k=0;k<std::min<Index>(4*n,20000);++k) {
@@ -134,23 +226,150 @@ Values solve(const Matrix& a,const Values& rhs) {
         for (Index i=0;i<n;++i) rho+=r[i]*r[i]*inv[i];
         for (Index i=0;i<n;++i) p[i]=r[i]*inv[i]+(last?rho/last:0.)*p[i];
         last=rho;
-        apply(p);
-        double denom=product(p,ap);
+        a.apply(p,ap);
+        double denom=dot_vec(p,ap);
         check(denom>0 && std::isfinite(denom),"patch CG failed");
         double step=rho/denom;
         for (Index i=0;i<n;++i) { x[i]+=step*p[i]; r[i]-=step*ap[i]; }
-        if (product(r,r)<=1e-24*norm) {
-            apply(x);
+        if (dot_vec(r,r)<=1e-24*norm) {
+            a.apply(x,ap);
             for (Index i=0;i<n;++i) r[i]=rhs[i]-ap[i];
-            if (product(r,r)<=1e-20*norm && finite(x)) return x;
+            if (dot_vec(r,r)<=1e-20*norm && finite(x)) return x;
             last=0;
         }
     }
     throw std::runtime_error("patch CG did not converge");
 }
-void laplace(Matrix& a,Index i,Index j,double weight) {
-    a[i][i]+=weight; a[j][j]+=weight;
-    a[i][j]-=weight; a[j][i]-=weight;
+
+bool refine_and_verify(const CsrMatrix& a,const detail::RealCholesky& chol,
+                       const Values& rhs,double norm,Values& x,
+                       Values& ax,Values& r,Values& dx) {
+    Index n=a.n;
+    if (!norm) {
+        std::fill(x.begin(),x.end(),0.);
+        return true;
+    }
+    if (!finite(x)) return false;
+    a.apply(x,ax);
+    double rr=0;
+    for (Index i=0;i<n;++i) {
+        r[i]=rhs[i]-ax[i];
+        rr+=r[i]*r[i];
+    }
+    for (int ref=0;ref<2;++ref) {
+        if (rr<=1e-20*norm && std::isfinite(rr) && finite(x)) return true;
+        chol.solve_into(r,dx);
+        if (!finite(dx)) return false;
+        for (Index i=0;i<n;++i) x[i]+=dx[i];
+        a.apply(x,ax);
+        rr=0;
+        for (Index i=0;i<n;++i) {
+            r[i]=rhs[i]-ax[i];
+            rr+=r[i]*r[i];
+        }
+    }
+    return rr<=1e-20*norm && std::isfinite(rr) && finite(x);
+}
+
+Values factor_dense_cholesky(const CsrMatrix& a) {
+    Index n=a.n;
+    Values l(n*n);
+    for (Index i=0;i<n;++i) {
+        l[i*n+i]=a.diag[i];
+        for (Index k=a.row_ptr[i],end=a.row_ptr[i+1];k<end;++k) {
+            if (a.col_idx[k]<i) l[i*n+a.col_idx[k]]=a.values[k];
+        }
+        for (Index j=0;j<=i;++j) {
+            double& s=l[i*n+j];
+            for (Index k=0;k<j;++k) s-=l[i*n+k]*l[j*n+k];
+            if (i==j) {
+                check(s>0 && std::isfinite(s),"singular patch system");
+                s=std::sqrt(s);
+            } else s/=l[j*n+j];
+        }
+    }
+    return l;
+}
+
+Values backsolve_dense_cholesky(const Values& l,Index n,const Values& rhs) {
+    Values x=rhs;
+    for (Index i=0;i<n;++i) {
+        for (Index j=0;j<i;++j) x[i]-=l[i*n+j]*x[j];
+        x[i]/=l[i*n+i];
+    }
+    for (Index i=n;i-->0;) {
+        for (Index j=i+1;j<n;++j) x[i]-=l[j*n+i]*x[j];
+        x[i]/=l[i*n+i];
+    }
+    check(finite(x),"nonfinite patch solution");
+    return x;
+}
+
+bool factor_sparse_cholesky(const CsrMatrix& a,detail::SymbolicCholesky& sym,
+                            detail::RealCholesky& chol) {
+    auto edges=a.upper_edges();
+    if (!try_analyze_direct(sym,a.n,edges)) return false;
+    chol.prepare(sym);
+    for (Index i=0;i<a.n;++i) chol.add_diagonal(i,a.diag[i]);
+    for (Index i=0;i<a.n;++i) {
+        for (Index k=a.row_ptr[i],end=a.row_ptr[i+1];k<end;++k) {
+            if (a.col_idx[k]>i) chol.scatter_symmetric(i,a.col_idx[k],a.values[k]);
+        }
+    }
+    return chol.factor();
+}
+
+// Small systems use dense Cholesky. Large systems factor once with sparse
+// RealCholesky, apply iterative refinement and residual verification, and
+// fall back to CSR Jacobi-preconditioned conjugate gradients if needed.
+Values solve(const CsrMatrix& a,const Values& rhs) {
+    Index n=a.n;
+    check(finite(rhs),"nonfinite patch right-hand side");
+    if (n==0) return {};
+    if (n<=192) {
+        Values l=factor_dense_cholesky(a);
+        return backsolve_dense_cholesky(l,n,rhs);
+    }
+    double norm=dot_vec(rhs,rhs);
+    check(std::isfinite(norm),"invalid patch residual");
+    if (!norm) return Values(n);
+
+    detail::SymbolicCholesky sym;
+    detail::RealCholesky chol;
+    if (factor_sparse_cholesky(a,sym,chol)) {
+        Values x(n),ax(n),r(n),dx(n);
+        chol.solve_into(rhs,x);
+        if (refine_and_verify(a,chol,rhs,norm,x,ax,r,dx)) return x;
+    }
+    return solve_cg_csr(a,rhs);
+}
+
+std::array<Values,2> solve2(const CsrMatrix& a,const Values& rhs0,const Values& rhs1) {
+    Index n=a.n;
+    check(finite(rhs0),"nonfinite patch right-hand side");
+    check(finite(rhs1),"nonfinite patch right-hand side");
+    if (n==0) return {Values{},Values{}};
+    if (n<=192) {
+        Values l=factor_dense_cholesky(a);
+        return {backsolve_dense_cholesky(l,n,rhs0),backsolve_dense_cholesky(l,n,rhs1)};
+    }
+    double norm0=dot_vec(rhs0,rhs0);
+    double norm1=dot_vec(rhs1,rhs1);
+    check(std::isfinite(norm0) && std::isfinite(norm1),"invalid patch residual");
+    if (!norm0 && !norm1) return {Values(n),Values(n)};
+
+    detail::SymbolicCholesky sym;
+    detail::RealCholesky chol;
+    if (factor_sparse_cholesky(a,sym,chol)) {
+        Values x0(n),x1(n),ax(n),r(n),dx(n);
+        chol.solve2_into(rhs0,rhs1,x0,x1);
+        bool ok0=refine_and_verify(a,chol,rhs0,norm0,x0,ax,r,dx);
+        bool ok1=refine_and_verify(a,chol,rhs1,norm1,x1,ax,r,dx);
+        if (!ok0) x0=solve_cg_csr(a,rhs0);
+        if (!ok1) x1=solve_cg_csr(a,rhs1);
+        return {std::move(x0),std::move(x1)};
+    }
+    return {solve_cg_csr(a,rhs0),solve_cg_csr(a,rhs1)};
 }
 
 Vec relative_pose(Charts charts,const PatchLink& e,Index known,const Vec& parent) {
@@ -279,7 +498,7 @@ PatchFit fit_poses(Charts charts,Links links,std::span<const Index> component) {
     std::map<Index,Index> offset;
     for (const auto& item:poses) if (item.first!=root) offset.emplace(item.first,3*offset.size());
     Index n=3*offset.size();
-    auto score=[&](const auto& state,Matrix* h,Values* rhs) {
+    auto score=[&](const auto& state,SparseBuilder* h,Values* rhs) {
         double cost=0;
         for (auto& s:samples) {
             auto& pi=state.at(s.i);
@@ -301,9 +520,9 @@ PatchFit fit_poses(Charts charts,Links links,std::span<const Index> component) {
                 for (Index i=0;i<used;++i) {
                     auto [u,x]=row[i];
                     (*rhs)[u]-=s.weight*x*r[d];
-                    for (Index j=0;j<used;++j) {
+                    for (Index j=i;j<used;++j) {
                         auto [v,y]=row[j];
-                        (*h)[u][v]+=s.weight*x*y;
+                        h->add_symmetric(u,v,s.weight*x*y);
                     }
                 }
             }
@@ -314,11 +533,12 @@ PatchFit fit_poses(Charts charts,Links links,std::span<const Index> component) {
     check(std::isfinite(result.cost),"invalid patch registration cost");
     result.converged=result.cost<1e-20;
     for (Index iter=0;iter<200 && !result.converged;++iter) {
-        Matrix h(n);
+        SparseBuilder h(n);
         Values rhs(n);
         score(poses,&h,&rhs);
-        for (Index i=0;i<n;++i) h[i][i]+=1e-12*std::max(h[i][i],1.);
-        auto step=solve(h,rhs);
+        for (Index i=0;i<n;++i) h.diag[i]+=1e-12*std::max(h.diag[i],1.);
+        auto mat=h.build();
+        auto step=solve(mat,rhs);
         double largest=0;
         for (Index i=0;i<n;++i) {
             if (!(i%3)) step[i]*=.01;
@@ -370,14 +590,14 @@ std::map<Index,PatchTargets> seam_targets(Charts charts,Links links,const PatchF
         i=compact.emplace(root,compact.size()).first->second;
     }
     Index n=compact.size();
-    Matrix a(n);
+    SparseBuilder a(n);
     std::vector<UV> base(n);
     for (auto& [p,i]:ids) {
         auto uv=place(charts[p[0]].mesh.uv[p[1]],fit.poses.at(p[0]));
-        a[i][i]+=1;
+        a.add_diag(i,1.);
         for (int d=0;d<2;++d) base[i][d]+=uv[d];
     }
-    for (Index i=0;i<n;++i) for (auto& x:base[i]) x/=a[i][i];
+    for (Index i=0;i<n;++i) for (auto& x:base[i]) x/=a.diag[i];
     Values rhs[]={Values(n),Values(n)};
     for (const auto& [i,pose]:fit.poses) {
         auto& m=charts[i].mesh;
@@ -389,16 +609,17 @@ std::map<Index,PatchTargets> seam_targets(Charts charts,Links links,const PatchF
             double length=distance(m.vertices[u],m.vertices[v])*world_unit_um/9.6;
             double l=std::max(length,1e-4),weight=256/(l*l);
             auto error=sub(rotate(sub(m.uv[v],m.uv[u]),pose[0]),sub(base[t],base[s]));
-            laplace(a,s,t,weight);
+            a.add_laplace(s,t,weight);
             for (Index d=0;d<2;++d) {
                 rhs[d][s]-=weight*error[d];
                 rhs[d][t]+=weight*error[d];
             }
         }
     }
+    auto mat=a.build();
+    auto sol=solve2(mat,rhs[0],rhs[1]);
     for (int d=0;d<2;++d) {
-        auto x=solve(a,rhs[d]);
-        for (Index i=0;i<n;++i) base[i][d]+=x[i];
+        for (Index i=0;i<n;++i) base[i][d]+=sol[d][i];
     }
     std::map<Index,PatchTargets> result;
     for (auto& [p,i]:ids) {
@@ -418,9 +639,34 @@ std::vector<PatchUV> weld_chart(const Mesh& chart,const Vec& pose,const PatchTar
     }
     if (targets.empty()) return result;
     Index n=result.size();
-    for (auto& [i,p]:targets) check(i<n && finite(p),"invalid fixed patch vertex");
-    Matrix a(n);
+    std::vector<std::uint8_t> is_target(n,0);
+    std::vector<UV> target_delta(n);
+    for (auto& [i,p]:targets) {
+        check(i<n && finite(p),"invalid fixed patch vertex");
+        is_target[i]=1;
+        target_delta[i]=sub(p,result[i]);
+    }
+    std::vector<std::uint8_t> active(n,0);
     Groups components(n);
+    for (auto& f:chart.faces) {
+        auto area=det(sub(result[f[1]],result[f[0]]),sub(result[f[2]],result[f[0]]));
+        if (!area) continue;
+        active[f[0]]=active[f[1]]=active[f[2]]=1;
+        components.join(f[0],f[1]);
+        components.join(f[1],f[2]);
+    }
+    std::vector<std::uint8_t> fixed_root(n,0);
+    for (auto& pair:targets) fixed_root[components.find(pair.first)]=1;
+    std::vector<Index> index(n,absent),free;
+    free.reserve(n);
+    for (Index i=0;i<n;++i) if (active[i] && !is_target[i]) {
+        check(fixed_root[components.find(i)],"unanchored patch component");
+        index[i]=free.size();
+        free.push_back(i);
+    }
+    SparseBuilder reduced(free.size());
+    reduced.off.reserve(chart.faces.size()*3);
+    Values rhs[]={Values(free.size()),Values(free.size())};
     for (auto& f:chart.faces) {
         auto area=det(sub(result[f[1]],result[f[0]]),sub(result[f[2]],result[f[0]]));
         if (!area) continue;
@@ -429,30 +675,24 @@ std::vector<PatchUV> weld_chart(const Mesh& chart,const Vec& pose,const PatchTar
             auto x=sub(result[i],result[v]),y=sub(result[j],result[v]);
             double weight=.5*dot(x,y)/std::abs(det(x,y));
             check(std::isfinite(weight),"invalid UV cotangent");
-            laplace(a,i,j,weight);
-            components.join(i,j);
+            Index fi=index[i],fj=index[j];
+            if (fi!=absent && fj!=absent) {
+                reduced.add_laplace(fi,fj,weight);
+            } else if (fi!=absent) {
+                reduced.add_diag(fi,weight);
+                rhs[0][fi]+=weight*target_delta[j][0];
+                rhs[1][fi]+=weight*target_delta[j][1];
+            } else if (fj!=absent) {
+                reduced.add_diag(fj,weight);
+                rhs[0][fj]+=weight*target_delta[i][0];
+                rhs[1][fj]+=weight*target_delta[i][1];
+            }
         }
     }
-    std::set<Index> fixed;
-    for (auto& pair:targets) fixed.insert(components.find(pair.first));
-    std::vector<Index> index(n,absent),free;
-    for (Index i=0;i<n;++i) if (!a[i].empty() && !targets.contains(i)) {
-        check(fixed.contains(components.find(i)),"unanchored patch component");
-        index[i]=free.size();
-        free.push_back(i);
-    }
-    Matrix reduced(free.size());
-    Values rhs[]={Values(free.size()),Values(free.size())};
-    for (Index i=0;i<free.size();++i) {
-        for (auto [j,w]:a[free[i]]) {
-            if (index[j]!=absent) reduced[i][index[j]]=w;
-            else for (int d=0;d<2;++d) rhs[d][i]-=w*(targets.at(j)[d]-result[j][d]);
-        }
-        a[free[i]].clear();
-    }
+    auto mat=reduced.build();
+    auto sol=solve2(mat,rhs[0],rhs[1]);
     for (int d=0;d<2;++d) {
-        auto x=solve(reduced,rhs[d]);
-        for (Index i=0;i<free.size();++i) result[free[i]][d]+=x[i];
+        for (Index i=0;i<free.size();++i) result[free[i]][d]+=sol[d][i];
     }
     for (auto& [i,p]:targets) result[i]=p;
     for (auto& p:result) check(finite(p),"nonfinite seam extension");

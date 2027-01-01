@@ -239,7 +239,6 @@ struct State {
 
 State* state = nullptr;  // owned between open and close
 std::atomic<bool> stop_flag{false};
-std::atomic<int> active_log_level{static_cast<int>(Level::off)};
 
 constexpr std::array<int, 5> crash_signals{SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGABRT};
 
@@ -606,8 +605,6 @@ Level parse_level(std::string_view text) {
     throw std::invalid_argument("invalid log level: " + std::string(text));
 }
 
-std::string format_timestamp_utc() { return timestamp(); }
-
 std::string format_log_line(Level level, std::string_view component, std::string_view message) {
     return format_line_with_time(timestamp(), level, component, message);
 }
@@ -742,13 +739,11 @@ void open(const Path& file, std::string_view command, std::string_view binary_sh
         s.crash_installed = true;
     }
     stop_flag.store(false);
-    active_log_level.store(static_cast<int>(limits.log_level));
     state = owned.release();
     if (limits.watchdog) state->watchdog = std::thread(watch, std::ref(*state));
 }
 
 bool active() { return state != nullptr; }
-Level current_log_level() noexcept { return static_cast<Level>(active_log_level.load()); }
 bool stop_requested() { return stop_flag.load(); }
 
 void stage_start(std::string_view stage) {
@@ -938,7 +933,6 @@ void close(std::string_view status, int exit_code, std::string_view result) {
     s->wake.notify_all();
     if (s->watchdog.joinable()) s->watchdog.join();
     state = nullptr;
-    active_log_level.store(static_cast<int>(Level::off));
     crash_fd.store(-1);
     crash_text_fd.store(-1);
     crash_run_id_len.store(0);

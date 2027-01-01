@@ -351,4 +351,211 @@ test.describe("Mesh viewer", () => {
     );
     expect(result).toEqual([true, true, true]);
   });
+
+  test("reserved stage avoids vertical layout shift across mesh and CT texture loads with live progress", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await installReferenceApi(page, "runs", "operator");
+
+    let releaseGeometry!: () => void;
+    const geometryGate = new Promise<void>((resolve) => {
+      releaseGeometry = resolve;
+    });
+    let releaseTexture!: () => void;
+    const textureGate = new Promise<void>((resolve) => {
+      releaseTexture = resolve;
+    });
+
+    const serve = async (route: Route) => {
+      const url = route.request().url();
+      if (url.endsWith("/components/geometry")) {
+        await geometryGate;
+        const body = packed();
+        return route.fulfill({
+          body,
+          contentType: "application/octet-stream",
+          headers: {
+            "X-Studio-Mesh-Binding": model.binding,
+            "Content-Length": String(body.byteLength),
+          },
+        });
+      }
+      if (url.endsWith("/components/texture")) {
+        await textureGate;
+        return route.fulfill({
+          body: png,
+          contentType: "image/png",
+          headers: {
+            "X-Studio-Mesh-Binding": model.binding,
+            "Content-Length": String(png.byteLength),
+          },
+        });
+      }
+      return route.fulfill({ json: { models: [model], next_cursor: null } });
+    };
+    await page.route("**/v1/projects/*/runs/*/mesh-models**", serve);
+    await page.context().route("**/v1/projects/*/runs/*/mesh-models**", serve);
+
+    await page.goto(`/viewer?run=${runs[0].id}`);
+
+    const stage = page.locator('[data-mesh-stage="true"]');
+    await expect(stage).toBeVisible();
+    await expect(page.getByText("Loading full mesh", { exact: true })).toBeVisible();
+    await expect(page.getByRole("progressbar", { name: "Loading full mesh" })).toBeVisible();
+
+    const loadingBox = await stage.boundingBox();
+    expect(loadingBox).not.toBeNull();
+    expect(loadingBox!.height).toBeGreaterThanOrEqual(320);
+
+    releaseGeometry();
+    await expect(page.getByLabel("Interactive mesh")).toBeVisible();
+    await expect(page.getByText("2 faces", { exact: true })).toBeVisible();
+
+    const mountedBox = await stage.boundingBox();
+    expect(mountedBox).not.toBeNull();
+    expect(Math.abs(mountedBox!.y - loadingBox!.y)).toBeLessThanOrEqual(1);
+    expect(Math.abs(mountedBox!.height - loadingBox!.height)).toBeLessThanOrEqual(1);
+
+    await page.getByRole("button", { name: "3D + CT", exact: true }).click();
+    const texturePill = page.locator('[data-texture-progress="true"]');
+    await expect(texturePill).toBeVisible();
+    await expect(texturePill).toContainText("Loading saved CT texture");
+    await expect(texturePill.getByRole("progressbar", { name: "Loading saved CT texture" })).toBeVisible();
+
+    const textureLoadingBox = await stage.boundingBox();
+    expect(textureLoadingBox).not.toBeNull();
+    expect(Math.abs(textureLoadingBox!.y - mountedBox!.y)).toBeLessThanOrEqual(1);
+    expect(Math.abs(textureLoadingBox!.height - mountedBox!.height)).toBeLessThanOrEqual(1);
+
+    releaseTexture();
+    await expect(texturePill).toHaveCount(0);
+    const textureLoadedBox = await stage.boundingBox();
+    expect(textureLoadedBox).not.toBeNull();
+    expect(Math.abs(textureLoadedBox!.y - mountedBox!.y)).toBeLessThanOrEqual(1);
+    expect(Math.abs(textureLoadedBox!.height - mountedBox!.height)).toBeLessThanOrEqual(1);
+  });
+
+  test("webglcontextlost shows recovery overlay and webglcontextrestored restores mesh with preserved camera pose", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await setup(page);
+    await page.goto(`/viewer?run=${runs[0].id}`);
+
+    const canvas = page.getByLabel("Interactive mesh", { exact: true });
+    await expect(canvas).toBeVisible();
+    const snapshot = () => canvas.evaluate((node) => (node as HTMLCanvasElement).toDataURL());
+    const baseline = await snapshot();
+
+    const toolbar = page.getByRole("toolbar", { name: "Mesh viewport controls", exact: true });
+    await toolbar.getByRole("button", { name: "Rotate right", exact: true }).click();
+    await toolbar.getByRole("button", { name: "Rotate right", exact: true }).click();
+    await toolbar.getByRole("button", { name: "Zoom in", exact: true }).click();
+    await expect.poll(snapshot).not.toBe(baseline);
+    const posed = await snapshot();
+
+    const defaultPrevented = await canvas.evaluate((node) => {
+      const event = new Event("webglcontextlost", { cancelable: true });
+      node.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+    expect(defaultPrevented).toBe(true);
+
+    const overlay = page.locator('[data-recovery-overlay="true"]');
+    await expect(overlay).toBeVisible();
+    await expect(overlay).toContainText("Restoring graphics context");
+    await expect(overlay.getByRole("button", { name: "Reload viewer", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Download original", exact: true })).toBeEnabled();
+    // Canvas remains mounted inside the stage so webglcontextrestored can fire.
+    await expect(canvas).toHaveCount(1);
+
+    await canvas.evaluate((node) => {
+      node.dispatchEvent(new Event("webglcontextrestored"));
+    });
+
+    await expect(overlay).toHaveCount(0);
+    await expect.poll(snapshot).toBe(posed);
+  });
+
+  test("Reload viewer recovers from initial WebGL2 failure while keeping Download original enabled", async ({
+    page,
+  }) => {
+    await setup(page);
+    await page.addInitScript(() => {
+      const get = HTMLCanvasElement.prototype.getContext;
+      let calls = 0;
+      HTMLCanvasElement.prototype.getContext = function (kind, ...args) {
+        if (kind === "webgl2" && calls === 0) {
+          calls += 1;
+          return null;
+        }
+        return get.call(this, kind, ...args);
+      } as typeof get;
+    });
+    await page.goto(`/viewer?run=${runs[0].id}`);
+
+    const overlay = page.locator('[data-recovery-overlay="true"]');
+    await expect(overlay).toBeVisible();
+    await expect(overlay).toContainText(/WebGL2 is unavailable/);
+    await expect(page.getByRole("button", { name: "Download original", exact: true })).toBeEnabled();
+
+    await overlay.getByRole("button", { name: "Reload viewer", exact: true }).click();
+    await expect(overlay).toHaveCount(0);
+    await expect(page.getByLabel("Interactive mesh", { exact: true })).toBeVisible();
+  });
+
+  test("Download original disables during download, blocks duplicate requests, and re-enables on completion", async ({
+    page,
+  }) => {
+    await installReferenceApi(page, "runs", "operator");
+    let downloadRequests = 0;
+    let releaseDownload!: () => void;
+    const downloadGate = new Promise<void>((resolve) => {
+      releaseDownload = resolve;
+    });
+    const originalBody = Buffer.alloc(model.bytes, 65);
+
+    const serve = async (route: Route) => {
+      const url = route.request().url();
+      if (url.endsWith("/components/geometry")) {
+        return route.fulfill({
+          body: packed(),
+          contentType: "application/octet-stream",
+          headers: { "X-Studio-Mesh-Binding": model.binding },
+        });
+      }
+      if (url.endsWith("/components/original")) {
+        downloadRequests += 1;
+        await downloadGate;
+        return route.fulfill({
+          body: originalBody,
+          contentType: "application/octet-stream",
+          headers: {
+            "X-Studio-Mesh-Binding": model.binding,
+            "Content-Length": String(originalBody.byteLength),
+          },
+        });
+      }
+      return route.fulfill({ json: { models: [model], next_cursor: null } });
+    };
+    await page.route("**/v1/projects/*/runs/*/mesh-models**", serve);
+    await page.context().route("**/v1/projects/*/runs/*/mesh-models**", serve);
+
+    await page.goto(`/viewer?run=${runs[0].id}`);
+    const downloadBtn = page.getByRole("button", { name: "Download original", exact: true });
+    await expect(downloadBtn).toBeEnabled();
+
+    await downloadBtn.click();
+    const busyBtn = page.getByRole("button", { name: /Downloading|Verifying checksum/ });
+    await expect(busyBtn).toBeDisabled();
+    await expect(busyBtn).toHaveAttribute("aria-busy", "true");
+    // Attempting a forced second click while disabled must not trigger a duplicate request.
+    await busyBtn.click({ force: true });
+    expect(downloadRequests).toBe(1);
+
+    releaseDownload();
+    await expect(page.getByRole("button", { name: "Download original", exact: true })).toBeEnabled();
+    expect(downloadRequests).toBe(1);
+  });
 });

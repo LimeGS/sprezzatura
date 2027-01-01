@@ -8,7 +8,7 @@ import stat
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from sqlalchemy import func, select
@@ -39,7 +39,7 @@ _TREE_BYTES_LOCK = threading.Lock()
 
 
 def _utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _dir_stat(path: str, *, follow_root: bool) -> tuple[int, int, int] | None:

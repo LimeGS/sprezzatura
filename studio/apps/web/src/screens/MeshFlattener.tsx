@@ -4,6 +4,7 @@ import { api } from "../api/client";
 import { newIdempotencyKey } from "../api/idempotency";
 import { listResources } from "../api/resources";
 import { NativeRunMonitor } from "../components/NativeRunMonitor";
+import { nativeStatusTone } from "../components/nativeMonitorHelpers";
 import { isEngineUnavailableError } from "../errorRecovery";
 import { Link, useSearchParam } from "../router";
 import {
@@ -433,9 +434,7 @@ export function MeshFlattenerScreen() {
                     >
                       {r.command} · {r.run_id}
                     </button>
-                    <Badge tone={r.status === "SUCCEEDED" ? "good" : r.status === "RUNNING" ? "info" : "neutral"}>
-                      {r.status}
-                    </Badge>
+                    <Badge tone={nativeStatusTone(r.status)}>{r.status}</Badge>
                   </div>
                 ))}
               </div>

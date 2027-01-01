@@ -33,7 +33,7 @@ class WorkerConfig:
     api_loss: float = 900.0
 
     @classmethod
-    def from_env(cls) -> "WorkerConfig":
+    def from_env(cls) -> WorkerConfig:
         return cls(
             api_url=os.environ.get("STUDIO_API_URL", "http://127.0.0.1:8000").rstrip("/"),
             name=os.environ.get("STUDIO_WORKER_NAME", socket.gethostname()),

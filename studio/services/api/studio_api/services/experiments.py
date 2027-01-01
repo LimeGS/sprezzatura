@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
+from collections.abc import Sequence
 from itertools import product
 
 from sqlalchemy import select
@@ -152,38 +154,7 @@ def launch_experiment(
     return created
 
 
-def experiment_dict(session: Session, experiment: Experiment) -> dict:
-    trials = list(
-        session.scalars(
-            select(ExperimentTrial)
-            .where(ExperimentTrial.experiment_id == experiment.id)
-            .order_by(ExperimentTrial.index)
-        )
-    )
-    return {
-        "id": experiment.id,
-        "project_id": experiment.project_id,
-        "name": experiment.name,
-        "state": experiment.state,
-        "frozen_inputs": experiment.frozen_inputs,
-        "evaluation": experiment.evaluation,
-        "plan": experiment.plan,
-        "created_by": experiment.created_by,
-        "created_at": experiment.created_at.isoformat(),
-        "trials": [trial_dict(session, trial) for trial in trials],
-        "coverage": {
-            "planned": len(trials),
-            "queued": sum(1 for trial in trials if trial.state == "QUEUED"),
-            "blocked": sum(1 for trial in trials if trial.state == "BLOCKED"),
-        },
-    }
-
-
-def trial_dict(session: Session, trial: ExperimentTrial) -> dict:
-    run = session.get(Run, trial.run_id) if trial.run_id else None
-    evaluations = list(
-        session.scalars(select(Evaluation).where(Evaluation.trial_id == trial.id).order_by(Evaluation.created_at))
-    )
+def _trial_dict(trial: ExperimentTrial, *, run: Run | None, evaluations: Sequence[Evaluation]) -> dict:
     return {
         "id": trial.id,
         "index": trial.index,
@@ -199,6 +170,77 @@ def trial_dict(session: Session, trial: ExperimentTrial) -> dict:
             for item in evaluations
         ],
     }
+
+
+def trial_page(session: Session, trials: Sequence[ExperimentTrial]) -> list[dict]:
+    if not trials:
+        return []
+    run_ids = list(dict.fromkeys(trial.run_id for trial in trials if trial.run_id))
+    runs_by_id: dict[str, Run] = {}
+    if run_ids:
+        runs_by_id = {run.id: run for run in session.scalars(select(Run).where(Run.id.in_(run_ids)))}
+    trial_ids = [trial.id for trial in trials]
+    evaluations_by_trial: dict[str, list[Evaluation]] = defaultdict(list)
+    for item in session.scalars(
+        select(Evaluation).where(Evaluation.trial_id.in_(trial_ids)).order_by(Evaluation.created_at)
+    ):
+        evaluations_by_trial[item.trial_id].append(item)
+    return [
+        _trial_dict(
+            trial,
+            run=runs_by_id.get(trial.run_id) if trial.run_id else None,
+            evaluations=evaluations_by_trial.get(trial.id, ()),
+        )
+        for trial in trials
+    ]
+
+
+def experiment_page(session: Session, experiments: Sequence[Experiment]) -> list[dict]:
+    if not experiments:
+        return []
+    experiment_ids = list(dict.fromkeys(experiment.id for experiment in experiments))
+    trials = list(
+        session.scalars(
+            select(ExperimentTrial)
+            .where(ExperimentTrial.experiment_id.in_(experiment_ids))
+            .order_by(ExperimentTrial.experiment_id, ExperimentTrial.index)
+        )
+    )
+    serialized_trials = trial_page(session, trials)
+    trials_by_experiment: dict[str, list[tuple[ExperimentTrial, dict]]] = defaultdict(list)
+    for trial, payload in zip(trials, serialized_trials, strict=True):
+        trials_by_experiment[trial.experiment_id].append((trial, payload))
+    result: list[dict] = []
+    for experiment in experiments:
+        entries = trials_by_experiment.get(experiment.id, [])
+        result.append(
+            {
+                "id": experiment.id,
+                "project_id": experiment.project_id,
+                "name": experiment.name,
+                "state": experiment.state,
+                "frozen_inputs": experiment.frozen_inputs,
+                "evaluation": experiment.evaluation,
+                "plan": experiment.plan,
+                "created_by": experiment.created_by,
+                "created_at": experiment.created_at.isoformat(),
+                "trials": [payload for _, payload in entries],
+                "coverage": {
+                    "planned": len(entries),
+                    "queued": sum(1 for trial, _ in entries if trial.state == "QUEUED"),
+                    "blocked": sum(1 for trial, _ in entries if trial.state == "BLOCKED"),
+                },
+            }
+        )
+    return result
+
+
+def experiment_dict(session: Session, experiment: Experiment) -> dict:
+    return experiment_page(session, [experiment])[0]
+
+
+def trial_dict(session: Session, trial: ExperimentTrial) -> dict:
+    return trial_page(session, [trial])[0]
 
 
 def add_evaluation(
@@ -241,7 +283,7 @@ def comparison(session: Session, experiment: Experiment) -> dict:
             .order_by(ExperimentTrial.index)
         )
     )
-    rows = [trial_dict(session, trial) for trial in trials]
+    rows = trial_page(session, trials)
     denominators = {
         "planned": len(rows),
         "executed": sum(1 for row in rows if row["state"] == "QUEUED"),

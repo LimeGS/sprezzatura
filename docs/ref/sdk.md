@@ -66,6 +66,21 @@ touched chunks and reports the C++ decoder digest.
 The C function `sz_read_crop_f64_v1` takes a local array path, half-open ZYX bounds and a caller-owned buffer.
 Supply exactly one double per sample in the buffer.
 
+The C function `sz_abi_version_v1` returns `SZ_ABI_VERSION`.
+For persistent local or remote Zarr reads, open an opaque `sz_zarr_session_t` handle with `sz_zarr_open_v1`.
+Pass a local directory or an HTTPS Vesuvius S3 or HuggingFace URL with `cache_dir`, `format` (`"auto"`, `"v2"` or `"v3"`), `online` and optional `metadata_sha256`.
+When `online` is nonzero without `WF_CURL`, `sz_zarr_open_v1` returns `SZ_UNSUPPORTED` (`-7`).
+
+Use `sz_zarr_info_v1` to read provenance, geometry, cache counts and touched chunk SHA-256 pins as JSON.
+Use `sz_zarr_crop_f64_v1` to decode a half-open ZYX crop into a caller-owned C-order `double` buffer.
+Remote crops download missing chunks concurrently, pin each chunk once by SHA-256 and decode sparse HTTP 404 chunks as the fill value.
+Use `sz_zarr_verify_v1` to check metadata and all touched chunk SHA-256 pins again.
+Calls to `sz_zarr_info_v1`, `sz_zarr_crop_f64_v1` and `sz_zarr_verify_v1` are thread-safe on one open session.
+
+Persistent Zarr calls return `SZ_NOT_FOUND` (`-5`) for missing objects or chunks, `SZ_TAMPERED` (`-6`) for SHA-256 mismatches and `SZ_UNSUPPORTED` (`-7`) without `WF_CURL`.
+Release `out_json` and `out_error` strings with `sz_free_v1`.
+Close the session with `sz_zarr_close_v1`.
+
 ## Choose an entry point
 
 | Task | Entry point | State |

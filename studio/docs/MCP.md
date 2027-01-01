@@ -2,6 +2,8 @@
 
 The authenticated Streamable HTTP server at `/mcp` shares the project roles, idempotency keys and audit log of the API. See [the native tools](../README.md#direct-api-and-mcp). An operator submits a recipe with revision IDs. Viewers can read the run and its products. The service constructs the command and confines access to the project workspace. The native binary also has a separate local stdio transport for trusted workspaces.
 
+In native-only mode (`STUDIO_NATIVE_ONLY=1`), the server filters out worker-only routes and 8 archived control-plane endpoints (`recipes`, `recipe_detail`, `validate`, `create_plan`, `create_run`, `run_action`, `create_experiment`, `launch_experiment`), publishing the remaining 90 `/v1` operations plus `/healthz` and `/readyz` as MCP tools. `/mcp` also exposes the `studio://public-scans` JSON resource listing public CT acquisitions.
+
 ## Archived adapter reference
 
 The instructions below describe the earlier CLI adapter for interpreting archived requests.

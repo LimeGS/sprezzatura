@@ -5,9 +5,12 @@ import {
   VIEWER_QUERY_STALE_TIME_MS,
   collectModeReasons,
   fetchAllCursorPages,
+  formatDownloadBusyLabel,
+  formatTransferReadout,
   mergeAvailableModels,
   mergeAvailableRuns,
   normalizeLinkedMeshPath,
+  progressPercent,
   refreshViewerQueries,
   resolveActiveModel,
   resolveActiveRunId,
@@ -209,6 +212,22 @@ test("ViewerScreen and ModelView render pending, error, empty, legacy sheets, mi
     assert.ok(okHtml.includes("Coarse mesh notice"));
     assert.ok(okHtml.includes("Download original"));
     assert.ok(okHtml.includes("Loading full mesh"));
+    assert.ok(okHtml.includes('data-mesh-stage="true"'));
+    assert.ok(okHtml.includes("h-[60vh] min-h-80"));
+    assert.ok(okHtml.includes('role="progressbar"'));
+
+    assert.equal(progressPercent(50, 100), 50);
+    assert.equal(progressPercent(150, 100), 100);
+    assert.equal(progressPercent(10, null), null);
+    assert.equal(progressPercent(10, 0), null);
+    assert.equal(formatTransferReadout(1024 * 1024, 2 * 1024 * 1024), "1.00 MiB / 2.00 MiB");
+    assert.equal(formatTransferReadout(512, null), "512 B");
+    assert.equal(formatTransferReadout(0, null), "");
+    assert.equal(formatDownloadBusyLabel({ phase: "verifying", loaded: 10, total: 10 }), "Verifying checksum…");
+    assert.equal(formatDownloadBusyLabel({ phase: "downloading", loaded: 0, total: null }), "Downloading…");
+    assert.ok(
+      formatDownloadBusyLabel({ phase: "downloading", loaded: 1024, total: 2048 }).includes("1.00 KiB / 2.00 KiB"),
+    );
 
     // Linked mesh missing from published models
     env.setUrl("http://localhost:5173/viewer?run=r1&mesh=meshes/missing.obj");

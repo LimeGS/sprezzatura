@@ -63,9 +63,9 @@ for file in "$sdk"/prepared_{cpu,mesh}.ipynb "${books[@]/#/notebooks/}"; do
             ($i>0 and $c[$i-1].cell_type=="markdown" and ($c[$i].source|join("")|startswith("%%bash\n"))))
         and $c[2].id=="params" and $c[4].id=="bootstrap" and
         ($c[2].source|join("")|test("(?m)^SYNTHETIC_SMOKE=(true|false)$")) and
-        ($c[2].source|map(select(test("^[A-Z][A-Z_0-9]*="))|split("=")[0])) as $params |
-        ($params|unique|length)==($params|length) and
-        (["DRIVE_ROOT","SCROLL_ID","SCAN_ID","SYNTHETIC_SMOKE"]-$params)==[]
+        (($c[2].source|map(select(test("^[A-Z][A-Z_0-9]*="))|split("=")[0])) as $params |
+         ($params|unique|length)==($params|length) and
+         (["DRIVE_ROOT","SCROLL_ID","SCAN_ID","SYNTHETIC_SMOKE"]-$params)==[])
     ' "$file" >/dev/null
     prose "$file" "$(jq -r '.cells[]|select(.cell_type=="markdown")|.source|join("")+"\n"' "$file")"
     code=$(jq -er '.cells[]|select(.cell_type=="code")|.source|join("")|.[7:]' "$file")

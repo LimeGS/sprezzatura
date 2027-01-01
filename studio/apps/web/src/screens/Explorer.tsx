@@ -9,6 +9,7 @@ import {
   Empty,
   ErrorNotice,
   Field,
+  InlineNotice,
   Input,
   KeyValue,
   Loading,
@@ -385,6 +386,8 @@ export function ExplorerScreen() {
                       min={0}
                       max={key.startsWith("row") ? shape[axes.row] : shape[axes.col]}
                       value={windowValues[key]}
+                      aria-invalid={!validWindow}
+                      aria-describedby={!validWindow ? "explorer-window-error" : undefined}
                       onChange={(event) =>
                         setWindowValues((current) => ({ ...current, [key]: Number(event.target.value) }))
                       }
@@ -413,9 +416,9 @@ export function ExplorerScreen() {
                 </div>
               </div>
               {!validWindow ? (
-                <p className="mt-2 text-xs text-rose-300">
+                <InlineNotice id="explorer-window-error" as="p" tone="error" className="mt-2 text-xs text-rose-300">
                   The window must be a non-empty half-open box inside the plane.
-                </p>
+                </InlineNotice>
               ) : null}
             </Panel>
           ) : null}

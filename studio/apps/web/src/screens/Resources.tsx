@@ -16,6 +16,7 @@ import {
   Empty,
   ErrorNotice,
   Field,
+  InlineNotice,
   Input,
   KeyValue,
   Loading,
@@ -97,6 +98,19 @@ const ASSET_TABS = [
   ["other", "Other"],
 ];
 
+export const UPLOAD_PROGRESS_ANNOUNCE_MS = 1500;
+
+export function shouldAnnounceUploadProgress(
+  nextMessage: string,
+  now: number,
+  lastAnnouncedAt: number,
+  minIntervalMs = UPLOAD_PROGRESS_ANNOUNCE_MS,
+): boolean {
+  if (!nextMessage.startsWith("Uploading ")) return true;
+  if (lastAnnouncedAt === 0) return true;
+  return now - lastAnnouncedAt >= minIntervalMs;
+}
+
 export function ResourcesScreen() {
   const { project, role } = useProject();
   const confirm = useConfirm();
@@ -137,6 +151,14 @@ export function ResourcesScreen() {
   const abortControllerRef = useRef<AbortController | null>(null);
   const shaCacheRef = useRef<Map<string, string>>(new Map());
   const [message, setMessage] = useState<string | null>(null);
+  const lastUploadProgressAt = useRef(0);
+  const updateUploadProgress = (next: string) => {
+    const now = Date.now();
+    if (shouldAnnounceUploadProgress(next, now, lastUploadProgressAt.current)) {
+      lastUploadProgressAt.current = now;
+      setProgress(next);
+    }
+  };
   const [kindFilter, setKindFilter] = useState("");
   const [search, setSearch] = useState("");
   const [cursor, setCursor] = useState<string | null>(null);
@@ -742,7 +764,9 @@ export function ResourcesScreen() {
                 "Register import"
               )}
             </Button>
-            {message ? <span className="text-xs text-teal-200/80">{message}</span> : null}
+            <InlineNotice as="span" tone="status" className={message ? "text-xs text-teal-200/80" : "sr-only"}>
+              {message ?? ""}
+            </InlineNotice>
           </div>
           {uploadError ? <ErrorNotice error={uploadError} onRetry={() => createImport.mutate()} /> : null}
         </form>

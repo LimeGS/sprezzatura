@@ -19,6 +19,7 @@ import { api, ApiError, studioUser } from "./api/client";
 import type { Project } from "./api/types";
 import { DISCLOSURE_LABELS, NAV_LABELS } from "./copy";
 import { describeError } from "./errorRecovery";
+import { cn } from "./lib/utils";
 import { isNativeEngine, Link, navigate, NATIVE_REDIRECT_SCREENS, matchRoute, routeTitle, useLocation } from "./router";
 import { Button as ShadcnButton } from "./components/ui/button";
 import { Input as ShadcnInput } from "./components/ui/input";
@@ -382,8 +383,13 @@ export function Empty({
 
 export function Loading({ label = "Loading" }: { label?: string }) {
   return (
-    <div className="flex items-center gap-2 py-6 text-sm text-stone-400">
-      <span className="h-2 w-2 animate-pulse rounded-full bg-amber-300/80" />
+    <div
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+      className="flex items-center gap-2 py-6 text-sm text-stone-400"
+    >
+      <span aria-hidden="true" className="h-2 w-2 animate-pulse rounded-full bg-amber-300/80" />
       {label}…
     </div>
   );
@@ -457,6 +463,46 @@ export function RuntimeVerificationDisclosure({
   );
 }
 
+export type InlineNoticeTone = "status" | "warning" | "error";
+
+const INLINE_NOTICE_TONES: Record<InlineNoticeTone, string> = {
+  status: "text-sm text-muted-foreground",
+  warning: "text-sm text-amber-200",
+  error: "text-sm text-rose-300",
+};
+
+export function InlineNotice({
+  tone = "status",
+  id,
+  actions,
+  className,
+  as = "div",
+  children,
+}: {
+  tone?: InlineNoticeTone;
+  id?: string;
+  actions?: ReactNode;
+  className?: string;
+  as?: "div" | "p" | "span";
+  children?: ReactNode;
+}) {
+  const role = tone === "error" ? "alert" : "status";
+  const ariaLive = tone === "error" ? "assertive" : "polite";
+  const Tag = as;
+  return (
+    <Tag
+      id={id}
+      role={role}
+      aria-live={ariaLive}
+      aria-atomic="true"
+      className={cn(INLINE_NOTICE_TONES[tone], className)}
+    >
+      {children}
+      {actions}
+    </Tag>
+  );
+}
+
 export interface ErrorNoticeAction {
   label: string;
   onClick: () => void;
@@ -480,7 +526,11 @@ export function ErrorNotice({
   const hasRichLayout = Boolean(body || secondaryAction);
   const detailsText = presentation.technicalDetails ?? (presentation.code ? `Code: ${presentation.code}` : undefined);
   return (
-    <div role="alert" className="rounded-lg border border-rose-500/30 bg-rose-950/20 px-4 py-3 text-sm">
+    <div
+      role="alert"
+      aria-atomic="true"
+      className="rounded-lg border border-rose-500/30 bg-rose-950/20 px-4 py-3 text-sm"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-start gap-2.5">
           <AlertCircle className="mt-0.5 size-4 shrink-0 text-rose-400" aria-hidden="true" />

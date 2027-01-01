@@ -26,6 +26,7 @@ import {
   Empty,
   ErrorNotice,
   Field,
+  InlineNotice,
   Input,
   KeyValue,
   Loading,
@@ -703,9 +704,9 @@ export function AdminScreen() {
               {retentionPreview.error ? <ErrorNotice error={retentionPreview.error} /> : null}
               {retentionApply.error ? <ErrorNotice error={retentionApply.error} /> : null}
               {applyResult ? (
-                <p className="mt-4 text-sm text-teal-200/80">
+                <InlineNotice as="p" tone="status" className="mt-4 text-sm text-teal-200/80">
                   Removed {applyResult.removed} path(s), freed {formatBytes(applyResult.freed_bytes)}.
-                </p>
+                </InlineNotice>
               ) : null}
               {preview ? (
                 <div className="mt-4 space-y-3 text-sm">

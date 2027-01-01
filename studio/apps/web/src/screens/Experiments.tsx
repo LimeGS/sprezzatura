@@ -8,6 +8,7 @@ import {
   Empty,
   ErrorNotice,
   Field,
+  InlineNotice,
   Input,
   KeyValue,
   Loading,
@@ -219,7 +220,11 @@ export function ExperimentsScreen() {
                   <Snowflake aria-hidden="true" />
                   {create.isPending ? "Freezing…" : "Freeze experiment"}
                 </Button>
-                {localError ? <p className="text-sm text-rose-300">{localError}</p> : null}
+                {localError ? (
+                  <InlineNotice as="p" tone="error" className="text-sm text-rose-300">
+                    {localError}
+                  </InlineNotice>
+                ) : null}
                 {create.error ? <ErrorNotice error={create.error} /> : null}
               </form>
             ) : (

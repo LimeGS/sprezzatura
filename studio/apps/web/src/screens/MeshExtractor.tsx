@@ -12,6 +12,7 @@ import {
   Empty,
   ErrorNotice,
   Field,
+  InlineNotice,
   Input,
   KeyValue,
   Loading,
@@ -776,7 +777,11 @@ export function MeshExtractorScreen() {
                   </Field>
                 </div>
               )}
-              {levelError ? <p className="text-xs text-amber-200">{levelError}</p> : null}
+              {levelError ? (
+                <InlineNotice as="p" tone="error" className="text-xs text-amber-200">
+                  {levelError}
+                </InlineNotice>
+              ) : null}
             </div>
           </Panel>
 

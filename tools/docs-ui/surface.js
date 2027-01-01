@@ -124,6 +124,7 @@ export function createSurface(host, mode, onError, measured) {
   renderer?.setPixelRatio(dpi)
   host.appendChild(canvas)
   canvas.tabIndex = 0
+  canvas.setAttribute('role', 'application')
   canvas.setAttribute('aria-label', 'Rotate the mesh with arrow keys or drag. Use + and − to zoom.')
   const controls = new OrbitControls(camera, canvas)
   controls.enablePan = false

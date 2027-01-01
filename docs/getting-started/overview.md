@@ -15,6 +15,11 @@ Use this page to find active tools, command tiers, and capability status. You do
 | `notebooks/` | Active | Six Google Colab and GPU `%%bash` workflows for whole-scroll reconstruction. |
 | `docs/notebooks/` | Active | Portal interactive calculation (`patch.ipynb`) and local PHerc0139 replay (`real-ct.ipynb`). |
 | `studio/` | Active | Web UI and queued worker stack (MIT licensed; see [Studio guide](../../studio/README.md)). |
+| `tests/` | Active | Unit, integration, script, and fixture suites for native builds, docs, and CI workflows. |
+| `schemas/` | Active | JSON schemas for workflow event logs (`events.json`) and migration results (`migration-result.json`). |
+| `deploy/` | Active | Native deployment manifests and container/runtime configuration (`deploy/native/`). |
+| `provenance/` | Active | Component import manifests and source lockfiles (`import.json`, `active.lock.json`, `sources.lock.json`, `studio.json`). |
+| `records/` | Evidence | Qualification state (`state.json`), path-move ledger (`path-moves.csv`), STE review records, evidence JSONs, and archived status history (`status-history.md`). |
 | `benchmarks/` | Evidence | Historical Paris4 campaign logs and `ribbon_schwarz.cpp`, plus `paired` and `fibre_quality` harnesses. |
 | `components/core/` | Frozen | Provenance-locked Core snapshot holding active Lean 4 proofs and README figures. |
 | `providers/pytorch/` | Retired | Historical provider notice retained for specification traceability (`SDK-054`, `SDK-055`, `SDK-082`). |

@@ -1,6 +1,18 @@
-import { sha256 } from "@noble/hashes/sha2";
-import { bytesToHex } from "@noble/hashes/utils";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
 import { endpoints, type OperationName } from "./schema";
+
+export function isAbortError(error: unknown): boolean {
+  return (error instanceof DOMException || error instanceof Error) && error.name === "AbortError";
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (!signal?.aborted) return;
+  if (signal.reason instanceof Error || signal.reason instanceof DOMException) {
+    throw signal.reason;
+  }
+  throw new DOMException("The operation was aborted.", "AbortError");
+}
 
 export class ApiError extends Error {
   constructor(
@@ -115,6 +127,7 @@ export async function uploadChunk(
   uploadId: string,
   offset: number,
   chunk: Blob,
+  signal?: AbortSignal,
 ): Promise<{ id: string; offset: number; state: string }> {
   const response = await studioFetch(
     apiUrl("append_chunk_v1_projects__project_id__uploads__upload_id__chunks_put", {
@@ -127,17 +140,44 @@ export async function uploadChunk(
         "Content-Type": "application/octet-stream",
       },
       body: chunk,
+      signal,
     },
   );
   if (!response.ok) throw await failure(response);
   return (await response.json()) as { id: string; offset: number; state: string };
 }
 
-export async function digest(file: Blob): Promise<string> {
+export type DownloadStage =
+  | { phase: "downloading"; loaded: number; total: number | null }
+  | { phase: "verifying"; loaded: number; total: number };
+
+export interface DigestOptions {
+  signal?: AbortSignal;
+  onProgress?: (hashedBytes: number, totalBytes: number) => void;
+}
+
+export async function digest(
+  file: Blob,
+  options: DigestOptions | ((progress: { loaded: number; total: number }) => void) = {},
+): Promise<string> {
+  const signal = typeof options === "function" ? undefined : options.signal;
+  const onProgress = typeof options === "function" ? undefined : options.onProgress;
+  const onProgressObj = typeof options === "function" ? options : undefined;
+  throwIfAborted(signal);
   const hash = sha256.create();
   const chunk = 8 * 1024 * 1024;
+  if (file.size === 0) {
+    onProgress?.(0, 0);
+    return bytesToHex(hash.digest());
+  }
   for (let offset = 0; offset < file.size; offset += chunk) {
-    hash.update(new Uint8Array(await file.slice(offset, offset + chunk).arrayBuffer()));
+    throwIfAborted(signal);
+    const end = Math.min(offset + chunk, file.size);
+    const buffer = await file.slice(offset, end).arrayBuffer();
+    throwIfAborted(signal);
+    hash.update(new Uint8Array(buffer));
+    onProgress?.(end, file.size);
+    onProgressObj?.({ loaded: end, total: file.size });
   }
   return bytesToHex(hash.digest());
 }
@@ -148,7 +188,9 @@ export async function downloadBoundFile(
   binding: string,
   native: boolean,
   size?: number,
+  onProgress?: (stage: DownloadStage) => void,
 ) {
+  onProgress?.({ phase: "downloading", loaded: 0, total: size ?? null });
   const response = await studioFetch(url);
   if (
     response.status !== 200 ||
@@ -156,9 +198,44 @@ export async function downloadBoundFile(
     (native && response.headers.get("etag") !== `"${binding}"`)
   )
     throw new Error("Download is incomplete or the file changed. Refresh before downloading.");
-  const blob = await response.blob();
-  if ((size !== undefined && blob.size !== size) || (native && (await digest(blob)) !== binding))
-    throw new Error("Downloaded bytes do not match the selected file.");
+  const headerLen = response.headers.get("Content-Length");
+  const parsedLen = headerLen !== null && headerLen.trim() !== "" ? Number(headerLen) : Number.NaN;
+  const total = size ?? (Number.isFinite(parsedLen) && parsedLen >= 0 ? parsedLen : null);
+  let blob: Blob;
+  if (onProgress && response.body) {
+    const reader = response.body.getReader();
+    const chunks: BlobPart[] = [];
+    let loaded = 0;
+    let lastReport = -Infinity;
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        loaded += value.byteLength;
+        const now = performance.now();
+        if (now - lastReport >= 50) {
+          lastReport = now;
+          onProgress({ phase: "downloading", loaded, total: total !== null && loaded <= total ? total : null });
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    onProgress({ phase: "downloading", loaded, total: total !== null && loaded <= total ? total : loaded });
+    blob = new Blob(chunks, { type: response.headers.get("Content-Type") || undefined });
+  } else {
+    blob = await response.blob();
+    onProgress?.({ phase: "downloading", loaded: blob.size, total: total ?? blob.size });
+  }
+  if (size !== undefined && blob.size !== size) throw new Error("Downloaded bytes do not match the selected file.");
+  if (native) {
+    onProgress?.({ phase: "verifying", loaded: 0, total: blob.size });
+    const actual = await digest(blob, ({ loaded, total: verifyTotal }) => {
+      onProgress?.({ phase: "verifying", loaded, total: verifyTotal });
+    });
+    if (actual !== binding) throw new Error("Downloaded bytes do not match the selected file.");
+  }
   downloadBlob(blob, filename);
 }
 

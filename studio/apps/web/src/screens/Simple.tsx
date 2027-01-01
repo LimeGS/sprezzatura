@@ -4,7 +4,19 @@ import { api } from "../api/client";
 import { listResources } from "../api/resources";
 import { newIdempotencyKey } from "../api/idempotency";
 import type { InputCoverage, Plan, Recipe, Run } from "../api/types";
-import { Badge, Button, ErrorNotice, Field, Input, Loading, PageHeader, Select, stateTone, useProject } from "../ui";
+import {
+  Badge,
+  Button,
+  Disclosure,
+  ErrorNotice,
+  Field,
+  Input,
+  Loading,
+  PageHeader,
+  Select,
+  stateTone,
+  useProject,
+} from "../ui";
 import { Link, navigate } from "../router";
 import { PUBLIC_SCANS, publicScanKey } from "../publicScans";
 import { RoiPicker, boundedRoi, emptyRoi } from "./RoiPicker";
@@ -71,7 +83,7 @@ function Step({
 }
 
 /** Infer / Reuse choice for one observation input. */
-function ObservationRow({
+export function ObservationRow({
   label,
   detail,
   mode,
@@ -101,11 +113,15 @@ function ObservationRow({
         {(["infer", "reuse"] as const).map((value) => (
           <label
             key={value}
-            className={`flex min-h-10 flex-1 cursor-pointer items-center justify-center gap-2 rounded-md border px-3 text-sm whitespace-nowrap ${
+            className={`flex min-h-10 flex-1 cursor-pointer items-center justify-center gap-2 rounded-md border px-3 text-sm whitespace-nowrap has-[:focus-visible]:border-ring has-[:focus-visible]:ring-[3px] has-[:focus-visible]:ring-ring/50 ${
               mode === value ? "border-white bg-secondary font-medium" : "border-border hover:border-stone-500"
             }`}
           >
-            <RadioGroupItem value={value} aria-label={value === "infer" ? "Infer" : "Reuse"} className="sr-only" />
+            <RadioGroupItem
+              value={value}
+              aria-label={value === "infer" ? "Infer from CT" : "Reuse imported"}
+              className="sr-only"
+            />
             {value === "infer" ? "Infer from CT" : "Reuse imported"}
           </label>
         ))}
@@ -1119,13 +1135,12 @@ export function SimpleScreen() {
                     </p>
                   ) : null}
                   {plan.preview ? (
-                    <details>
-                      <summary className="cursor-pointer text-xs text-stone-400">Command</summary>
-                      <p className="mt-2 font-mono text-[11px] text-stone-400">recipe {recipeId}</p>
-                      <pre className="mt-2 max-h-40 overflow-auto rounded bg-black/30 p-2 font-mono text-[11px] text-teal-100/80">
+                    <Disclosure summary="Command" variant="subtle" contentClassName="space-y-2">
+                      <p className="font-mono text-[11px] text-stone-400">recipe {recipeId}</p>
+                      <pre className="max-h-40 overflow-auto rounded bg-black/30 p-2 font-mono text-[11px] text-teal-100/80">
                         {plan.preview.argv.map((item) => JSON.stringify(item)).join(" ")}
                       </pre>
-                    </details>
+                    </Disclosure>
                   ) : null}
                 </div>
               ) : null}

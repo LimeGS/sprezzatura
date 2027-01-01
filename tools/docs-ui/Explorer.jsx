@@ -69,7 +69,8 @@ function Section({ mode, stage, base, privateSite }) {
         <summary>About this view</summary>
         <p>
           The slider interpolates between shapes. It does not show solver iterations. Color helps you
-          follow the surface. It does not measure distortion.
+          follow the surface. It does not measure distortion. Drag the canvas to rotate and scroll to
+          zoom.
         </p>
       </details>
     </Suspense>
@@ -82,10 +83,11 @@ export function Explorer(props) {
   )
   const measured = props.privateSite && mode !== 'synthetic' && !(mode === 'fail' && syntheticError)
   useEffect(() => {
-    const link = document.querySelector('[data-notebook]')
     const book = measured || mode === 'ct' ? 'real-ct' : 'patch'
-    link.href = props.base + 'notebooks/' + book + '/#' + props.stage
-    link.title = book === 'patch' ? 'Synthetic notebook' : 'Real CT notebook'
+    for (const link of document.querySelectorAll('[data-notebook]')) {
+      link.href = props.base + 'notebooks/' + book + '/#' + props.stage
+      link.title = book === 'patch' ? 'Synthetic notebook' : 'Real CT notebook'
+    }
   }, [measured, mode, props.base, props.stage])
   function control(synthetic) {
     const next = new URL(location.href)

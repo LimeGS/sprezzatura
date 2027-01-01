@@ -1710,8 +1710,6 @@ inline int side(const UV& a, const UV& b, const UV& p) noexcept {
     return (lturn > 0) - (lturn < 0);
 }
 
-inline bool includes(const Face& f, Index i) noexcept { return f[0] == i || f[1] == i || f[2] == i; }
-
 // Inputs are consistently oriented CCW. Shared edges put adjacent faces
 // in opposite open half-planes. All other contacts are forbidden unless
 // the faces share the corresponding endpoint in the original mesh.

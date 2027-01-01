@@ -252,7 +252,7 @@ def test_sweep_history_bounds_visible_rows_and_preserves_missing_changes(client,
 
 
 def finished_field(client, headers, project_id, worker):
-    from datetime import datetime, timedelta, timezone
+    from datetime import UTC, datetime, timedelta
 
     from studio_api.db import SessionLocal
     from studio_api.models import Attempt, Run
@@ -307,8 +307,8 @@ def finished_field(client, headers, project_id, worker):
     with SessionLocal() as session:
         a = session.get(Attempt, assignment["attempt_id"])
         a.state, a.exit_code = "EXITED", 0
-        a.started_at = datetime.now(timezone.utc) - timedelta(seconds=20)
-        a.ended_at = datetime.now(timezone.utc) + timedelta(seconds=1)
+        a.started_at = datetime.now(UTC) - timedelta(seconds=20)
+        a.ended_at = datetime.now(UTC) + timedelta(seconds=1)
         session.get(Run, run["id"]).state = "PAUSED"
         session.commit()
     return run, assignment, root
@@ -328,7 +328,7 @@ def test_sweep_history_attaches_current_verified_result_only_to_measured_sweep(c
 
 def test_sweep_history_keeps_finished_measurement_after_attempt_is_old(client, headers, project_id, worker):
     import os
-    from datetime import datetime, timedelta, timezone
+    from datetime import UTC, datetime, timedelta
 
     from studio_api.db import SessionLocal
     from studio_api.models import Attempt
@@ -336,8 +336,8 @@ def test_sweep_history_keeps_finished_measurement_after_attempt_is_old(client, h
     run, assignment, root = finished_field(client, headers, project_id, worker)
     with SessionLocal() as session:
         attempt = session.get(Attempt, assignment["attempt_id"])
-        attempt.created_at = datetime.now(timezone.utc) - timedelta(hours=2)
-        attempt.ended_at = datetime.now(timezone.utc) - timedelta(hours=1)
+        attempt.created_at = datetime.now(UTC) - timedelta(hours=2)
+        attempt.ended_at = datetime.now(UTC) - timedelta(hours=1)
         measured = attempt.ended_at.timestamp() - 10
         session.commit()
     os.utime(root / "field/CHECKPOINT.json", (measured - 10, measured - 10))

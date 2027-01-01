@@ -89,7 +89,7 @@ command_for() {
         paths) cmd=(bash tests/unit/paths_test.sh "$py") ;;
         matrix) cmd=(make -f tools/qualification/matrix.mk test "PYTHON=$py") ;;
         qualification) cmd=(env "PYTHON=$py" bash tests/unit/qualification_test.sh) ;;
-        certificate) cmd=(make -f tools/qualification/native_certificate.mk test) ;;
+        certificate) cmd=(make -f tools/qualification/native_certificate.mk test BINARY=) ;;
         sdk-unit) cmd=("$py" -m unittest discover -s python/sprezzatura/tests -p '*_test.py') ;;
         package-unit) cmd=(bash tests/unit/package_test.sh) ;;
         cpu-package) cmd=(bash tests/unit/cpu_package_test.sh) ;;

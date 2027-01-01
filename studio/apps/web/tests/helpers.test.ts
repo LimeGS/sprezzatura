@@ -855,6 +855,8 @@ test("nativeMonitorHelpers extracts progress, ETA, tones, terminal flags, and sp
   assert.equal(nativeStatusTone("SUCCEEDED"), "good");
   assert.equal(nativeStatusTone("RUNNING"), "info");
   assert.equal(nativeStatusTone("PAUSED"), "warn");
+  assert.equal(nativeStatusTone("STOPPED"), "warn");
+  assert.equal(nativeStatusTone("CANCELLED"), "warn");
   assert.equal(nativeStatusTone("FAILED"), "bad");
   assert.equal(nativeStatusTone("UNKNOWN"), "neutral");
 
@@ -947,7 +949,13 @@ test("buildNativeExtractionSubmission builds run, sheets, and extract-sheet payl
         flattening: "slim",
         pitchUm: 19.2,
       }),
-    /sheet-lock/,
+    (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /enabling flattening and selecting a CT volume/i);
+      assert.match(error.message, /single W level/i);
+      assert.doesNotMatch(error.message, /sheet-lock/i);
+      return true;
+    },
   );
   assert.throws(
     () =>

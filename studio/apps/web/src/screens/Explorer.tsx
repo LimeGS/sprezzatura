@@ -9,17 +9,19 @@ import {
   Empty,
   ErrorNotice,
   Field,
+  InlineNotice,
   Input,
   KeyValue,
   Loading,
   PageHeader,
   Panel,
   Select,
+  SplitLayout,
   formatBytes,
   useProject,
 } from "../ui";
 import { Link, useLocation } from "../router";
-import { Database, Layers, SlidersHorizontal, Scan, Box, RotateCcw } from "lucide-react";
+import { Database, Layers, SlidersHorizontal, Scan, Box, Play, RotateCcw } from "lucide-react";
 import { arrayShapeName, AXES, clampInt as clamp, initialWindow, type Plane, type WindowValues } from "./screenHelpers";
 
 interface ArrayInfo {
@@ -53,10 +55,25 @@ export function ExplorerScreen() {
   const [plane, setPlane] = useState<Plane>("xy");
   const [level, setLevel] = useState("0");
   const [index, setIndex] = useState(0);
+  const [debouncedIndex, setDebouncedIndex] = useState(0);
   const [windowValues, setWindowValues] = useState<WindowValues>({ row0: 0, row1: 256, col0: 0, col1: 256 });
   const [vmin, setVmin] = useState("");
   const [vmax, setVmax] = useState("");
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
+
+  const resetIndex = () => {
+    setIndex(0);
+    setDebouncedIndex(0);
+  };
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedIndex(index);
+    }, 120);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [index]);
 
   const revisionResource = useQuery({
     queryKey: ["resource", project.id, resourceId],
@@ -73,15 +90,17 @@ export function ExplorerScreen() {
 
   const metadata = useQuery({
     queryKey: ["array-info", project.id, source, level],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       isArtifact
         ? api<ArrayInfo>("artifact_array_v1_projects__project_id__artifacts__artifact_id__array_get", {
             path: { project_id: project.id, artifact_id: id },
             query: { level },
+            signal,
           })
         : api<ArrayInfo>("revision_array_v1_projects__project_id__revisions__revision_id__array_get", {
             path: { project_id: project.id, revision_id: id },
             query: { level },
+            signal,
           }),
     enabled: isArtifact || isRevision,
     retry: false,
@@ -91,7 +110,7 @@ export function ExplorerScreen() {
   useEffect(() => {
     if (!metadata.data) return;
     setWindowValues(initialWindow(metadata.data.shape_zyx, plane));
-    setIndex(0);
+    resetIndex();
   }, [metadata.data?.shape_zyx.join(","), metadata.data?.level]);
 
   useEffect(() => {
@@ -109,7 +128,8 @@ export function ExplorerScreen() {
     windowValues.col1 > windowValues.col0 &&
     windowValues.row1 <= (shape[axes.row] ?? 0) &&
     windowValues.col1 <= (shape[axes.col] ?? 0) &&
-    index < planeCount;
+    index < planeCount &&
+    debouncedIndex < planeCount;
 
   const tile = useQuery({
     queryKey: [
@@ -118,7 +138,7 @@ export function ExplorerScreen() {
       source,
       level,
       plane,
-      index,
+      debouncedIndex,
       windowValues.row0,
       windowValues.row1,
       windowValues.col0,
@@ -126,11 +146,11 @@ export function ExplorerScreen() {
       vmin,
       vmax,
     ],
-    queryFn: () => {
+    queryFn: ({ signal }) => {
       const query = {
         level,
         plane,
-        index,
+        index: debouncedIndex,
         y0: windowValues.row0,
         y1: windowValues.row1,
         x0: windowValues.col0,
@@ -142,10 +162,12 @@ export function ExplorerScreen() {
         ? apiBlob("artifact_tile_v1_projects__project_id__artifacts__artifact_id__tiles_get", {
             path: { project_id: project.id, artifact_id: id },
             query,
+            signal,
           })
         : apiBlob("revision_tile_v1_projects__project_id__revisions__revision_id__tiles_get", {
             path: { project_id: project.id, revision_id: id },
             query,
+            signal,
           });
     },
     enabled: (isArtifact || isRevision) && Boolean(metadata.data) && is3d && validWindow,
@@ -153,14 +175,30 @@ export function ExplorerScreen() {
     staleTime: 20_000,
   });
 
+  const previewValid = (isArtifact || isRevision) && Boolean(metadata.data) && is3d && validWindow && !tile.error;
+
   useEffect(() => {
-    if (!tile.data) return;
+    if (!previewValid || !tile.data) {
+      setObjectUrl(null);
+      return;
+    }
     const url = URL.createObjectURL(tile.data);
     setObjectUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [tile.data]);
+    return () => {
+      URL.revokeObjectURL(url);
+      setObjectUrl((current) => (current === url ? null : current));
+    };
+  }, [tile.data, previewValid, source, level, plane, validWindow, tile.error]);
 
   const artifactOptions = useMemo(() => artifacts.data?.artifacts ?? [], [artifacts.data]);
+  const resourceOptions = useMemo(() => resources.data?.resources ?? [], [resources.data]);
+  const bothSourcesEmpty =
+    !artifacts.isPending &&
+    !resources.isPending &&
+    !artifacts.error &&
+    !resources.error &&
+    artifactOptions.length === 0 &&
+    resourceOptions.length === 0;
   const revisionOptions = useMemo(
     () => (revisionResource.data?.revisions ?? []).slice().reverse(),
     [revisionResource.data],
@@ -181,8 +219,8 @@ export function ExplorerScreen() {
         }
       />
 
-      <div className="grid items-start gap-6 xl:grid-cols-[360px_minmax(0,1fr)]">
-        <div className="space-y-4">
+      <SplitLayout ratio="sidebar-left">
+        <div className="min-w-0 space-y-4">
           <Panel title="Source" icon={<Database className="size-5" />}>
             <div className="space-y-3">
               <Field label="Artifact" hint="run outputs and published bundles">
@@ -194,6 +232,7 @@ export function ExplorerScreen() {
                     setResourceId("");
                     setVmin("");
                     setVmax("");
+                    resetIndex();
                   }}
                 >
                   <option value="">select an artifact…</option>
@@ -216,6 +255,7 @@ export function ExplorerScreen() {
                     setSource("");
                     setVmin("");
                     setVmax("");
+                    resetIndex();
                   }}
                 >
                   <option value="">select an asset…</option>
@@ -235,7 +275,10 @@ export function ExplorerScreen() {
                   <Field label="Revision">
                     <Select
                       value={isRevision ? id : ""}
-                      onChange={(event) => setSource(event.target.value ? `revision:${event.target.value}` : "")}
+                      onChange={(event) => {
+                        setSource(event.target.value ? `revision:${event.target.value}` : "");
+                        resetIndex();
+                      }}
                     >
                       <option value="">select a revision…</option>
                       {revisionOptions.map((revision) => (
@@ -279,7 +322,7 @@ export function ExplorerScreen() {
                     value={level}
                     onChange={(event) => {
                       setLevel(event.target.value);
-                      setIndex(0);
+                      resetIndex();
                     }}
                   >
                     {(metadata.data.levels.length ? metadata.data.levels : ["0"]).map((item) => (
@@ -301,7 +344,7 @@ export function ExplorerScreen() {
                         onClick={() => {
                           setPlane(item);
                           setWindowValues(initialWindow(metadata.data!.shape_zyx, item));
-                          setIndex(0);
+                          resetIndex();
                         }}
                       >
                         {item.toUpperCase()}
@@ -344,6 +387,8 @@ export function ExplorerScreen() {
                       min={0}
                       max={key.startsWith("row") ? shape[axes.row] : shape[axes.col]}
                       value={windowValues[key]}
+                      aria-invalid={!validWindow}
+                      aria-describedby={!validWindow ? "explorer-window-error" : undefined}
                       onChange={(event) =>
                         setWindowValues((current) => ({ ...current, [key]: Number(event.target.value) }))
                       }
@@ -372,9 +417,9 @@ export function ExplorerScreen() {
                 </div>
               </div>
               {!validWindow ? (
-                <p className="mt-2 text-xs text-rose-300">
+                <InlineNotice id="explorer-window-error" as="p" tone="error" className="mt-2 text-xs text-rose-300">
                   The window must be a non-empty half-open box inside the plane.
-                </p>
+                </InlineNotice>
               ) : null}
             </Panel>
           ) : null}
@@ -386,8 +431,30 @@ export function ExplorerScreen() {
           actions={objectUrl && tile.data ? <Badge tone="neutral">{formatBytes(tile.data.size)} PNG</Badge> : null}
         >
           {!isArtifact && !isRevision ? (
-            <Empty title="Choose a Zarr artifact or a managed revision">
-              Array metadata is read first; the preview pool only decodes the requested window.
+            <Empty
+              title={bothSourcesEmpty ? "No previewable sources yet" : "Choose a Zarr artifact or a managed revision"}
+              action={
+                bothSourcesEmpty ? (
+                  <>
+                    <Button asChild variant="primary" size="sm">
+                      <Link to="/resources">
+                        <Box className="size-4" aria-hidden="true" />
+                        Import assets
+                      </Link>
+                    </Button>
+                    <Button asChild variant="subtle" size="sm">
+                      <Link to="/engine">
+                        <Play className="size-4" aria-hidden="true" />
+                        Run C++ engine
+                      </Link>
+                    </Button>
+                  </>
+                ) : undefined
+              }
+            >
+              {bothSourcesEmpty
+                ? "Import a managed asset or run a C++ workflow to generate Zarr outputs for plane inspection."
+                : "Array metadata is read first; the preview pool only decodes the requested window."}
             </Empty>
           ) : null}
           {tile.isPending && metadata.data ? <Loading label="Rendering tile" /> : null}
@@ -413,7 +480,7 @@ export function ExplorerScreen() {
             </Empty>
           ) : null}
         </Panel>
-      </div>
+      </SplitLayout>
     </div>
   );
 }

@@ -8,7 +8,7 @@ hold identities, ACLs, receipts, locations and provenance.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import (
     BigInteger,
@@ -32,7 +32,7 @@ def uid() -> str:
 
 
 def now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class TimestampMixin:
@@ -48,7 +48,7 @@ class Project(Base, TimestampMixin):
     description: Mapped[str | None] = mapped_column(Text)
     created_by: Mapped[str] = mapped_column(String(200))
 
-    memberships: Mapped[list["Membership"]] = relationship(back_populates="project")
+    memberships: Mapped[list[Membership]] = relationship(back_populates="project")
 
 
 class User(Base, TimestampMixin):

@@ -256,7 +256,14 @@ test("RunScreen folds API and MCP run_action signatures into collapsed Automatio
     );
 
     assert.ok(html.includes("Continue or change this run"));
-    assert.ok(!html.includes("run_action"));
+    assert.ok(html.includes("Automation reference"));
+    assert.ok(html.includes("Leave any field blank to keep the current run settings."));
+    const firstDisclosureIdx = html.indexOf("Automation reference");
+    const firstRunActionIdx = html.indexOf("run_action");
+    assert.ok(firstDisclosureIdx > 0 && firstRunActionIdx > firstDisclosureIdx);
+    const closedAutomationMatches = html.match(/data-state="closed"[^>]*><p>API and MCP: <code>run_action<\/code>/g);
+    assert.equal(closedAutomationMatches?.length, 2);
+    assert.equal(html.match(/run_action/g)?.length, 2);
   } finally {
     env.restore();
   }

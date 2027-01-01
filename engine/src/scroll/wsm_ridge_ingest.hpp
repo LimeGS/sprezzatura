@@ -726,7 +726,7 @@ inline BandIngestResult ingest_winding_manifest_band_parsed(
     std::mutex err_mu;
     for (const auto& group : color_groups) {
         if (group.empty()) continue;
-        const bool par_tiles = (group.size() > 1);
+        [[maybe_unused]] const bool par_tiles = (group.size() > 1);
         #pragma omp parallel for schedule(dynamic, 1) if(par_tiles)
         for (size_t gi = 0; gi < group.size(); ++gi) {
             {
@@ -942,13 +942,6 @@ inline void load_init_sol_into(const std::string& path, size_t nz, size_t ny, si
         }
     }
     if (zero_origin_pin && nodes > 0) out[0] = 0.0;
-}
-
-inline std::vector<double> load_init_sol_resampled(const std::string& path, size_t nz, size_t ny, size_t nx,
-                                                   bool zero_origin_pin = true) {
-    std::vector<double> out;
-    load_init_sol_into(path, nz, ny, nx, out, zero_origin_pin);
-    return out;
 }
 
 // Load 2D Dirichlet boundary plane from .npy (exact shape OR bilinearly resampled).

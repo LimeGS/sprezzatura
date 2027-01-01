@@ -8,7 +8,7 @@ import stat
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from sqlalchemy import func, select
@@ -39,7 +39,7 @@ _TREE_BYTES_LOCK = threading.Lock()
 
 
 def _utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _dir_stat(path: str, *, follow_root: bool) -> tuple[int, int, int] | None:
@@ -80,7 +80,7 @@ def invalidate_tree_bytes_cache(path: Path | None = None) -> None:
             _TREE_BYTES_CACHE.pop(key, None)
 
 
-def roots_payload(session: Session, project_id: str) -> list[dict]:
+def roots_payload(session: Session, project_id: str, *, include_paths: bool = False) -> list[dict]:
     rows = []
     for root in session.scalars(select(StorageRoot).order_by(StorageRoot.name)):
         info = usage(Path(root.path))
@@ -89,20 +89,20 @@ def roots_payload(session: Session, project_id: str) -> list[dict]:
                 StorageReservation.project_id == project_id, StorageReservation.state == "HELD"
             )
         )
-        rows.append(
-            {
-                "id": root.id,
-                "name": root.name,
-                "path": root.path,
-                "kind": root.kind,
-                "managed": root.managed,
-                "read_only": root.read_only,
-                "total_bytes": info["total_bytes"],
-                "used_bytes": info["used_bytes"],
-                "free_bytes": info["free_bytes"],
-                "reserved_bytes": int(reserved or 0),
-            }
-        )
+        row = {
+            "id": root.id,
+            "name": root.name,
+            "kind": root.kind,
+            "managed": root.managed,
+            "read_only": root.read_only,
+            "total_bytes": info["total_bytes"],
+            "used_bytes": info["used_bytes"],
+            "free_bytes": info["free_bytes"],
+            "reserved_bytes": int(reserved or 0),
+        }
+        if include_paths:
+            row["path"] = root.path
+        rows.append(row)
     return rows
 
 
@@ -304,6 +304,7 @@ def retention_preview(
     grace_days: int,
     include_cache: bool = False,
     allow_global_cache: bool = False,
+    include_paths: bool = False,
 ) -> dict:
     cutoff = _utcnow() - timedelta(days=grace_days)
     pinned = _pinned_revisions(session, project_id)
@@ -326,23 +327,24 @@ def retention_preview(
         size = _tree_bytes(run_output_path(run.id), cache_tag=run.updated_at)
         if size == 0:
             continue
-        candidates.append(
-            {
-                "kind": "workspace",
-                "run_id": run.id,
-                "path": str(run_output_path(run.id)),
-                "bytes": size,
-                "state": run.state,
-                "reason": "terminal run past the grace window",
-            }
-        )
+        candidate = {
+            "kind": "workspace",
+            "run_id": run.id,
+            "bytes": size,
+            "state": run.state,
+            "reason": "terminal run past the grace window",
+        }
+        if include_paths:
+            candidate["path"] = str(run_output_path(run.id))
+        candidates.append(candidate)
     if include_cache and allow_global_cache:
         cache = cache_root()
         cache_bytes = _tree_bytes(cache)
         if cache_bytes:
-            candidates.append(
-                {"kind": "cache", "path": str(cache), "bytes": cache_bytes, "reason": "rebuildable cache"}
-            )
+            candidate = {"kind": "cache", "bytes": cache_bytes, "reason": "rebuildable cache"}
+            if include_paths:
+                candidate["path"] = str(cache)
+            candidates.append(candidate)
     return {
         "dry_run": True,
         "grace_days": grace_days,
@@ -371,6 +373,7 @@ def apply_retention(
         grace_days=grace_days,
         include_cache=include_cache,
         allow_global_cache=allow_global_cache,
+        include_paths=True,
     )
     removed = 0
     freed = 0

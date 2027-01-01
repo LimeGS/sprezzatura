@@ -8,6 +8,7 @@ decoded field against the original, unexpanded stencil constraints.
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import math
 import os
@@ -21,7 +22,7 @@ from itertools import combinations, product
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
 
-from .problem import SPILL_MIB, _grid_budget, _scalar, edge_rows
+from .problem import SPILL_MIB, _edge_bytes_chunks, _grid_budget, _scalar
 
 
 def _digest(path):
@@ -200,22 +201,35 @@ def _storage(count, dtype, spill):
 
 def _observations(stream, loader, shape, spacing, spill):
     observed = _storage(math.prod(shape), bool, spill)
+    try:
+        params = inspect.signature(loader).parameters
+        pass_receipts = "include_receipts" in params or any(
+            p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()
+        )
+    except (TypeError, ValueError):
+        pass_receipts = False
     for first, count, lo, hi in _batches(shape, spill):
         # A full suffix after the split axis keeps the interior at the
         # beginning of the crop, followed by any forward neighbours.
         high = tuple(min(n, b + 1) for n, b in zip(shape, hi, strict=True))
-        target, weights, mask, _ = loader(lo, high)
+        if pass_receipts:
+            target, weights, mask, _ = loader(lo, high, include_receipts=False)
+        else:
+            target, weights, mask, _ = loader(lo, high)
         observed[first : first + count] = mask.ravel()[:count]
-        for line in edge_rows(
-            shape,
-            target.reshape(-1, 3).astype(float),
-            weights.ravel().astype(float),
-            spacing,
-            first=first,
-            count=count,
-            storage_shape=weights.shape,
-        ):
-            stream.write((line + "\n").encode("ascii"))
+        payload = b"".join(
+            _edge_bytes_chunks(
+                shape,
+                target.reshape(-1, 3).astype(float),
+                weights.ravel().astype(float),
+                spacing,
+                first=first,
+                count=count,
+                storage_shape=weights.shape,
+            )
+        )
+        if payload:
+            stream.write(payload)
     return observed.reshape(shape)
 
 
@@ -323,8 +337,6 @@ def _crop_reader(entry, shape, name):
         if stream.read(6) != b"\x93NUMPY":
             raise ValueError(f"{name} requires a memory-mappable NPY array")
         array = np.load(path, mmap_mode="r", allow_pickle=False)
-        stream.seek(0)
-        header = stream.read(array.offset)
     if array.shape != shape or (
         array.dtype != np.bool_
         if name == "observed"
@@ -334,15 +346,13 @@ def _crop_reader(entry, shape, name):
 
     def read(lo, hi, receipts=None):
         lo, hi = _integers(lo), _integers(hi)
-        with path.open("rb") as stream:
-            current = os.fstat(stream.fileno())
-            if (
-                not os.path.samestat(original, current)
-                or current.st_size != original.st_size
-                or current.st_mtime_ns != original.st_mtime_ns
-                or stream.read(array.offset) != header
-            ):
-                raise ValueError(f"{name} source changed")
+        current = os.stat(path)
+        if (
+            not os.path.samestat(original, current)
+            or current.st_size != original.st_size
+            or current.st_mtime_ns != original.st_mtime_ns
+        ):
+            raise ValueError(f"{name} source changed")
         if (
             lo.shape != (3,)
             or hi.shape != (3,)
@@ -403,9 +413,12 @@ def _load(config, spill):
         _crop_reader(inputs["observed"], shape, "observed"),
     )
 
-    def loader(lo, hi):
-        receipts = {}
-        result = (*(read(lo, hi, receipts) for read in readers), receipts)
+    def loader(lo, hi, include_receipts=True):
+        receipts = {} if include_receipts else None
+        result = (
+            *(read(lo, hi, receipts) for read in readers),
+            {} if receipts is None else receipts,
+        )
         validate(result, tuple(np.subtract(hi, lo)))
         return result
 
@@ -468,14 +481,18 @@ def _write(stream, inputs, spacing, spill):
                 raise ValueError("prepared constraint byte limit exceeded")
         # Release the full-grid CSR and diagonal before processing NPY crops.
         del rows
-        anchors = sum(1 for _ in _anchors(fixed, shape, spill))
+        anchor_entries = list(_anchors(fixed, shape, spill))
         stream.write(
-            f"WFROWS1 {shape[0]} {shape[1]} {shape[2]} {anchors} {edges + count}\n".encode(
+            f"WFROWS1 {shape[0]} {shape[1]} {shape[2]} {len(anchor_entries)} {edges + count}\n".encode(
                 "ascii"
             )
         )
-        for i, value in _anchors(fixed, shape, spill):
-            stream.write(f"{i} {value:.17g}\n".encode("ascii"))
+        if anchor_entries:
+            stream.write(
+                "".join(f"{i} {value:.17g}\n" for i, value in anchor_entries).encode(
+                    "ascii"
+                )
+            )
         observed = _observations(stream, loader, shape, spacing, spill)
         if stream.tell() + extra.tell() > byte_cap:
             raise ValueError("prepared input byte limit exceeded")

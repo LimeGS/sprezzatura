@@ -2,10 +2,13 @@ import React, { useState, useRef, useEffect } from 'react'
 import { Play, Pause, Grid3X3, Minimize, Maximize, RotateCcw, Plus, Minus, Mouse } from 'lucide-react'
 import { IconButton } from './Header.jsx'
 import { createSurface } from './surface.js'
+import { trapModalFocus } from './modalFocus.js'
 const colors = ['#ff909e', '#63e6a6', '#80b6ff']
 export default function Viewer({ mode, measured }) {
   const host = useRef(),
-    engine = useRef()
+    engine = useRef(),
+    viewer = useRef(),
+    expandBtn = useRef()
   const [position, set] = useState(mode === 'fail' ? 100 : 0),
     [playing, play] = useState(false),
     [wire, grid] = useState(false),
@@ -34,21 +37,27 @@ export default function Viewer({ mode, measured }) {
   }, [playing])
   useEffect(() => {
     if (!big) return
-    const esc = (e) => {
-      if (e.key === 'Escape') expand(false)
-    }
-    document.addEventListener('keydown', esc)
     document.body.style.overflow = 'hidden'
+    const release = trapModalFocus(viewer.current, {
+      onClose: () => expand(false),
+      returnFocusTo: expandBtn.current,
+    })
     return () => {
-      document.removeEventListener('keydown', esc)
+      release()
       document.body.style.overflow = ''
     }
   }, [big])
   return (
-    <div className={'viewer ' + (big ? 'large' : '')}>
+    <div
+      ref={viewer}
+      className={'viewer ' + (big ? 'large' : '')}
+      role={big ? 'dialog' : undefined}
+      aria-modal={big ? 'true' : undefined}
+      aria-label={big ? 'Full-screen 3D viewer' : undefined}
+    >
       <div className="viewport">
         <div ref={host} className="host">
-          {error && <p>{error}</p>}
+          {error && <p role="alert">{error}</p>}
         </div>
         <div className="chip">
           <i />
@@ -83,6 +92,7 @@ export default function Viewer({ mode, measured }) {
             }}
           />
           <IconButton
+            ref={expandBtn}
             label={big ? 'Exit full screen' : 'Full screen'}
             icon={big ? Minimize : Maximize}
             onClick={() => expand(!big)}

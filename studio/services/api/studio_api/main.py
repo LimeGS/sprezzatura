@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import re
 import uuid
@@ -111,14 +112,66 @@ app.add_middleware(
 )
 
 
+_HSTS_HEADER = "max-age=31536000; includeSubDomains"
+_LOOPBACK_HEALTH_PATHS = frozenset({"/healthz", "/readyz"})
+
+
+def _client_ip(request: Request) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    if request.client is None or not request.client.host:
+        return None
+    try:
+        addr = ipaddress.ip_address(request.client.host)
+    except ValueError:
+        return None
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        return addr.ipv4_mapped
+    return addr
+
+
+def _forwarded_proto_is_https(request: Request) -> bool:
+    values = request.headers.getlist("x-forwarded-proto")
+    return len(values) == 1 and values[0].strip().lower() == "https"
+
+
+def _effective_https(
+    request: Request,
+    trusted_networks: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...],
+) -> tuple[bool, ipaddress.IPv4Address | ipaddress.IPv6Address | None]:
+    client_ip = _client_ip(request)
+    if request.url.scheme.lower() == "https":
+        return True, client_ip
+    if client_ip is not None and any(client_ip in network for network in trusted_networks):
+        return _forwarded_proto_is_https(request), client_ip
+    return False, client_ip
+
+
+def _apply_security_headers(response, *, require_https: bool, effective_https: bool) -> None:
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    if require_https and effective_https:
+        response.headers["Strict-Transport-Security"] = _HSTS_HEADER
+
+
 @app.middleware("http")
 async def request_context(request: Request, call_next):
+    config = settings()
+    effective_https, client_ip = _effective_https(request, config.trusted_proxy_networks)
+    request.state.effective_scheme = "https" if effective_https else request.url.scheme
+    if config.require_https and not effective_https:
+        if not (request.url.path in _LOOPBACK_HEALTH_PATHS and client_ip is not None and client_ip.is_loopback):
+            response = error_response(request, ApiError(426, "HTTPS_REQUIRED", "HTTPS is required"))
+            _apply_security_headers(response, require_https=True, effective_https=False)
+            return response
     supplied = request.headers.getlist("X-Correlation-ID")
     if supplied and (len(supplied) != 1 or not re.fullmatch(r"[A-Za-z0-9._:-]{1,64}", supplied[0])):
         request.state.correlation_id = None
         message = "Invalid X-Correlation-ID"
         detail = {"type": "value_error", "loc": ["header", "x-correlation-id"], "msg": message}
-        return error_response(request, ApiError(422, "INVALID_REQUEST", message, reason_details={"errors": [detail]}))
+        response = error_response(
+            request, ApiError(422, "INVALID_REQUEST", message, reason_details={"errors": [detail]})
+        )
+        _apply_security_headers(response, require_https=config.require_https, effective_https=effective_https)
+        return response
     # A generated trace belongs to the request and its audit records, never to the caller's arguments.
     correlation = supplied[0] if supplied else getattr(request.state, "correlation_id", None) or uuid.uuid4().hex
     request.state.correlation_id = correlation
@@ -132,7 +185,9 @@ async def request_context(request: Request, call_next):
         data = bytearray()
         async for chunk in request.stream():
             if len(data) + len(chunk) > 4 << 20:
-                return error_response(request, ApiError(413, "REQUEST_TOO_LARGE", "JSON message exceeds 4 MiB"))
+                response = error_response(request, ApiError(413, "REQUEST_TOO_LARGE", "JSON message exceeds 4 MiB"))
+                _apply_security_headers(response, require_https=config.require_https, effective_https=effective_https)
+                return response
             data.extend(chunk)
         # Starlette replays the cached bytes to FastAPI after the stream is consumed.
         request._body = raw = bytes(data)
@@ -143,6 +198,7 @@ async def request_context(request: Request, call_next):
             except (ValueError, RecursionError):
                 response = error_response(request, ApiError(422, "INVALID_REQUEST", "Invalid or ambiguous UTF-8 JSON"))
                 response.headers["X-Correlation-ID"] = correlation
+                _apply_security_headers(response, require_https=config.require_https, effective_https=effective_https)
                 return response
     response = await call_next(request)
     # Commit before the response leaves so a follow-up request (worker claim,
@@ -154,8 +210,7 @@ async def request_context(request: Request, call_next):
         else:
             await anyio.to_thread.run_sync(session.rollback)
     response.headers["X-Correlation-ID"] = correlation
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["Referrer-Policy"] = "no-referrer"
+    _apply_security_headers(response, require_https=config.require_https, effective_https=effective_https)
     return response
 
 

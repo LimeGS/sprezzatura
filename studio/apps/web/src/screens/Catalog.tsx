@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
 import type { Capabilities, Operation, Recipe } from "../api/types";
-import { Badge, Button, ErrorNotice, Input, Loading, PageHeader, Panel, Stat, formatDate, stateTone } from "../ui";
+import { Badge, Button, ErrorNotice, Input, Loading, PageHeader, Panel, Stat, stateTone } from "../ui";
 import { Link } from "../router";
 import { ArrowRight, BookOpen, ChevronDown, Search } from "lucide-react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
@@ -45,7 +45,7 @@ export function CatalogScreen() {
   }, [recipes.data, category, search]);
 
   if (capabilities.isPending || operations.isPending || recipes.isPending)
-    return <Loading label="Reading the frozen contract" />;
+    return <Loading label="Loading workflow catalog" />;
   if (capabilities.error) return <ErrorNotice error={capabilities.error} onRetry={() => void capabilities.refetch()} />;
   if (operations.error) return <ErrorNotice error={operations.error} onRetry={() => void operations.refetch()} />;
   if (recipes.error) return <ErrorNotice error={recipes.error} onRetry={() => void recipes.refetch()} />;
@@ -55,9 +55,9 @@ export function CatalogScreen() {
   return (
     <div className="space-y-8">
       <PageHeader
-        eyebrow="Gate 0 · catalog"
-        title="The frozen contract, made operable"
-        description="Every recipe below compiles a real winding-field-cli invocation from the frozen parser. Numerical qualification is reported separately from implementation."
+        eyebrow="Workflow catalog"
+        title="Workflow recipes and operations"
+        description="Browse ready-to-run workflow recipes and supported CLI operations. Numerical qualification is reported separately."
         actions={
           <Button variant="primary" asChild>
             <Link to="/plan">
@@ -70,7 +70,7 @@ export function CatalogScreen() {
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Stat
-          label="Frozen operations"
+          label="Supported operations"
           value={`${operations.data.operations.length}`}
           detail={`digest ${caps.contract_digest.slice(0, 12)}…`}
         />
@@ -185,9 +185,9 @@ export function CatalogScreen() {
         ) : null}
       </Panel>
 
-      <Panel title={`Frozen operations · ${operations.data.operations.length}`}>
+      <Panel title={`Supported operations · ${operations.data.operations.length}`}>
         <div className="overflow-x-auto">
-          <Table aria-label="Frozen operations">
+          <Table aria-label="Supported operations">
             <TableHeader>
               <TableRow>
                 <TableHead>Operation</TableHead>
@@ -215,8 +215,7 @@ export function CatalogScreen() {
           </Table>
         </div>
         <p className="mt-4 text-sm leading-6 text-muted-foreground">
-          Imported {formatDate(new Date().toISOString())} from the real argparse parsers; every row is compiled and
-          preflighted in the contract tests.
+          Operations and parameter definitions are loaded from the installed CLI version and verified before launch.
         </p>
       </Panel>
     </div>

@@ -20,7 +20,7 @@ from ..services import artifacts as artifacts_service
 from ..services import resources as resources_service
 from ..settings import settings
 from ..storage import secure_join
-from .deps import AdminProject, CorrelationId, OperatorProject, ViewerProject, next_cursor, page_params
+from .deps import AdminProject, CorrelationId, OperatorProject, ViewerProject, include_paths, next_cursor, page_params
 
 router = APIRouter(tags=["resources"])
 
@@ -51,10 +51,6 @@ def authorize_import_root(
     )
 
 
-def _include_paths(role: str) -> bool:
-    return role == "admin"
-
-
 @router.post("/projects/{project_id}/imports", status_code=status.HTTP_202_ACCEPTED)
 def create_import(
     payload: ImportCreate,
@@ -71,7 +67,7 @@ def create_import(
         config=settings(),
         correlation_id=x_correlation_id or "",
     )
-    return resources_service.import_job_dict(session, job)
+    return resources_service.import_job_dict(session, job, include_paths=include_paths(context.role))
 
 
 @router.get("/projects/{project_id}/imports")
@@ -94,8 +90,9 @@ def list_imports(
     )
     has_more = len(jobs) > limit
     jobs = jobs[:limit]
+    show_paths = include_paths(context.role)
     return {
-        "imports": [resources_service.import_job_dict(session, job) for job in jobs],
+        "imports": [resources_service.import_job_dict(session, job, include_paths=show_paths) for job in jobs],
         "total": total or 0,
         "next_cursor": next_cursor(offset + limit) if has_more else None,
     }
@@ -108,7 +105,7 @@ def get_import(import_id: str, context: ViewerProject, session: DbSession) -> di
     job = session.get(ImportJob, import_id)
     if job is None or job.project_id != context.project.id:
         raise ApiError(404, "IMPORT_NOT_FOUND", "import not found")
-    return resources_service.import_job_dict(session, job)
+    return resources_service.import_job_dict(session, job, include_paths=include_paths(context.role))
 
 
 @router.post("/projects/{project_id}/uploads", status_code=status.HTTP_201_CREATED)
@@ -198,7 +195,7 @@ def list_resources(
     has_more = len(rows) > limit
     rows = rows[:limit]
     return {
-        "resources": resources_service.resource_page(session, rows, include_paths=_include_paths(context.role)),
+        "resources": resources_service.resource_page(session, rows, include_paths=include_paths(context.role)),
         "next_cursor": next_cursor(offset + limit) if has_more else None,
     }
 
@@ -208,14 +205,14 @@ def get_resource(resource_id: str, context: ViewerProject, session: DbSession) -
     resource = session.get(Resource, resource_id)
     if resource is None or resource.project_id != context.project.id:
         raise ApiError(404, "RESOURCE_NOT_FOUND", "resource not found")
-    payload = resources_service.resource_dict(session, resource, include_paths=_include_paths(context.role))
+    payload = resources_service.resource_dict(session, resource, include_paths=include_paths(context.role))
     latest = session.scalar(
         select(ResourceRevision)
         .where(ResourceRevision.resource_id == resource.id)
         .order_by(ResourceRevision.revision_no.desc())
     )
     payload["latest_revision"] = resources_service.revision_dict(session, latest) if latest else None
-    if not _include_paths(context.role):
+    if not include_paths(context.role):
         for location in (payload.get("latest_revision") or {}).get("locations") or []:
             location.pop("path", None)
     revisions = list(
@@ -262,7 +259,7 @@ def patch_resource(
         object_id=resource.id,
         detail={"name": payload.name, "tags": payload.tags},
     )
-    return resources_service.resource_dict(session, resource, include_paths=_include_paths(context.role))
+    return resources_service.resource_dict(session, resource, include_paths=include_paths(context.role))
 
 
 @router.delete("/projects/{project_id}/resources/{resource_id}", status_code=status.HTTP_202_ACCEPTED)
@@ -280,7 +277,7 @@ def archive_resource(resource_id: str, context: AdminProject, session: DbSession
         object_id=resource.id,
         detail={},
     )
-    return resources_service.resource_dict(session, resource, include_paths=_include_paths(context.role))
+    return resources_service.resource_dict(session, resource, include_paths=include_paths(context.role))
 
 
 @router.get("/projects/{project_id}/revisions/{revision_id}")
@@ -292,7 +289,7 @@ def get_revision(revision_id: str, context: ViewerProject, session: DbSession) -
     if resource is None or resource.project_id != context.project.id:
         raise ApiError(403, "FORBIDDEN", "revision is not part of this project")
     payload = resources_service.revision_dict(session, revision)
-    if not _include_paths(context.role):
+    if not include_paths(context.role):
         for location in payload["locations"]:
             location.pop("path", None)
     return payload
@@ -441,7 +438,7 @@ def run_outputs(run_id: str, context: ViewerProject, session: DbSession) -> dict
     meshes, meshes_truncated = _viewer_files(root, VIEWER_MESH_SUFFIXES, VIEWER_MAX_FILES)
     return {
         "run_id": run.id,
-        "output_root": str(root) if _include_paths(context.role) else f"workspaces/{run.id}/cli-output",
+        "output_root": str(root) if include_paths(context.role) else f"workspaces/{run.id}/cli-output",
         "exists": root.exists(),
         "sheets": sheets,
         "meshes": meshes,

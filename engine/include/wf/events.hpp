@@ -36,9 +36,6 @@ std::string_view level_name(Level level) noexcept;
 /// "error", "critical", "fatal", "off"). Throws std::invalid_argument on unknown text.
 Level parse_level(std::string_view text);
 
-/// Current UTC timestamp in ISO-8601 millisecond format ("YYYY-MM-DDTHH:MM:SS.mmmZ").
-std::string format_timestamp_utc();
-
 /// Format one single-line human-readable log message with UTC timestamp, standard level and component.
 std::string format_log_line(Level level, std::string_view component, std::string_view message);
 
@@ -82,8 +79,6 @@ void open(const Path& file, std::string_view command, std::string_view binary_sh
           const Path& output, const Limits& limits = {});
 /// True while a log is open.
 bool active();
-/// Current minimum log level for structured `log` records (Level::off when closed).
-Level current_log_level() noexcept;
 
 /// These calls return immediately when no log is open. A write failure
 /// disables the log and reports once on stderr. It never stops the work.

@@ -29,6 +29,7 @@ WF_FIELD_THREADS=2 SPREZZATURA_WATCHDOG=warn sprezzatura run --config recipe.jso
 | `WF_SLIM_LIBRARY` | SLIM plugin path | Supply the plugin required by the selected refinement route. Keep the field library separate. |
 | `WF_SURFACE_CUDA_LIBRARY` | Surface plugin path | If the reader permits a library from the environment, select it here for GPU surface solves. |
 | `WF_SURFACE_PRECISION` | `auto`, `fp64` or `mixed` | For sheet extraction, start with automatic selection. Compare mixed precision with FP64. |
+| `WF_GPU_SLIM_PCG` | Set `1` to force the low-VRAM FP64 Block-2x2 Jacobi PCG path. Unset by default | Compare GPU PCG against direct cuDSS or test the fallback path in sheet extraction. |
 | `WF_SURFACE_THREADS` | Positive decimal count, up to 32 | Limit parallel surface sampling when memory or CPU contention requires it. |
 | `WF_BRICK_CACHE_MB` | Positive decimal mebibytes | Limit the brick cache for the native surface sampler. |
 | `WF_REQUIRE_EXPLICIT_PLUGINS` | `1` enables the restriction | Require explicit, pinned solver plugins in a managed worker. |
@@ -102,6 +103,7 @@ The [event reader](../../engine/src/workflow/events.cpp) also accepts `WARNING`,
 | `STUDIO_ENGINE_CHECKPOINTS` | JSON array of lowercase SHA-256 strings | List only approved checkpoints. An empty list does not enable inference. |
 | `STUDIO_ENGINE_INFERENCE_CUDA` | `1` requests CUDA, otherwise off | Enable only with approved checkpoints and visible hardware. |
 | `STUDIO_ENGINE_ONLINE_FETCH` | `1` permits online fetch with build support, otherwise off | Leave off for local inputs. |
+| `WF_TEST_ALLOW_LOOPBACK_HTTP` | Set `1` for local test servers only. Off by default | Permit HTTP loopback fetches in controlled local tests. Never enable in shared deployments. |
 | `STUDIO_ENGINE_CUDA_SHA256` | SHA-256 of the field library | Pin the library selected by WF_CUDA_LIBRARY for the queue. |
 
 See [the remote client](../../apps/native/remote.cpp) and [worker verification](native-worker.md).

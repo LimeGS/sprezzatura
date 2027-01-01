@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -28,6 +29,19 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+namespace wf::flow::sheet_detail {
+bool build_outer_scaf_scaffold_for_test(const std::vector<std::size_t>& outer_loop_in,
+                                        std::vector<std::array<double, 2>>& uv,
+                                        std::vector<std::array<std::size_t, 3>>& out_tris,
+                                        std::size_t& pinned_ring_beg_out);
+
+bool ear_clip_polygon_2d_for_test(const std::vector<std::size_t>& poly_ccw,
+                                  const std::vector<std::array<double, 2>>& uv,
+                                  std::vector<std::array<std::size_t, 3>>& out_tris,
+                                  std::size_t max_verts,
+                                  bool prioritize_quality);
+}  // namespace wf::flow::sheet_detail
 
 namespace {
 namespace fs = std::filesystem;
@@ -8599,6 +8613,196 @@ void test_adaptive_loop_spatial_grid() {
     std::cout << "adaptive_loop_spatial_grid: PASS\n";
 }
 
+void test_scaffold_grid_and_ear_clip_scaling() {
+    using UV2 = std::array<double, 2>;
+    using Tri3 = std::array<std::size_t, 3>;
+    auto tri_det2 = [](const UV2& a, const UV2& b, const UV2& c) noexcept -> double {
+        return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    };
+    auto poly_area2 = [](const std::vector<std::size_t>& poly, const std::vector<UV2>& uv) noexcept -> double {
+        double a2 = 0.0;
+        const std::size_t n = poly.size();
+        for (std::size_t i = 0; i < n; ++i) {
+            const UV2& p0 = uv[poly[i]];
+            const UV2& p1 = uv[poly[(i + 1) % n]];
+            a2 += p0[0] * p1[1] - p1[0] * p0[1];
+        }
+        return a2;
+    };
+    auto verify_triangulation = [&](const std::vector<std::size_t>& poly,
+                                    const std::vector<UV2>& uv,
+                                    const std::vector<Tri3>& tris,
+                                    const std::string& label) {
+        check(tris.size() == poly.size() - 2, label + ": expected m - 2 triangles");
+        double sum_a2 = 0.0;
+        for (const auto& t : tris) {
+            const double d = tri_det2(uv[t[0]], uv[t[1]], uv[t[2]]);
+            check(std::isfinite(d) && d > 0.0, label + ": non-positive triangle det");
+            sum_a2 += d;
+        }
+        const double ref_a2 = poly_area2(poly, uv);
+        check(std::abs(sum_a2 - ref_a2) <= 1e-8 * std::max(1.0, std::abs(ref_a2)),
+              label + ": triangulated area mismatch");
+    };
+
+    // 1. Correctness of build_outer_scaf_scaffold: simple, concave, self-intersecting, pinched, non-finite.
+    {
+        std::vector<UV2> uv = {{0.0, 0.0}, {2.0, 0.0}, {2.0, 1.0}, {1.0, 0.5}, {0.0, 2.0}};
+        std::vector<std::size_t> loop = {0, 1, 2, 3, 4};
+        std::vector<Tri3> tris;
+        std::size_t pin_beg = 0;
+        check(sheet_detail::build_outer_scaf_scaffold_for_test(loop, uv, tris, pin_beg),
+              "outer_scaf simple concave loop should succeed");
+        check(!tris.empty() && pin_beg < uv.size(), "outer_scaf simple concave produced empty scaffold");
+        for (const auto& t : tris) {
+            check(tri_det2(uv[t[0]], uv[t[1]], uv[t[2]]) > 0.0, "outer_scaf flipped scaffold face");
+        }
+    }
+    {
+        // Self-intersecting bowtie (figure-8)
+        std::vector<UV2> uv = {{0.0, 0.0}, {2.0, 2.0}, {2.0, 0.0}, {0.0, 2.0}};
+        std::vector<std::size_t> loop = {0, 1, 2, 3};
+        std::vector<Tri3> tris;
+        std::size_t pin_beg = 0;
+        check(!sheet_detail::build_outer_scaf_scaffold_for_test(loop, uv, tris, pin_beg),
+              "outer_scaf self-intersecting bowtie must be rejected");
+    }
+    {
+        // Pinched loop: distinct non-adjacent vertex indices sharing the same UV coordinate
+        std::vector<UV2> uv = {{0.0, 0.0}, {2.0, 0.0}, {1.0, 1.0}, {2.0, 2.0}, {0.0, 2.0}, {1.0, 1.0}};
+        std::vector<std::size_t> loop = {0, 1, 2, 3, 4, 5};
+        std::vector<Tri3> tris;
+        std::size_t pin_beg = 0;
+        check(!sheet_detail::build_outer_scaf_scaffold_for_test(loop, uv, tris, pin_beg),
+              "outer_scaf pinched loop must be rejected");
+    }
+    {
+        // Non-finite vertex coordinates (NaN and Inf)
+        std::vector<UV2> uv_nan = {{0.0, 0.0}, {1.0, 0.0}, {std::numeric_limits<double>::quiet_NaN(), 1.0}, {0.0, 1.0}};
+        std::vector<std::size_t> loop = {0, 1, 2, 3};
+        std::vector<Tri3> tris;
+        std::size_t pin_beg = 0;
+        check(!sheet_detail::build_outer_scaf_scaffold_for_test(loop, uv_nan, tris, pin_beg),
+              "outer_scaf NaN coordinate must be rejected");
+        std::vector<UV2> uv_inf = {{0.0, 0.0}, {1.0, 0.0}, {std::numeric_limits<double>::infinity(), 1.0}, {0.0, 1.0}};
+        check(!sheet_detail::build_outer_scaf_scaffold_for_test(loop, uv_inf, tris, pin_beg),
+              "outer_scaf Inf coordinate must be rejected");
+    }
+
+    // 2. Correctness of ear_clip_polygon_2d in both modes + invalid inputs.
+    {
+        std::vector<UV2> uv = {{0.0, 0.0}, {4.0, 0.0}, {4.0, 1.0}, {1.5, 1.0}, {1.5, 3.0}, {4.0, 3.0}, {4.0, 4.0}, {0.0, 4.0}};
+        std::vector<std::size_t> poly = {0, 1, 2, 3, 4, 5, 6, 7};
+        std::vector<Tri3> tris_first, tris_qual;
+        check(sheet_detail::ear_clip_polygon_2d_for_test(poly, uv, tris_first, 4096, false),
+              "ear_clip first-ear C-poly failed");
+        verify_triangulation(poly, uv, tris_first, "ear_clip first-ear C-poly");
+        check(sheet_detail::ear_clip_polygon_2d_for_test(poly, uv, tris_qual, 4096, true),
+              "ear_clip quality C-poly failed");
+        verify_triangulation(poly, uv, tris_qual, "ear_clip quality C-poly");
+        // CW (inverted) polygon must fail
+        std::vector<std::size_t> cw_poly(poly.rbegin(), poly.rend());
+        std::vector<Tri3> tris_cw;
+        check(!sheet_detail::ear_clip_polygon_2d_for_test(cw_poly, uv, tris_cw, 4096, true),
+              "ear_clip CW polygon must fail");
+        // Non-finite coordinate must fail
+        auto uv_bad = uv;
+        uv_bad[3][0] = std::numeric_limits<double>::quiet_NaN();
+        check(!sheet_detail::ear_clip_polygon_2d_for_test(poly, uv_bad, tris_cw, 4096, false),
+              "ear_clip NaN coordinate must fail");
+    }
+
+    // 3. Scaling microbenchmarks & regression checks on the three synthetic cases.
+    auto ms_since = [](std::chrono::steady_clock::time_point t0) {
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    };
+
+    // Case A: 10,000-vertex jagged outer boundary via build_outer_scaf_scaffold
+    double outer_10k_ms = 0.0;
+    {
+        const std::size_t m = 10000;
+        std::vector<UV2> uv(m);
+        std::vector<std::size_t> loop(m);
+        for (std::size_t i = 0; i < m; ++i) {
+            const double th = kTau * static_cast<double>(i) / static_cast<double>(m);
+            const double r = 10.0 + 0.4 * std::sin(40.0 * th) + ((i & 1u) ? 0.05 : -0.05);
+            uv[i] = {r * std::cos(th), r * std::sin(th)};
+            loop[i] = i;
+        }
+        std::vector<Tri3> tris;
+        std::size_t pin_beg = 0;
+        const auto t0 = std::chrono::steady_clock::now();
+        const bool ok = sheet_detail::build_outer_scaf_scaffold_for_test(loop, uv, tris, pin_beg);
+        outer_10k_ms = ms_since(t0);
+        check(ok && !tris.empty() && pin_beg < uv.size(), "10k outer scaffold failed");
+        for (const auto& t : tris) {
+            check(tri_det2(uv[t[0]], uv[t[1]], uv[t[2]]) > 0.0, "10k outer scaffold flipped face");
+        }
+        // Baseline O(m^2) scan is ~640 ms; indexed LoopEdgeGrid2D should stay well below 60 ms (>10x speedup).
+        check(outer_10k_ms < 60.0,
+              "10k outer scaffold regression: took " + std::to_string(outer_10k_ms) + " ms (limit 60 ms)");
+    }
+
+    // Case B: 4,000-vertex serrated concave hull pocket via ear_clip_polygon_2d (first-ear mode)
+    double pocket_4k_ms = 0.0;
+    {
+        const std::size_t m = 4000;
+        std::vector<UV2> uv(m);
+        std::vector<std::size_t> poly(m);
+        for (std::size_t i = 0; i < m; ++i) {
+            const double t = static_cast<double>(i) / static_cast<double>(m - 1);
+            const double x = 10.0 * t;
+            const double base_y = -3.0 * t * (1.0 - t);
+            const double tooth = (i > 0 && i < m - 1 && (i & 1u)) ? (0.5 * t * (1.0 - t)) : 0.0;
+            uv[i] = {x, base_y + tooth};
+            poly[i] = i;
+        }
+        std::vector<Tri3> tris;
+        const auto t0 = std::chrono::steady_clock::now();
+        const bool ok = sheet_detail::ear_clip_polygon_2d_for_test(poly, uv, tris, m + 1, false);
+        pocket_4k_ms = ms_since(t0);
+        check(ok, "4k concave pocket ear_clip failed");
+        verify_triangulation(poly, uv, tris, "4k concave pocket");
+        // Baseline unpruned reflex scan is ~39 ms; dynamic reflex + spatial grid should stay well under 10 ms (>10x speedup).
+        check(pocket_4k_ms < 10.0,
+              "4k concave pocket regression: took " + std::to_string(pocket_4k_ms) + " ms (limit 10 ms)");
+    }
+
+    // Case C: 2,000-vertex non-star-shaped curved hole via ear_clip_polygon_2d (quality-priority mode)
+    double hole_2k_ms = 0.0;
+    {
+        const std::size_t half = 1000;
+        const std::size_t m = 2 * half;
+        std::vector<UV2> uv(m);
+        std::vector<std::size_t> poly(m);
+        for (std::size_t i = 0; i < half; ++i) {
+            const double t = static_cast<double>(i) / static_cast<double>(half - 1);
+            const double th = 1.5 * kPi * t;
+            uv[i] = {10.0 * std::cos(th), 10.0 * std::sin(th)};
+            poly[i] = i;
+        }
+        for (std::size_t i = 0; i < half; ++i) {
+            const double t = 1.0 - static_cast<double>(i) / static_cast<double>(half - 1);
+            const double th = 1.5 * kPi * t;
+            const double r = 9.0 + 0.1 * std::sin(20.0 * th);
+            uv[half + i] = {r * std::cos(th), r * std::sin(th)};
+            poly[half + i] = half + i;
+        }
+        std::vector<Tri3> tris;
+        const auto t0 = std::chrono::steady_clock::now();
+        const bool ok = sheet_detail::ear_clip_polygon_2d_for_test(poly, uv, tris, 2048, true);
+        hole_2k_ms = ms_since(t0);
+        check(ok, "2k non-star-shaped hole ear_clip (quality mode) failed");
+        verify_triangulation(poly, uv, tris, "2k non-star-shaped hole");
+        check(hole_2k_ms < 20.0,
+              "2k non-star-shaped hole regression: took " + std::to_string(hole_2k_ms) + " ms (limit 20 ms)");
+    }
+
+    std::cout << "scaffold_grid_and_ear_clip_scaling PASS (outer_10k=" << outer_10k_ms
+              << " ms, pocket_4k=" << pocket_4k_ms
+              << " ms, hole_2k=" << hole_2k_ms << " ms)\n";
+}
+
 }  // namespace
 
 int main() {
@@ -8629,6 +8833,7 @@ int main() {
         test_control17_lattice_out_and_stage2_and_chunk_index(tmp.path);
         test_pixel_lock_stride_and_parallel_partition(tmp.path);
         test_control19_flattening_p0_p1(tmp.path);
+        test_scaffold_grid_and_ear_clip_scaling();
         std::cout << "workflow-sheet_extract: PASS\n";
         return 0;
     } catch (const std::exception& e) {

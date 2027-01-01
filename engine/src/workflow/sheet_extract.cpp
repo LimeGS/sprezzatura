@@ -6049,9 +6049,14 @@ static std::vector<std::size_t> extract_outer_boundary_loop(const Mesh& comp, co
 static bool ear_clip_polygon_2d(const std::vector<std::size_t>& poly_ccw,
                                 const std::vector<UV>& uv,
                                 std::vector<Face>& out_tris,
-                                std::size_t max_verts = 4096) {
+                                std::size_t max_verts = 4096,
+                                bool prioritize_quality = false) {
     const std::size_t m = poly_ccw.size();
     if (m < 3 || m > max_verts) return false;
+    for (std::size_t i = 0; i < m; ++i) {
+        const std::size_t v = poly_ccw[i];
+        if (v >= uv.size() || !std::isfinite(uv[v][0]) || !std::isfinite(uv[v][1])) return false;
+    }
     out_tris.clear();
     out_tris.reserve(m - 2);
     if (m == 3) {
@@ -6079,8 +6084,99 @@ static bool ear_clip_polygon_2d(const std::vector<std::size_t>& poly_ccw,
     auto cross2 = [](const UV& a, const UV& b, const UV& c) noexcept -> double {
         return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
     };
+    auto is_reflex_vertex = [&](std::size_t i) noexcept -> bool {
+        return cross2(uv[poly_ccw[prev[i]]], uv[poly_ccw[i]], uv[poly_ccw[next[i]]]) <= 0.0;
+    };
+
+    // Identify initial reflex vertices and index them in a 2D uniform spatial grid
+    // with O(1) dynamic removal via intrusive per-cell doubly-linked lists.
+    std::vector<std::uint8_t> is_reflex(m, 0);
+    std::vector<std::size_t> active_reflex;
+    active_reflex.reserve(m);
+    std::vector<std::size_t> active_pos(m, kAbsentSz);
+    double rx0 = std::numeric_limits<double>::infinity();
+    double ry0 = std::numeric_limits<double>::infinity();
+    double rx1 = -rx0;
+    double ry1 = -ry0;
+    for (std::size_t i = 0; i < m; ++i) {
+        if (is_reflex_vertex(i)) {
+            is_reflex[i] = 1;
+            active_pos[i] = active_reflex.size();
+            active_reflex.push_back(i);
+            const UV& p = uv[poly_ccw[i]];
+            rx0 = std::min(rx0, p[0]);
+            ry0 = std::min(ry0, p[1]);
+            rx1 = std::max(rx1, p[0]);
+            ry1 = std::max(ry1, p[1]);
+        }
+    }
+
+    int grid_n = 1;
+    double inv_dx = 0.0;
+    double inv_dy = 0.0;
+    std::vector<std::size_t> cell_head;
+    std::vector<std::size_t> r_cell;
+    std::vector<std::size_t> r_prev;
+    std::vector<std::size_t> r_next;
+    auto cell_coord = [](double val, double origin, double inv_d, int n) noexcept -> int {
+        if (inv_d == 0.0) return 0;
+        const double f = (val - origin) * inv_d;
+        if (!std::isfinite(f) || f <= 0.0) return 0;
+        if (f >= static_cast<double>(n - 1)) return n - 1;
+        return static_cast<int>(f);
+    };
+    if (!active_reflex.empty()) {
+        const double span_x = rx1 - rx0;
+        const double span_y = ry1 - ry0;
+        if (!std::isfinite(span_x) || !std::isfinite(span_y)) return false;
+        grid_n = std::clamp(
+            static_cast<int>(std::ceil(std::sqrt(static_cast<double>(active_reflex.size())))),
+            1, 256);
+        const double cand_inv_dx = (span_x > 0.0) ? (static_cast<double>(grid_n) / span_x) : 0.0;
+        const double cand_inv_dy = (span_y > 0.0) ? (static_cast<double>(grid_n) / span_y) : 0.0;
+        inv_dx = std::isfinite(cand_inv_dx) ? cand_inv_dx : 0.0;
+        inv_dy = std::isfinite(cand_inv_dy) ? cand_inv_dy : 0.0;
+        cell_head.assign(static_cast<std::size_t>(grid_n) * static_cast<std::size_t>(grid_n), kAbsentSz);
+        r_cell.assign(m, kAbsentSz);
+        r_prev.assign(m, kAbsentSz);
+        r_next.assign(m, kAbsentSz);
+        for (std::size_t i : active_reflex) {
+            const UV& p = uv[poly_ccw[i]];
+            const int cx = cell_coord(p[0], rx0, inv_dx, grid_n);
+            const int cy = cell_coord(p[1], ry0, inv_dy, grid_n);
+            const std::size_t c = static_cast<std::size_t>(cy) * static_cast<std::size_t>(grid_n) +
+                                  static_cast<std::size_t>(cx);
+            r_cell[i] = c;
+            r_prev[i] = kAbsentSz;
+            r_next[i] = cell_head[c];
+            if (cell_head[c] != kAbsentSz) r_prev[cell_head[c]] = i;
+            cell_head[c] = i;
+        }
+    }
+
+    auto remove_reflex = [&](std::size_t i) noexcept {
+        if (!is_reflex[i]) return;
+        is_reflex[i] = 0;
+        const std::size_t pos = active_pos[i];
+        const std::size_t last = active_reflex.back();
+        active_reflex[pos] = last;
+        active_pos[last] = pos;
+        active_reflex.pop_back();
+        active_pos[i] = kAbsentSz;
+
+        const std::size_t c = r_cell[i];
+        const std::size_t rp = r_prev[i];
+        const std::size_t rn = r_next[i];
+        if (rp != kAbsentSz) r_next[rp] = rn;
+        else cell_head[c] = rn;
+        if (rn != kAbsentSz) r_prev[rn] = rp;
+        r_prev[i] = kAbsentSz;
+        r_next[i] = kAbsentSz;
+        r_cell[i] = kAbsentSz;
+    };
+
     auto tri_ok = [&](std::size_t ip, std::size_t ic, std::size_t in, double q_min,
-                      const std::vector<std::size_t>& reflex) noexcept -> bool {
+                      double* out_q = nullptr) noexcept -> bool {
         const std::size_t vp = poly_ccw[ip], vc = poly_ccw[ic], vn = poly_ccw[in];
         const UV& a = uv[vp];
         const UV& b = uv[vc];
@@ -6093,60 +6189,158 @@ static bool ear_clip_polygon_2d(const std::vector<std::size_t>& poly_ccw,
                                         e2x * e2x + e2y * e2y,
                                         e3x * e3x + e3y * e3y});
         if (!(std::isfinite(det) && max_e2 > 0.0 && det > q_min * max_e2)) return false;
+        const double q = det / max_e2;
+        if (!std::isfinite(q)) return false;
+        if (out_q) *out_q = q;
+        if (active_reflex.empty()) return true;
+
         const double min_x = std::min({a[0], b[0], c[0]});
         const double max_x = std::max({a[0], b[0], c[0]});
         const double min_y = std::min({a[1], b[1], c[1]});
         const double max_y = std::max({a[1], b[1], c[1]});
         const double inv_d = 1.0 / det;
         const double tol_b = 1e-12 * std::sqrt(max_e2);
-        for (std::size_t j : reflex) {
-            if (!alive[j] || j == ip || j == ic || j == in) continue;
+        const double qx0 = min_x - tol_b;
+        const double qx1 = max_x + tol_b;
+        const double qy0 = min_y - tol_b;
+        const double qy1 = max_y + tol_b;
+        if (qx1 < rx0 || qx0 > rx1 || qy1 < ry0 || qy0 > ry1) return true;
+
+        auto point_blocks = [&](std::size_t j) noexcept -> bool {
+            if (!alive[j] || j == ip || j == ic || j == in) return false;
             const std::size_t vj = poly_ccw[j];
-            if (vj == vp || vj == vc || vj == vn) continue;
+            if (vj == vp || vj == vc || vj == vn) return false;
             const UV& p = uv[vj];
-            if (p[0] < min_x - tol_b || p[0] > max_x + tol_b ||
-                p[1] < min_y - tol_b || p[1] > max_y + tol_b) continue;
+            if (p[0] < qx0 || p[0] > qx1 || p[1] < qy0 || p[1] > qy1) return false;
             const double dx = p[0] - a[0], dy = p[1] - a[1];
             const double w1 = (dx * e2y - dy * e2x) * inv_d;
             const double w2 = (e1x * dy - e1y * dx) * inv_d;
             const double w0 = 1.0 - w1 - w2;
-            if (w0 >= -1e-12 && w1 >= -1e-12 && w2 >= -1e-12) return false;
+            return (w0 >= -1e-12 && w1 >= -1e-12 && w2 >= -1e-12);
+        };
+
+        const int cx0 = cell_coord(qx0, rx0, inv_dx, grid_n);
+        const int cx1 = cell_coord(qx1, rx0, inv_dx, grid_n);
+        const int cy0 = cell_coord(qy0, ry0, inv_dy, grid_n);
+        const int cy1 = cell_coord(qy1, ry0, inv_dy, grid_n);
+        const std::size_t query_cells =
+            static_cast<std::size_t>(cx1 - cx0 + 1) * static_cast<std::size_t>(cy1 - cy0 + 1);
+        if (query_cells > active_reflex.size()) {
+            for (std::size_t j : active_reflex) {
+                if (point_blocks(j)) return false;
+            }
+            return true;
+        }
+        for (int cy = cy0; cy <= cy1; ++cy) {
+            const std::size_t row = static_cast<std::size_t>(cy) * static_cast<std::size_t>(grid_n);
+            for (int cx = cx0; cx <= cx1; ++cx) {
+                for (std::size_t j = cell_head[row + static_cast<std::size_t>(cx)];
+                     j != kAbsentSz; j = r_next[j]) {
+                    if (point_blocks(j)) return false;
+                }
+            }
         }
         return true;
     };
 
-    std::vector<std::size_t> reflex;
-    reflex.reserve(m);
-    for (std::size_t i = 0; i < m; ++i) {
-        if (cross2(uv[poly_ccw[prev[i]]], uv[poly_ccw[i]], uv[poly_ccw[next[i]]]) <= 0.0) {
-            reflex.push_back(i);
-        }
-    }
     std::size_t rem = m;
     std::size_t cur = 0;
-    while (rem > 3) {
-        std::size_t chosen = kAbsentSz;
-        double q_thr = 1e-10;
-        for (int pass = 0; pass < 2 && chosen == kAbsentSz; ++pass) {
-            std::size_t it = cur;
-            for (std::size_t step = 0; step < rem; ++step) {
-                if (tri_ok(prev[it], it, next[it], q_thr, reflex)) {
-                    chosen = it;
-                    break;
-                }
-                it = next[it];
+    if (prioritize_quality) {
+        struct EarItem {
+            double q;
+            std::size_t idx;
+            std::uint32_t ver;
+            bool operator<(const EarItem& o) const noexcept {
+                if (q != o.q) return q < o.q;
+                return idx > o.idx;
             }
-            q_thr = 1e-15;
+        };
+        std::vector<std::uint32_t> ver(m, 0);
+        std::priority_queue<EarItem> heap;
+        for (std::size_t i = 0; i < m; ++i) {
+            double q = 0.0;
+            if (tri_ok(prev[i], i, next[i], 1e-15, &q)) {
+                heap.push({q, i, ver[i]});
+            }
         }
-        if (chosen == kAbsentSz) return false;
-        const std::size_t ip = prev[chosen];
-        const std::size_t in = next[chosen];
-        out_tris.push_back({poly_ccw[ip], poly_ccw[chosen], poly_ccw[in]});
-        alive[chosen] = 0;
-        next[ip] = in;
-        prev[in] = ip;
-        cur = in;
-        --rem;
+        while (rem > 3) {
+            std::size_t chosen = kAbsentSz;
+            while (!heap.empty()) {
+                const EarItem top = heap.top();
+                heap.pop();
+                if (!alive[top.idx] || top.ver != ver[top.idx]) continue;
+                chosen = top.idx;
+                break;
+            }
+            if (chosen == kAbsentSz) {
+                // Rare fallback: a non-neighbor convex vertex may have become an ear
+                // after a blocking reflex vertex turned convex.
+                std::size_t it = cur;
+                for (std::size_t step = 0; step < rem; ++step) {
+                    double q = 0.0;
+                    if (tri_ok(prev[it], it, next[it], 1e-15, &q)) {
+                        heap.push({q, it, ver[it]});
+                    }
+                    it = next[it];
+                }
+                if (!heap.empty()) {
+                    chosen = heap.top().idx;
+                    heap.pop();
+                }
+            }
+            if (chosen == kAbsentSz) return false;
+            const std::size_t ip = prev[chosen];
+            const std::size_t in = next[chosen];
+            out_tris.push_back({poly_ccw[ip], poly_ccw[chosen], poly_ccw[in]});
+            alive[chosen] = 0;
+            remove_reflex(chosen);
+            next[ip] = in;
+            prev[in] = ip;
+            if (is_reflex[ip] && !is_reflex_vertex(ip)) remove_reflex(ip);
+            if (is_reflex[in] && !is_reflex_vertex(in)) remove_reflex(in);
+            cur = in;
+            --rem;
+            if (rem > 3) {
+                ++ver[ip];
+                double qp = 0.0;
+                if (tri_ok(prev[ip], ip, next[ip], 1e-15, &qp)) {
+                    heap.push({qp, ip, ver[ip]});
+                }
+                ++ver[in];
+                double qn = 0.0;
+                if (tri_ok(prev[in], in, next[in], 1e-15, &qn)) {
+                    heap.push({qn, in, ver[in]});
+                }
+            }
+        }
+    } else {
+        while (rem > 3) {
+            std::size_t chosen = kAbsentSz;
+            double q_thr = 1e-10;
+            for (int pass = 0; pass < 2 && chosen == kAbsentSz; ++pass) {
+                std::size_t it = cur;
+                for (std::size_t step = 0; step < rem; ++step) {
+                    if (tri_ok(prev[it], it, next[it], q_thr)) {
+                        chosen = it;
+                        break;
+                    }
+                    it = next[it];
+                }
+                q_thr = 1e-15;
+            }
+            if (chosen == kAbsentSz) return false;
+            const std::size_t ip = prev[chosen];
+            const std::size_t in = next[chosen];
+            out_tris.push_back({poly_ccw[ip], poly_ccw[chosen], poly_ccw[in]});
+            alive[chosen] = 0;
+            remove_reflex(chosen);
+            next[ip] = in;
+            prev[in] = ip;
+            if (is_reflex[ip] && !is_reflex_vertex(ip)) remove_reflex(ip);
+            if (is_reflex[in] && !is_reflex_vertex(in)) remove_reflex(in);
+            cur = in;
+            --rem;
+        }
     }
     const std::size_t ip = prev[cur];
     const std::size_t in = next[cur];
@@ -6180,6 +6374,7 @@ static bool build_outer_scaf_scaffold(const std::vector<std::size_t>& outer_loop
     std::vector<std::size_t> loop;
     loop.reserve(outer_loop_in.size());
     for (std::size_t v : outer_loop_in) {
+        if (v >= uv.size() || !std::isfinite(uv[v][0]) || !std::isfinite(uv[v][1])) return false;
         if (!loop.empty() && uv[loop.back()][0] == uv[v][0] && uv[loop.back()][1] == uv[v][1]) continue;
         loop.push_back(v);
     }
@@ -6188,7 +6383,7 @@ static bool build_outer_scaf_scaffold(const std::vector<std::size_t>& outer_loop
         loop.pop_back();
     }
     const std::size_t m = loop.size();
-    if (m < 3) return false;
+    if (m < 3 || m > std::numeric_limits<std::uint32_t>::max()) return false;
     double area2 = signed_loop_area2_2d(loop, uv);
     if (!std::isfinite(area2) || std::abs(area2) <= 1e-24) return false;
     if (area2 < 0.0) std::reverse(loop.begin(), loop.end());
@@ -6203,28 +6398,46 @@ static bool build_outer_scaf_scaffold(const std::vector<std::size_t>& outer_loop
         auto cross2 = [](const UV& a, const UV& b, const UV& c) noexcept -> double {
             return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
         };
-        for (std::size_t i = 0; i < m; ++i) {
-            const UV& a0 = uv[loop[i]];
-            const UV& a1 = uv[loop[(i + 1) % m]];
+        auto seg_hit = [&](const UV& a0, const UV& a1, const UV& b0, const UV& b1) noexcept -> bool {
             const double ax0 = std::min(a0[0], a1[0]), ax1 = std::max(a0[0], a1[0]);
             const double ay0 = std::min(a0[1], a1[1]), ay1 = std::max(a0[1], a1[1]);
-            for (std::size_t j = i + 2; j < m; ++j) {
-                if (i == 0 && j == m - 1) continue;
-                const UV& b0 = uv[loop[j]];
-                const UV& b1 = uv[loop[(j + 1) % m]];
-                const double bx0 = std::min(b0[0], b1[0]), bx1 = std::max(b0[0], b1[0]);
-                const double by0 = std::min(b0[1], b1[1]), by1 = std::max(b0[1], b1[1]);
-                if (ax1 < bx0 || bx1 < ax0 || ay1 < by0 || by1 < ay0) continue;
-                const double o1 = cross2(a0, a1, b0);
-                const double o2 = cross2(a0, a1, b1);
-                const double o3 = cross2(b0, b1, a0);
-                const double o4 = cross2(b0, b1, a1);
-                if (((o1 >= 0.0 && o2 <= 0.0) || (o1 <= 0.0 && o2 >= 0.0)) &&
-                    ((o3 >= 0.0 && o4 <= 0.0) || (o3 <= 0.0 && o4 >= 0.0))) {
-                    return false;
-                }
-            }
+            const double bx0 = std::min(b0[0], b1[0]), bx1 = std::max(b0[0], b1[0]);
+            const double by0 = std::min(b0[1], b1[1]), by1 = std::max(b0[1], b1[1]);
+            if (ax1 < bx0 || bx1 < ax0 || ay1 < by0 || by1 < ay0) return false;
+            const double o1 = cross2(a0, a1, b0);
+            const double o2 = cross2(a0, a1, b1);
+            const double o3 = cross2(b0, b1, a0);
+            const double o4 = cross2(b0, b1, a1);
+            return ((o1 >= 0.0 && o2 <= 0.0) || (o1 <= 0.0 && o2 >= 0.0)) &&
+                   ((o3 >= 0.0 && o4 <= 0.0) || (o3 <= 0.0 && o4 >= 0.0));
+        };
+        LoopEdgeGrid2D grid;
+        grid.edges.reserve(m);
+        for (std::size_t i = 0; i < m; ++i) {
+            const std::size_t va = loop[i];
+            const std::size_t vb = loop[(i + 1) % m];
+            const UV& pb = uv[va];
+            const UV& pc = uv[vb];
+            grid.edges.push_back({std::min(pb[0], pc[0]), std::min(pb[1], pc[1]),
+                                  std::max(pb[0], pc[0]), std::max(pb[1], pc[1]),
+                                  va, vb, 0u, static_cast<std::uint32_t>(i), 0.0});
         }
+        grid.build();
+        if (grid.edges.size() != m) return false;
+        std::vector<std::uint32_t> seen(grid.edges.size(), 0);
+        std::uint32_t stamp = 0;
+        bool ok = true;
+        for (std::uint32_t qi = 0; qi < static_cast<std::uint32_t>(grid.edges.size()) && ok; ++qi) {
+            const auto& q = grid.edges[qi];
+            grid.query(q.x0, q.y0, q.x1, q.y1, seen, stamp, [&](std::uint32_t ei) {
+                if (!ok || ei <= qi) return;
+                const auto& e = grid.edges[ei];
+                const std::uint32_t diff = (q.eid > e.eid) ? (q.eid - e.eid) : (e.eid - q.eid);
+                if (diff == 0 || diff == 1 || diff + 1 == m) return;
+                if (seg_hit(uv[q.va], uv[q.vb], uv[e.va], uv[e.vb])) ok = false;
+            });
+        }
+        if (!ok) return false;
     }
 
     // Compute CCW convex hull via Andrew's monotone chain, keeping collinear and
@@ -8564,58 +8777,7 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
                     }
                     if (area2_p < 0.0) std::reverse(poly.begin(), poly.end());
                     std::vector<Face> ear_tris;
-                    ear_tris.reserve(m - 2);
-                    bool ear_ok = true;
-                    while (poly.size() > 3) {
-                        const std::size_t n_p = poly.size();
-                        std::size_t best_i = kAbsentSz;
-                        double best_q = -1.0;
-                        for (std::size_t i = 0; i < n_p; ++i) {
-                            const std::size_t vp = poly[(i + n_p - 1) % n_p];
-                            const std::size_t vc = poly[i];
-                            const std::size_t vn = poly[(i + 1) % n_p];
-                            const UV& a = uv[vp];
-                            const UV& b = uv[vc];
-                            const UV& c = uv[vn];
-                            const double e1x = b[0] - a[0], e1y = b[1] - a[1];
-                            const double e2x = c[0] - a[0], e2y = c[1] - a[1];
-                            const double e3x = c[0] - b[0], e3y = c[1] - b[1];
-                            const double det = e1x * e2y - e1y * e2x;
-                            const double max_e2 = std::max({e1x * e1x + e1y * e1y,
-                                                            e2x * e2x + e2y * e2y,
-                                                            e3x * e3x + e3y * e3y});
-                            if (!(std::isfinite(det) && max_e2 > 0.0 && det > 1e-15 * max_e2)) continue;
-                            const double q = det / max_e2;
-                            if (q <= best_q) continue;
-                            bool contains = false;
-                            const double inv_d = 1.0 / det;
-                            for (std::size_t j = 0; j < n_p; ++j) {
-                                const std::size_t vj = poly[j];
-                                if (vj == vp || vj == vc || vj == vn) continue;
-                                const double dx = uv[vj][0] - a[0];
-                                const double dy = uv[vj][1] - a[1];
-                                const double w1 = (dx * e2y - dy * e2x) * inv_d;
-                                const double w2 = (e1x * dy - e1y * dx) * inv_d;
-                                const double w0 = 1.0 - w1 - w2;
-                                if (w0 >= -1e-12 && w1 >= -1e-12 && w2 >= -1e-12) {
-                                    contains = true;
-                                    break;
-                                }
-                            }
-                            if (!contains) {
-                                best_q = q;
-                                best_i = i;
-                            }
-                        }
-                        if (best_i == kAbsentSz) { ear_ok = false; break; }
-                        const std::size_t vp = poly[(best_i + n_p - 1) % n_p];
-                        const std::size_t vc = poly[best_i];
-                        const std::size_t vn = poly[(best_i + 1) % n_p];
-                        ear_tris.push_back({vp, vc, vn});
-                        poly.erase(poly.begin() + static_cast<std::ptrdiff_t>(best_i));
-                    }
-                    if (ear_ok && poly.size() == 3) {
-                        ear_tris.push_back({poly[0], poly[1], poly[2]});
+                    if (ear_clip_polygon_2d(poly, uv, ear_tris, 2048, /*prioritize_quality=*/true)) {
                         const std::size_t base_nt = tris.size();
                         bool all_added = true;
                         for (const auto& ef : ear_tris) {
@@ -22427,6 +22589,28 @@ std::size_t separate_float32_collapsed_neighbors(Grid& g_sep, const Geometry& ct
     if (passes_out) *passes_out = passes_used;
     if (max_nudge_um_out) *max_nudge_um_out = max_nudge_um;
     return fixed_pids.size();
+}
+
+bool build_outer_scaf_scaffold_for_test(const std::vector<std::size_t>& outer_loop_in,
+                                        std::vector<std::array<double, 2>>& uv,
+                                        std::vector<std::array<std::size_t, 3>>& out_tris,
+                                        std::size_t& pinned_ring_beg_out) {
+    std::vector<AlignTri> align_tris;
+    const bool ok = build_outer_scaf_scaffold(outer_loop_in, uv, align_tris, pinned_ring_beg_out);
+    out_tris.clear();
+    if (ok) {
+        out_tris.reserve(align_tris.size());
+        for (const auto& t : align_tris) out_tris.push_back(t.face);
+    }
+    return ok;
+}
+
+bool ear_clip_polygon_2d_for_test(const std::vector<std::size_t>& poly_ccw,
+                                  const std::vector<std::array<double, 2>>& uv,
+                                  std::vector<std::array<std::size_t, 3>>& out_tris,
+                                  std::size_t max_verts,
+                                  bool prioritize_quality) {
+    return ear_clip_polygon_2d(poly_ccw, uv, out_tris, max_verts, prioritize_quality);
 }
 }  // namespace sheet_detail
 

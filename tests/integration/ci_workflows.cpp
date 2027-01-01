@@ -140,10 +140,14 @@ void job(const std::string& name, const Json& config) {
         if (name == "pilot") {
             includes(commands, {"bash tools/ci/run_coverage.sh", "--min-line-coverage 10",
                                 "make bench-workflow-check BUILD=\"$RUNNER_TEMP/cpu\""});
+            excludes(commands, {"WF_SANITIZE"});
         } else if (name == "native-sanitizers") {
             includes(commands, {"-DWF_FUZZ=ON"});
             sanitizers(list);
         } else {
+            require(setup.at("with").at("python-version") == "3.12", "unexpected Python version");
+            require(list.back().at("with").at("if-no-files-found") != "error",
+                    "test result upload masks setup failure");
             includes(commands, {"-DCMAKE_BUILD_TYPE=Release", "-DWF_WORKFLOW=ON", "-DWF_CT=ON",
                 "-DWF_WERROR=ON", "-DWF_FUZZ=ON", "uv sync --frozen", "npm run build", "tools/ci/native_studio.sh",
                 "bash tools/ci/run_clang_tidy.sh", "clang-tidy-19", "clang-tidy-17", "ruff check", "ruff format", "pytest",

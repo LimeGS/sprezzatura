@@ -7,13 +7,12 @@ import csv
 from functools import partial
 from pathlib import Path
 
+import dataset
 import numpy as np
 import tifffile
-
-import dataset
 import wsm
 from audit import write_csv
-from detector import RADIUS, INNER, score_window, classify
+from detector import INNER, RADIUS, classify, score_window
 
 
 def revisit(
@@ -37,16 +36,16 @@ def revisit(
     z = (wsm.sample(ct, points[a:b]) - float(raw.mean())) / float(raw.std())
     scores = score_window(p, support, z)
     _, hits = classify(scores)
-    return dict(
-        cube=event["cube"],
-        bin_index=i,
-        assessed=int(scores.valid.any()),
-        repeated=int(bool(hits)),
-        priority_again=int(any(high for _, high in hits)),
-        peak_turns=float(scores.delta[scores.valid].max())
+    return {
+        "cube": event["cube"],
+        "bin_index": i,
+        "assessed": int(scores.valid.any()),
+        "repeated": int(bool(hits)),
+        "priority_again": int(any(high for _, high in hits)),
+        "peak_turns": float(scores.delta[scores.valid].max())
         if scores.valid.any()
         else "",
-    )
+    }
 
 
 def main() -> None:
@@ -78,7 +77,7 @@ def main() -> None:
     write_csv(
         args.out,
         rows,
-        "cube bin_index assessed repeated priority_again peak_turns".split(),
+        ["cube", "bin_index", "assessed", "repeated", "priority_again", "peak_turns"],
     )
 
 

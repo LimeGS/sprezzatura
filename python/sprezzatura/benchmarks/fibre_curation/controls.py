@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-import numpy as np
-from scipy.spatial import cKDTree
+import itertools
 
-from detector import score_window, classify
+import numpy as np
+from detector import classify, score_window
+from scipy.spatial import cKDTree
 from wsm import sample, sample_local
 
 HALF = 24
@@ -18,7 +19,7 @@ def pairs(
     index = np.concatenate(
         [
             np.arange(a + HALF, b - HALF, 8, dtype=int)
-            for a, b in zip(offsets[:-1], offsets[1:])
+            for a, b in itertools.pairwise(offsets)
         ]
     )
     if not index.size:
@@ -29,7 +30,7 @@ def pairs(
     t /= np.maximum(1e-8, np.linalg.norm(t, axis=1, keepdims=True))
     spatial = cKDTree(p)
     trials = []
-    for a, b in zip(offsets[:-1], offsets[1:]):
+    for a, b in itertools.pairwise(offsets):
         if b - a < 2 * HALF + 1:
             continue
         centre = (a + b) // 2

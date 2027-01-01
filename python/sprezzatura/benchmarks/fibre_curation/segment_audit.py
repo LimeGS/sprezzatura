@@ -3,29 +3,29 @@
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ProcessPoolExecutor
+import itertools
 import json
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
-
-import numpy as np
-import tifffile
 
 import audit
 import controls
 import dataset
-from detector import KEEP, REVIEW, UNKNOWN
 import identity_audit as previous
 import multiscale
+import numpy as np
 import scale_audit as ms
-from segments import Evidence, Volume, follow
+import tifffile
 import wsm
+from detector import KEEP, REVIEW, UNKNOWN
+from segments import Evidence, Volume, follow
 
 
 def trace(
     volume: Volume, points: np.ndarray, offsets: np.ndarray, status: np.ndarray
 ) -> Evidence:
     result = Evidence.empty(len(points))
-    for start, stop in zip(offsets[:-1], offsets[1:]):
+    for start, stop in itertools.pairwise(offsets):
         ix = np.flatnonzero(status[start:stop] == KEEP)
         ev = follow(volume, points[start:stop], ix)
         result.assign(start + ix, ev)
@@ -86,18 +86,18 @@ def evaluate(
     def length(mask):
         return float(weights[mask].sum())
 
-    metrics = dict(
-        cube=prior.stem,
-        in_box_um=float(weights.sum()),
-        previous_keep_um=length(before == KEEP),
-        keep_um=length(status == KEEP),
-        review_um=length(status == REVIEW),
-        unknown_um=length(status == UNKNOWN),
-        assessed_um=length(ev.assessed()),
-        withdrawn_um=length(removed),
-        spatial_um=length(ev.spatial()),
-        texture_um=length(ev.texture()),
-    )
+    metrics = {
+        "cube": prior.stem,
+        "in_box_um": float(weights.sum()),
+        "previous_keep_um": length(before == KEEP),
+        "keep_um": length(status == KEEP),
+        "review_um": length(status == REVIEW),
+        "unknown_um": length(status == UNKNOWN),
+        "assessed_um": length(ev.assessed()),
+        "withdrawn_um": length(removed),
+        "spatial_um": length(ev.spatial()),
+        "texture_um": length(ev.texture()),
+    }
     if not np.isclose(
         sum(metrics[key + "_um"] for key in ("keep", "review", "unknown")),
         weights.sum(),
@@ -135,14 +135,14 @@ def comparison(pairs: list[dict], kind: str) -> dict:
         record = {"n": len(group)}
         for key in ("original", kind):
             sample = [p[key] for p in group]
-            record[key] = dict(
-                previous=sum(r["identity_keep"] for r in sample),
-                keep=sum(r["seg_keep"] for r in sample),
-                withdrawn=sum(r["identity_keep"] - r["seg_keep"] for r in sample),
-                assessed=sum(r["seg_assessed"] for r in sample),
-                spatial=sum(r["seg_spatial"] for r in sample),
-                texture=sum(r["seg_texture"] for r in sample),
-            )
+            record[key] = {
+                "previous": sum(r["identity_keep"] for r in sample),
+                "keep": sum(r["seg_keep"] for r in sample),
+                "withdrawn": sum(r["identity_keep"] - r["seg_keep"] for r in sample),
+                "assessed": sum(r["seg_assessed"] for r in sample),
+                "spatial": sum(r["seg_spatial"] for r in sample),
+                "texture": sum(r["seg_texture"] for r in sample),
+            }
         results[label] = record
     return results
 

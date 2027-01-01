@@ -141,7 +141,9 @@ class FieldProblem:
         nz, ny, nx = self.shape_zyx
         edges, _ = _grid_budget(self.shape_zyx, False)
         count = edges + len(self.pairs)
-        parts = [f"WFROWS1 {nz} {ny} {nx} {len(self.anchors)} {count}\n".encode("ascii")]
+        parts = [
+            f"WFROWS1 {nz} {ny} {nx} {len(self.anchors)} {count}\n".encode("ascii")
+        ]
         if self.anchors:
             parts.append(
                 "".join(f"{i} {v:.17g}\n" for i, v in self.anchors).encode("ascii")
@@ -470,9 +472,7 @@ def edge_rows(
                 k, values = _interleave_chunk(
                     edge_weight, edge_target, src_global, dst_global, start, stop
                 )
-                template = (
-                    full_template if k == _EDGE_CHUNK_SIZE else _EDGE_STR_ROW * k
-                )
+                template = full_template if k == _EDGE_CHUNK_SIZE else _EDGE_STR_ROW * k
                 yield from (template % values).splitlines()
             return
 

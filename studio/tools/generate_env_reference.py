@@ -212,7 +212,7 @@ NON_PYDANTIC_VARS: tuple[VarSpec, ...] = (
         name="STUDIO_WORKER_CONTAINER_MOUNTS",
         service="worker",
         type_str="str",
-        default_str="`\"\"` (empty)",
+        default_str='`""` (empty)',
         sources=("services/worker/studio_worker/launcher.py",),
         description="Extra same-path bind mounts as `path[:ro|rw]` entries.",
         code_default="",
@@ -280,7 +280,7 @@ NON_PYDANTIC_VARS: tuple[VarSpec, ...] = (
         name="STUDIO_PREVIEW_ROOTS",
         service="preview",
         type_str="str",
-        default_str="`\"\"` (empty)",
+        default_str='`""` (empty)',
         sources=("services/preview/studio_preview/settings.py",),
         description="Comma-separated extra read-only root directories exposed to `studio-preview` in addition to `STUDIO_DATA_ROOT`.",
         code_default="",
@@ -367,7 +367,11 @@ def parse_settings(path: Path | None = None) -> tuple[list[FieldInfo], list[str]
         for item in node.body:
             if isinstance(item, ast.Assign):
                 for target in item.targets:
-                    if isinstance(target, ast.Name) and target.id == "model_config" and isinstance(item.value, ast.Call):
+                    if (
+                        isinstance(target, ast.Name)
+                        and target.id == "model_config"
+                        and isinstance(item.value, ast.Call)
+                    ):
                         for kw in item.value.keywords:
                             if kw.arg == "env_prefix" and isinstance(kw.value, ast.Constant):
                                 env_prefix = str(kw.value.value)
@@ -518,7 +522,9 @@ def validate_inventory(
             errors.append(f"{spec.name} is already a Settings field; remove duplicate from NON_PYDANTIC_VARS")
         reads = scanned_reads.get(spec.name, [])
         if not reads:
-            errors.append(f"documented variable no longer read in code: {spec.name} (expected in {', '.join(spec.sources)})")
+            errors.append(
+                f"documented variable no longer read in code: {spec.name} (expected in {', '.join(spec.sources)})"
+            )
             continue
         read_files = {p for p, _, _ in reads}
         for declared in spec.sources:

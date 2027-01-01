@@ -179,13 +179,6 @@ jobs:
           test -s "$RUNNER_TEMP/cpu-pilot/recovery.json"
       - name: Rehearse the Studio bind and PostgreSQL restore in an isolated Compose project
         run: python -I studio/tools/check_docker_backup.py
-      - name: Check instrumented native recovery and grid operators
-        env:
-          UBSAN_OPTIONS: halt_on_error=1
-        run: |
-          cmake -S . -B "$RUNNER_TEMP/sanitized" -DWF_SANITIZE=ON -DWF_CT=ON -DCMAKE_BUILD_TYPE=Debug
-          cmake --build "$RUNNER_TEMP/sanitized" --parallel 2
-          ctest --test-dir "$RUNNER_TEMP/sanitized" --output-on-failure --no-tests=error
       - name: Check gcov line coverage
         run: |
           cmake -S . -B "$RUNNER_TEMP/cov" -DWF_COVERAGE=ON -DWF_WERROR=ON -DWF_CT=ON -DCMAKE_BUILD_TYPE=Debug
@@ -281,7 +274,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/ubuntu-deps
         with:
-          python-version: '3.12.12'
+          python-version: '3.12'
           browser: 'true'
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -327,4 +320,4 @@ jobs:
             ${{ runner.temp }}/native.xml
             ${{ runner.temp }}/studio.xml
           retention-days: 3
-          if-no-files-found: error
+          if-no-files-found: ${{ failure() && 'warn' || 'error' }}

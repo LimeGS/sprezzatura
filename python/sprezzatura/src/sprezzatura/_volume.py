@@ -50,10 +50,7 @@ def _validate_safe_path(path: str, label: str) -> None:
 
 def _validate_remote_url(source: str) -> str:
     raw = source.rstrip("/")
-    if any(
-        c in "?#@" or c.isspace() or ord(c) < 32 or ord(c) == 127
-        for c in raw
-    ):
+    if any(c in "?#@" or c.isspace() or ord(c) < 32 or ord(c) == 127 for c in raw):
         raise ValueError(
             "remote Zarr URL must not contain credentials, query, fragment, or control characters"
         )
@@ -163,7 +160,9 @@ def _open_remote_url(url: str, *, timeout: float = 30.0):
                 location = exc.headers.get("Location") if exc.headers else None
                 exc.close()
                 if not location:
-                    raise ValueError("remote Zarr redirect has no destination") from None
+                    raise ValueError(
+                        "remote Zarr redirect has no destination"
+                    ) from None
                 current = urljoin(current, location)
                 continue
             raise
@@ -363,7 +362,11 @@ class Volume:
         if rc == _SZ_NOT_FOUND:
             raise FileNotFoundError(
                 msg
-                or ("missing cached CT chunk" if self.remote else "missing local CT chunk")
+                or (
+                    "missing cached CT chunk"
+                    if self.remote
+                    else "missing local CT chunk"
+                )
             )
         if rc == _SZ_TAMPERED:
             raise ValueError(msg or "cached CT object changed")
@@ -386,10 +389,7 @@ class Volume:
                 if zarr_json_path.stat().st_size > 1 << 20:
                     raise ValueError("Zarr metadata too large")
                 header = json.loads(zarr_json_path.read_bytes())
-                if (
-                    header.get("zarr_format") != 3
-                    or header.get("node_type") != "array"
-                ):
+                if header.get("zarr_format") != 3 or header.get("node_type") != "array":
                     raise ValueError("Expected a Zarr v3 array")
                 self.shape = _shape(info["shape"])
                 self.chunks = _shape(info["chunks"])
@@ -443,8 +443,9 @@ class Volume:
                     "chunks_absent": info["chunks_absent"],
                     "bytes_downloaded": info["bytes_downloaded"],
                 }
-            except Exception:
-                pass
+            except (ValueError, MemoryError, OSError, KeyError):
+                self._closed_pins = {}
+                self._closed_stats = {}
             self._session = None
         if self._finalizer is not None:
             self._finalizer()
@@ -455,9 +456,7 @@ class Volume:
             raise ValueError("Volume session is closed")
         out_json = ct.c_void_p()
         err = ct.c_void_p()
-        rc = self._lib.sz_zarr_info_v1(
-            self._session, ct.byref(out_json), ct.byref(err)
-        )
+        rc = self._lib.sz_zarr_info_v1(self._session, ct.byref(out_json), ct.byref(err))
         msg = _take_c_str(self._lib, err)
         raw = _take_c_str(self._lib, out_json)
         if rc == _SZ_NO_MEMORY:
@@ -492,10 +491,13 @@ class Volume:
         if not path.resolve().is_relative_to(self.root.resolve()):
             raise ValueError("Zarr path escapes its source")
         pin = self.root / (".pin-" + hashlib.sha256(name.encode()).hexdigest())
-        if self.remote and path.is_file():
-            if pin.exists() or pin.is_symlink():
-                if not pin.is_file() or _hash(path) != pin.read_text():
-                    raise ValueError("cached CT object changed")
+        if (
+            self.remote
+            and path.is_file()
+            and (pin.exists() or pin.is_symlink())
+            and (not pin.is_file() or _hash(path) != pin.read_text())
+        ):
+            raise ValueError("cached CT object changed")
         if self.remote and not self.offline and (refresh or not path.exists()):
             path.parent.mkdir(parents=True, exist_ok=True)
             limit = 1 << 20
@@ -587,7 +589,11 @@ class Volume:
         if rc == _SZ_NOT_FOUND:
             raise FileNotFoundError(
                 msg
-                or ("missing cached CT chunk" if self.remote else "missing local CT chunk")
+                or (
+                    "missing cached CT chunk"
+                    if self.remote
+                    else "missing local CT chunk"
+                )
             )
         if rc == _SZ_TAMPERED:
             raise ValueError(msg or "cached CT object changed")

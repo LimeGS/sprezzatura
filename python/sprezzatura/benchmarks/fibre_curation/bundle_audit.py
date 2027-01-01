@@ -3,23 +3,22 @@
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ProcessPoolExecutor
 import json
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
-import numpy as np
-import tifffile
-
 import audit
-from bundles import STATIONS, Bank, Evidence, Samples, follow
 import controls
 import dataset
-from detector import KEEP, UNKNOWN, REVIEW
 import identity_audit
 import multiscale
+import numpy as np
 import scale_audit as ms
 import segment_audit as previous
+import tifffile
 import wsm
+from bundles import STATIONS, Bank, Evidence, Samples, follow
+from detector import KEEP, REVIEW, UNKNOWN
 
 
 def paths(
@@ -137,21 +136,21 @@ def evaluate(
     def length(mask):
         return float(weights[mask].sum())
 
-    metrics = dict(
-        cube=prior.stem,
-        in_box_um=float(weights.sum()),
-        previous_keep_um=length(before == KEEP),
-        keep_um=length(status == KEEP),
-        review_um=length(status == REVIEW),
-        unknown_um=length(status == UNKNOWN),
-        assessed_um=length(ev.assessed()),
-        withdrawn_um=length(removed),
-        strict_um=length(ev.strict_conflict > 0),
-        wide_um=length(ev.wide_conflict > 0),
-        two_trees_um=length(ev.neighbours >= 2),
-        local_assessed_um=length(ev.local_assessed > 0),
-        local_withdrawn_um=length(ev.local_conflict > 0),
-    )
+    metrics = {
+        "cube": prior.stem,
+        "in_box_um": float(weights.sum()),
+        "previous_keep_um": length(before == KEEP),
+        "keep_um": length(status == KEEP),
+        "review_um": length(status == REVIEW),
+        "unknown_um": length(status == UNKNOWN),
+        "assessed_um": length(ev.assessed()),
+        "withdrawn_um": length(removed),
+        "strict_um": length(ev.strict_conflict > 0),
+        "wide_um": length(ev.wide_conflict > 0),
+        "two_trees_um": length(ev.neighbours >= 2),
+        "local_assessed_um": length(ev.local_assessed > 0),
+        "local_withdrawn_um": length(ev.local_conflict > 0),
+    }
     if not np.isclose(
         sum(metrics[k + "_um"] for k in ("keep", "unknown", "review")),
         weights.sum(),
@@ -190,17 +189,19 @@ def comparison(pairs: list[dict], kind: str) -> dict:
         record = {"n": len(group)}
         for k in ("original", kind):
             sample = [p[k] for p in group]
-            record[k] = dict(
-                previous=sum(r["seg_keep"] for r in sample),
-                keep=sum(r["bundle_keep"] for r in sample),
-                withdrawn=sum(r["seg_keep"] - r["bundle_keep"] for r in sample),
-                assessed=sum(r["bundle_assessed"] for r in sample),
-                two_trees=sum(r["bundle_neighbours"] >= 2 for r in sample),
-                strict_withdrawn=sum(r["seg_keep"] - r["strict_keep"] for r in sample),
-                wide_withdrawn=sum(r["bundle_wide_conflict"] for r in sample),
-                local_assessed=sum(r["bundle_local_assessed"] for r in sample),
-                local_withdrawn=sum(r["bundle_local_conflict"] for r in sample),
-            )
+            record[k] = {
+                "previous": sum(r["seg_keep"] for r in sample),
+                "keep": sum(r["bundle_keep"] for r in sample),
+                "withdrawn": sum(r["seg_keep"] - r["bundle_keep"] for r in sample),
+                "assessed": sum(r["bundle_assessed"] for r in sample),
+                "two_trees": sum(r["bundle_neighbours"] >= 2 for r in sample),
+                "strict_withdrawn": sum(
+                    r["seg_keep"] - r["strict_keep"] for r in sample
+                ),
+                "wide_withdrawn": sum(r["bundle_wide_conflict"] for r in sample),
+                "local_assessed": sum(r["bundle_local_assessed"] for r in sample),
+                "local_withdrawn": sum(r["bundle_local_conflict"] for r in sample),
+            }
         result[label] = record
     return result
 

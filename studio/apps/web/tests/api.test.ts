@@ -9,6 +9,7 @@ import {
   digest,
   downloadBlob,
   downloadBoundFile,
+  isAbortError,
   openRunEvents,
   sessionHeaders,
   studioFetch,
@@ -18,7 +19,7 @@ import {
 } from "../src/api/client";
 import { newIdempotencyKey } from "../src/api/idempotency";
 import { listResources } from "../src/api/resources";
-import { resumeUpload } from "../src/api/uploads";
+import { abortableSleep, resumeUpload, UPLOAD_CHUNK_BYTES, type UploadProgress } from "../src/api/uploads";
 import { cn } from "../src/lib/utils";
 import { installBrowserEnv, stubFetch } from "./test_env";
 
@@ -209,8 +210,10 @@ test("uploadChunk sends PUT with offset and octet-stream content type, and handl
     return new Response(JSON.stringify({ id: "u1", offset: 4100, state: "OPEN" }), { status: 200 });
   });
   try {
-    const result = await uploadChunk("p1", "u1", 4096, new Blob(["abcd"]));
+    const controller = new AbortController();
+    const result = await uploadChunk("p1", "u1", 4096, new Blob(["abcd"]), controller.signal);
     assert.deepEqual(result, { id: "u1", offset: 4100, state: "OPEN" });
+    assert.equal(mock.calls[0].init?.signal, controller.signal);
 
     fail = true;
     await assert.rejects(
@@ -223,8 +226,13 @@ test("uploadChunk sends PUT with offset and octet-stream content type, and handl
   }
 });
 
-test("digest computes SHA-256 across single and multi-chunk blobs", async () => {
-  assert.equal(await digest(new Blob([])), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+test("digest computes SHA-256 across single and multi-chunk blobs, reports progress, and supports AbortSignal", async () => {
+  const emptyProgress: Array<[number, number]> = [];
+  assert.equal(
+    await digest(new Blob([]), { onProgress: (loaded, total) => emptyProgress.push([loaded, total]) }),
+    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  );
+  assert.deepEqual(emptyProgress, [[0, 0]]);
   assert.equal(await digest(new Blob(["abc"])), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
   // Multi-chunk (> 8 MiB) exercises the chunking loop without hashing 8 MiB in pure JS.
   let slices = 0;
@@ -235,9 +243,39 @@ test("digest computes SHA-256 across single and multi-chunk blobs", async () => 
       return new Blob(["ab"]);
     },
   } as unknown as Blob;
-  const hash = await digest(fakeLarge);
+  const chunkProgress: Array<[number, number]> = [];
+  const hash = await digest(fakeLarge, { onProgress: (loaded, total) => chunkProgress.push([loaded, total]) });
   assert.equal(slices, 2);
   assert.equal(hash, await digest(new Blob(["abab"])));
+  assert.deepEqual(chunkProgress, [
+    [8 * 1024 * 1024, 8 * 1024 * 1024 + 4],
+    [8 * 1024 * 1024 + 4, 8 * 1024 * 1024 + 4],
+  ]);
+
+  // Pre-aborted signal rejects immediately without slicing.
+  const preAborted = new AbortController();
+  preAborted.abort();
+  await assert.rejects(
+    () => digest(new Blob(["abc"]), { signal: preAborted.signal }),
+    (err) => isAbortError(err),
+  );
+
+  // Aborting mid-hash stops before subsequent chunks.
+  const midAbort = new AbortController();
+  let midSlices = 0;
+  const abortableBlob = {
+    size: 8 * 1024 * 1024 + 4,
+    slice() {
+      midSlices += 1;
+      midAbort.abort();
+      return new Blob(["ab"]);
+    },
+  } as unknown as Blob;
+  await assert.rejects(
+    () => digest(abortableBlob, { signal: midAbort.signal }),
+    (err) => isAbortError(err),
+  );
+  assert.equal(midSlices, 1);
 });
 
 test("downloadBlob triggers anchor download and schedules object URL revocation", () => {
@@ -455,7 +493,7 @@ test("listResources paginates until next_cursor is null", async () => {
   }
 });
 
-test("resumeUpload handles fresh, resumed, complete, 404, importing, consumed, and hash-mismatch states", async () => {
+test("resumeUpload handles fresh, resumed, complete, 404, importing, consumed, cached-sha, and hash-mismatch states", async () => {
   const env = installBrowserEnv("http://localhost:5173/");
   const file = new File(["hello-world"], "scan.bin");
   const expectedSha = await digest(file);
@@ -486,24 +524,43 @@ test("resumeUpload handles fresh, resumed, complete, 404, importing, consumed, a
   });
 
   try {
-    // 1. Fresh upload
-    const progressMsgs: string[] = [];
-    const first = await resumeUpload("p1", file, (msg) => progressMsgs.push(msg));
+    // 1. Fresh upload emits hashing, uploading, and verifying phases
+    const progressEvents: UploadProgress[] = [];
+    let computedSha = "";
+    const first = await resumeUpload("p1", file, {
+      onProgress: (p) => progressEvents.push(p),
+      onDigestComputed: (sha) => {
+        computedSha = sha;
+      },
+    });
+    assert.equal(first.status, "uploaded");
     assert.equal(first.id, "u-1");
     assert.equal(first.key, key);
+    assert.equal(computedSha, expectedSha);
     assert.equal(env.sessionStorage.getItem(key), "u-1");
     assert.deepEqual(chunkOffsets, [0]);
-    assert.ok(progressMsgs[0].includes("Uploading"));
+    assert.ok(progressEvents.some((p) => p.phase === "hashing"));
+    assert.ok(progressEvents.some((p) => p.phase === "uploading" && p.percent === 100));
+    assert.ok(progressEvents.some((p) => p.phase === "verifying"));
 
-    // 2. Resuming OPEN upload from partial offset
+    // 2. Resuming OPEN upload from partial offset with cached SHA skips hashing
     chunkOffsets = [];
+    const resumedEvents: UploadProgress[] = [];
     getResponse = () =>
       new Response(JSON.stringify({ id: "u-1", state: "OPEN", offset: 5, expected_sha256: expectedSha }), {
         status: 200,
       });
-    const resumed = await resumeUpload("p1", file, () => {});
+    const resumed = await resumeUpload("p1", file, {
+      expectedSha256: expectedSha,
+      onProgress: (p) => resumedEvents.push(p),
+    });
+    assert.equal(resumed.status, "uploaded");
     assert.equal(resumed.id, "u-1");
     assert.deepEqual(chunkOffsets, [5]);
+    assert.equal(
+      resumedEvents.some((p) => p.phase === "hashing"),
+      false,
+    );
 
     // 3. Already COMPLETE upload skips chunks & complete call
     chunkOffsets = [];
@@ -511,7 +568,8 @@ test("resumeUpload handles fresh, resumed, complete, 404, importing, consumed, a
       new Response(JSON.stringify({ id: "u-1", state: "COMPLETE", offset: file.size, expected_sha256: expectedSha }), {
         status: 200,
       });
-    const done = await resumeUpload("p1", file, () => {});
+    const done = await resumeUpload("p1", file);
+    assert.equal(done.status, "uploaded");
     assert.equal(done.id, "u-1");
     assert.deepEqual(chunkOffsets, []);
 
@@ -520,27 +578,40 @@ test("resumeUpload handles fresh, resumed, complete, 404, importing, consumed, a
       new Response(JSON.stringify({ id: "u-1", state: "IMPORTING", offset: file.size, expected_sha256: expectedSha }), {
         status: 200,
       });
-    await assert.rejects(() => resumeUpload("p1", file, () => {}), /already being imported/);
+    await assert.rejects(() => resumeUpload("p1", file), /already being imported/);
 
-    // 5. CONSUMED rejects if confirm returns false, re-uploads if confirm returns true
+    // 5. CONSUMED returns structured duplicate signal without calling window.confirm; allowDuplicate uploads a second copy
     getResponse = () =>
       new Response(JSON.stringify({ id: "u-1", state: "CONSUMED", offset: file.size, expected_sha256: expectedSha }), {
         status: 200,
       });
-    (globalThis.window as unknown as { confirm: () => boolean }).confirm = () => false;
-    await assert.rejects(() => resumeUpload("p1", file, () => {}), /Already imported/);
-    (globalThis.window as unknown as { confirm: () => boolean }).confirm = () => true;
-    const secondCopy = await resumeUpload("p1", file, () => {});
+    let confirmCalled = false;
+    (globalThis.window as unknown as { confirm: () => boolean }).confirm = () => {
+      confirmCalled = true;
+      return true;
+    };
+    const duplicate = await resumeUpload("p1", file);
+    assert.equal(confirmCalled, false);
+    assert.deepEqual(duplicate, {
+      status: "duplicate_consumed",
+      key,
+      previousUploadId: "u-1",
+      sha256: expectedSha,
+    });
+
+    const secondCopy = await resumeUpload("p1", file, { allowDuplicate: true, expectedSha256: expectedSha });
+    assert.equal(secondCopy.status, "uploaded");
     assert.equal(secondCopy.id, "u-2");
 
     // 6. 404 on stored session starts a fresh upload; non-404 rethrows
     getResponse = () => new Response("", { status: 404 });
-    const recovered = await resumeUpload("p1", file, () => {});
+    const recovered = await resumeUpload("p1", file);
+    assert.equal(recovered.status, "uploaded");
     assert.equal(recovered.id, "u-3");
 
     getResponse = () => new Response("", { status: 500 });
     await assert.rejects(
-      () => resumeUpload("p1", file, () => {}),
+      () => resumeUpload("p1", file),
       (err: unknown) => err instanceof ApiError && err.status === 500,
     );
 
@@ -552,10 +623,167 @@ test("resumeUpload handles fresh, resumed, complete, 404, importing, consumed, a
     completeResponse = () =>
       new Response(JSON.stringify({ error: { code: "UPLOAD_HASH_MISMATCH", message: "bad sha" } }), { status: 409 });
     await assert.rejects(
-      () => resumeUpload("p1", file, () => {}),
+      () => resumeUpload("p1", file),
       (err: unknown) => err instanceof ApiError && err.code === "UPLOAD_HASH_MISMATCH",
     );
     assert.equal(env.sessionStorage.getItem(key), null);
+  } finally {
+    mock.restore();
+    env.restore();
+  }
+});
+
+test("resumeUpload retries transient 502 and network chunk errors with exponential backoff and syncs 409 UPLOAD_OFFSET", async () => {
+  const env = installBrowserEnv("http://localhost:5173/");
+  const file = new File(["0123456789"], "retry.bin");
+  const expectedSha = await digest(file);
+  const delays: number[] = [];
+  const noopSleep = async (ms: number) => {
+    delays.push(ms);
+  };
+
+  let chunkCalls = 0;
+  let chunkMode: "transient-then-ok" | "always-502" | "offset-409" | "non-retryable-422" = "transient-then-ok";
+  const seenOffsets: number[] = [];
+
+  const mock = stubFetch((rawUrl, init) => {
+    const url = String(rawUrl);
+    if (url.endsWith("/uploads") && init?.method === "POST") {
+      return new Response(JSON.stringify({ id: "u-retry", state: "OPEN", offset: 0, expected_sha256: expectedSha }), {
+        status: 200,
+      });
+    }
+    if (url.includes("/chunks") && init?.method === "PUT") {
+      chunkCalls += 1;
+      const offset = Number(new Headers(init.headers).get("X-Upload-Offset"));
+      seenOffsets.push(offset);
+      if (chunkMode === "transient-then-ok") {
+        if (chunkCalls === 1) return new Response("bad gateway", { status: 502, statusText: "Bad Gateway" });
+        if (chunkCalls === 2) return Promise.reject(new TypeError("Failed to fetch"));
+        return new Response(JSON.stringify({ id: "u-retry", offset: file.size, state: "OPEN" }), { status: 200 });
+      }
+      if (chunkMode === "always-502") {
+        return new Response("bad gateway", { status: 502, statusText: "Bad Gateway" });
+      }
+      if (chunkMode === "offset-409") {
+        if (offset === 0) {
+          return new Response(
+            JSON.stringify({
+              error: {
+                code: "UPLOAD_OFFSET",
+                message: "chunk offset does not match the durable offset",
+                reason_details: { expected_offset: 6 },
+              },
+            }),
+            { status: 409 },
+          );
+        }
+        return new Response(JSON.stringify({ id: "u-retry", offset: file.size, state: "OPEN" }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ error: { code: "INVALID_CHUNK", message: "bad" } }), { status: 422 });
+    }
+    if (url.endsWith("/complete")) return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    return new Response("", { status: 404 });
+  });
+
+  try {
+    // 1. Transient 502 + network failure recover automatically on attempt 3
+    const events: UploadProgress[] = [];
+    const ok = await resumeUpload("p1", file, {
+      expectedSha256: expectedSha,
+      onProgress: (p) => events.push(p),
+      retryBaseDelayMs: 100,
+      sleep: noopSleep,
+    });
+    assert.equal(ok.status, "uploaded");
+    assert.deepEqual(delays, [100, 200]);
+    const retryEvents = events.filter((e) => e.phase === "retrying");
+    assert.equal(retryEvents.length, 2);
+    assert.equal(retryEvents[0].attempt, 1);
+    assert.equal(retryEvents[1].attempt, 2);
+
+    // 2. Exhausting 3 retries throws the 502 ApiError
+    env.sessionStorage.clear();
+    chunkCalls = 0;
+    delays.length = 0;
+    chunkMode = "always-502";
+    await assert.rejects(
+      () => resumeUpload("p1", file, { expectedSha256: expectedSha, retryBaseDelayMs: 50, sleep: noopSleep }),
+      (err: unknown) => err instanceof ApiError && err.status === 502,
+    );
+    assert.equal(chunkCalls, 4); // 1 initial + 3 retries
+    assert.deepEqual(delays, [50, 100, 200]);
+
+    // 3. HTTP 409 UPLOAD_OFFSET syncs client offset to expected_offset and completes
+    env.sessionStorage.clear();
+    chunkCalls = 0;
+    seenOffsets.length = 0;
+    chunkMode = "offset-409";
+    const synced = await resumeUpload("p1", file, { expectedSha256: expectedSha, sleep: noopSleep });
+    assert.equal(synced.status, "uploaded");
+    assert.deepEqual(seenOffsets, [0, 6]);
+
+    // 4. Non-retryable 422 fails immediately without retry
+    env.sessionStorage.clear();
+    chunkCalls = 0;
+    delays.length = 0;
+    chunkMode = "non-retryable-422";
+    await assert.rejects(
+      () => resumeUpload("p1", file, { expectedSha256: expectedSha, sleep: noopSleep }),
+      (err: unknown) => err instanceof ApiError && err.status === 422,
+    );
+    assert.equal(chunkCalls, 1);
+    assert.deepEqual(delays, []);
+  } finally {
+    mock.restore();
+    env.restore();
+  }
+});
+
+test("resumeUpload and abortableSleep cancel cleanly via AbortSignal", async () => {
+  const env = installBrowserEnv("http://localhost:5173/");
+  const file = new File(["abcdef"], "cancel.bin");
+  const expectedSha = await digest(file);
+
+  // abortableSleep resolves normally and aborts immediately when signalled
+  await abortableSleep(1);
+  const sleepCtrl = new AbortController();
+  const pendingSleep = abortableSleep(10_000, sleepCtrl.signal);
+  sleepCtrl.abort();
+  await assert.rejects(
+    () => pendingSleep,
+    (err) => isAbortError(err),
+  );
+
+  // Cancel during retry backoff in resumeUpload
+  const uploadCtrl = new AbortController();
+  const mock = stubFetch((rawUrl, init) => {
+    const url = String(rawUrl);
+    if (url.endsWith("/uploads") && init?.method === "POST") {
+      return new Response(JSON.stringify({ id: "u-cancel", state: "OPEN", offset: 0, expected_sha256: expectedSha }), {
+        status: 200,
+      });
+    }
+    if (url.includes("/chunks") && init?.method === "PUT") {
+      return new Response("bad gateway", { status: 502 });
+    }
+    return new Response("", { status: 404 });
+  });
+
+  try {
+    await assert.rejects(
+      () =>
+        resumeUpload("p1", file, {
+          expectedSha256: expectedSha,
+          signal: uploadCtrl.signal,
+          retryBaseDelayMs: 10_000,
+          onProgress: (p) => {
+            if (p.phase === "retrying") uploadCtrl.abort();
+          },
+        }),
+      (err) => isAbortError(err),
+    );
+    assert.equal(UPLOAD_CHUNK_BYTES, 8 * 1024 * 1024);
   } finally {
     mock.restore();
     env.restore();

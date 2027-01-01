@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Tabs } from "radix-ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "../api/client";
-import { resumeUpload } from "../api/uploads";
+import { api, isAbortError } from "../api/client";
+import { resumeUpload, type UploadProgress } from "../api/uploads";
+import { UploadStatusCard, type DuplicateConfirmState } from "../components/UploadStatusCard";
 import { listResources } from "../api/resources";
 import { isNativeEngine, Link } from "../router";
 import { PUBLIC_SCANS, publicScanKey } from "../publicScans";
@@ -44,7 +45,12 @@ import {
   ChevronDown,
   RefreshCw,
   Search,
+  Loader2,
 } from "lucide-react";
+
+function fileCacheKey(file: File): string {
+  return `${file.name}:${file.size}:${file.lastModified}`;
+}
 
 const COMPONENT_ICONS = {
   fibres_afv: Network,
@@ -132,7 +138,11 @@ export function ResourcesScreen() {
   const [confirmBinding, setConfirmBinding] = useState(false);
   const [bindLocalCt, setBindLocalCt] = useState(false);
   const [folderPath, setFolderPath] = useState<string | null>(null);
-  const [progress, setProgress] = useState<string | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
+  const [uploadError, setUploadError] = useState<unknown>(null);
+  const [duplicateConfirm, setDuplicateConfirm] = useState<DuplicateConfirmState | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const shaCacheRef = useRef<Map<string, string>>(new Map());
   const [message, setMessage] = useState<string | null>(null);
   const [kindFilter, setKindFilter] = useState("");
   const [search, setSearch] = useState("");
@@ -218,7 +228,7 @@ export function ResourcesScreen() {
   };
 
   const createImport = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (options?: { allowDuplicate?: boolean }): Promise<ImportJob | null> => {
       const tagList = tags
         .split(",")
         .map((tag) => tag.trim())
@@ -256,15 +266,41 @@ export function ResourcesScreen() {
           },
         });
       }
-      let upload;
+      let upload: { id: string; key: string } | undefined;
+      let signal: AbortSignal | undefined;
       if (mode === "upload") {
         if (!file) throw new Error("choose a file to upload");
-        setProgress("Hashing file…");
-        upload = await resumeUpload(project.id, file, setProgress);
-        setProgress("Registering import…");
+        const controller = new AbortController();
+        abortControllerRef.current = controller;
+        signal = controller.signal;
+        setUploadError(null);
+        setDuplicateConfirm(null);
+        const cacheKey = fileCacheKey(file);
+        const cachedSha = shaCacheRef.current.get(cacheKey);
+        const result = await resumeUpload(project.id, file, {
+          signal,
+          expectedSha256: cachedSha,
+          onDigestComputed: (sha) => shaCacheRef.current.set(cacheKey, sha),
+          onProgress: setUploadProgress,
+          allowDuplicate: options?.allowDuplicate ?? false,
+        });
+        if (result.status === "duplicate_consumed") {
+          setDuplicateConfirm({ filename: file.name, previousUploadId: result.previousUploadId });
+          setUploadProgress(null);
+          return null;
+        }
+        upload = result;
+        setUploadProgress({
+          phase: "registering",
+          loadedBytes: file.size,
+          totalBytes: file.size,
+          percent: 100,
+          sha256Verified: true,
+        });
       }
       const job = await api<ImportJob>("create_import_v1_projects__project_id__imports_post", {
         path: { project_id: project.id },
+        signal,
         body: {
           name:
             name.trim() ||
@@ -291,17 +327,53 @@ export function ResourcesScreen() {
       return job;
     },
     onSuccess: (job) => {
+      abortControllerRef.current = null;
+      if (!job) return;
       setMessage(`Import ${job.id.slice(0, 8)} accepted (${job.state}).`);
       setName("");
       setFile(null);
       setSourcePath("");
       setSourceUrl("");
       setConfirmBinding(false);
-      setProgress(null);
+      setUploadProgress(null);
+      setUploadError(null);
+      setDuplicateConfirm(null);
       invalidate();
     },
-    onError: () => setProgress(null),
+    onError: (error) => {
+      abortControllerRef.current = null;
+      if (isAbortError(error)) {
+        setUploadProgress(null);
+        setUploadError(null);
+        setDuplicateConfirm(null);
+        createImport.reset();
+        return;
+      }
+      setUploadError(error);
+    },
   });
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
+
+  const clearUploadState = () => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setUploadProgress(null);
+    setUploadError(null);
+    setDuplicateConfirm(null);
+    createImport.reset();
+  };
+
+  const handleRetryUpload = () => {
+    setMessage(null);
+    setUploadError(null);
+    setDuplicateConfirm(null);
+    createImport.mutate({ allowDuplicate: false });
+  };
 
   const verify = useMutation({
     mutationFn: (revisionId: string) =>
@@ -342,7 +414,9 @@ export function ResourcesScreen() {
           onSubmit={(event) => {
             event.preventDefault();
             setMessage(null);
-            createImport.mutate();
+            setUploadError(null);
+            setDuplicateConfirm(null);
+            createImport.mutate({ allowDuplicate: false });
           }}
         >
           <div className="grid gap-3 sm:grid-cols-2">
@@ -350,6 +424,7 @@ export function ResourcesScreen() {
               <Select
                 value={mode}
                 onChange={(event) => {
+                  clearUploadState();
                   setMode(event.target.value as typeof mode);
                   setConfirmBinding(false);
                   setBindLocalCt(false);
@@ -426,11 +501,15 @@ export function ResourcesScreen() {
             </div>
           ) : null}
           {mode === "upload" ? (
-            <Field label="File" hint="chunked at 8 MiB, SHA-256 verified">
+            <Field label="File" hint="chunked at 8 MiB · SHA-256 verified">
               <input
                 type="file"
-                onChange={(event) => setFile(event.target.files?.[0] ?? null)}
-                className="block w-full cursor-pointer rounded-md border border-white/10 bg-black/30 px-3 py-2 text-xs text-stone-400 file:mr-3 file:rounded file:border-0 file:bg-white/10 file:px-2 file:py-1 file:text-xs file:text-stone-200"
+                disabled={createImport.isPending}
+                onChange={(event) => {
+                  clearUploadState();
+                  setFile(event.target.files?.[0] ?? null);
+                }}
+                className="block w-full cursor-pointer rounded-md border border-white/10 bg-black/30 px-3 py-2 text-xs text-stone-400 file:mr-3 file:rounded file:border-0 file:bg-white/10 file:px-2 file:py-1 file:text-xs file:text-stone-200 disabled:cursor-not-allowed disabled:opacity-60"
               />
             </Field>
           ) : null}
@@ -594,24 +673,52 @@ export function ResourcesScreen() {
             </Field>
           </div>
 
+          {mode === "upload" ? (
+            <UploadStatusCard
+              progress={uploadProgress}
+              active={createImport.isPending}
+              error={uploadError}
+              duplicateConfirm={duplicateConfirm}
+              onCancel={clearUploadState}
+              onRetry={handleRetryUpload}
+              onConfirmDuplicate={() => {
+                setMessage(null);
+                setDuplicateConfirm(null);
+                createImport.mutate({ allowDuplicate: true });
+              }}
+              onCancelDuplicate={clearUploadState}
+            />
+          ) : null}
+
           <div className="flex flex-wrap items-center gap-3">
             <Button
               type="submit"
               variant="primary"
               disabled={
                 createImport.isPending ||
+                Boolean(duplicateConfirm) ||
                 (mode === "remote" && (!metadataOnly || !sourceUrl.trim())) ||
                 (mode === "register" && !sourcePath.trim().startsWith("/")) ||
                 (mode === "lasagna_stream" && !sourceUrl.trim()) ||
                 (needsCtBinding && (!streamCt || !confirmBinding))
               }
             >
-              {createImport.isPending ? "Working…" : mode === "upload" ? "Upload and import" : "Register import"}
+              {createImport.isPending && mode === "upload" ? (
+                <>
+                  <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                  Uploading…
+                </>
+              ) : createImport.isPending ? (
+                "Working…"
+              ) : mode === "upload" ? (
+                "Upload and import"
+              ) : (
+                "Register import"
+              )}
             </Button>
-            {progress ? <span className="text-xs text-amber-200/80">{progress}</span> : null}
             {message ? <span className="text-xs text-teal-200/80">{message}</span> : null}
           </div>
-          {createImport.error ? <ErrorNotice error={createImport.error} /> : null}
+          {uploadError ? <ErrorNotice error={uploadError} /> : null}
         </form>
       ) : (
         <Empty title="Read-only role">Only operators and admins can ingest resources.</Empty>

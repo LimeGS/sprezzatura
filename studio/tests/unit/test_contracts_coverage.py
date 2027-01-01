@@ -579,7 +579,7 @@ studio-preview = "studio_preview.main:run"
         (root / rel).write_text(f"# {rel}\n")
     (root / "migrations/env.py").write_text("# migration\n")
 
-    contract_files = ("__init__", "digests", "freeze", "snapshot", "preview_identity", "zarr2", "backup")
+    contract_files = ("__init__", "coverage", "digests", "freeze", "snapshot", "preview_identity", "zarr2", "backup")
     contracts_dir = root / "packages/contracts/studio_contracts"
     contracts_dir.mkdir(parents=True)
     for name in contract_files:
@@ -674,6 +674,7 @@ def test_profiles_export_check_install_and_errors(tmp_path, monkeypatch):
         profiles.install(root, role, pkgs, bins)
         assert {p.name for p in bins.iterdir()} == expected_scripts
         assert (pkgs / "studio_contracts/backup.py").is_file() == (role == "control")
+        assert (pkgs / "studio_contracts/coverage.py").is_file() == (role != "worker")
         assert (pkgs / "studio_contracts/zarr2.py").is_file() == (role != "worker")
         assert (pkgs / "studio_contracts/preview_identity.py").is_file() == (role in ("worker", "preview"))
         assert (pkgs / "studio_adapters/zarr_field.py").is_file() == (role in ("control", "preview"))

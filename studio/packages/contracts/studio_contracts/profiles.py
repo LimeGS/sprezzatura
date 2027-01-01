@@ -111,7 +111,7 @@ def install(root: Path, role: str, packages: Path, scripts: Path) -> None:
     if role in ("worker", "preview"):
         files.append(contracts / "preview_identity.py")
     if role != "worker":
-        files.append(contracts / "zarr2.py")
+        files.extend((contracts / "coverage.py", contracts / "zarr2.py"))
     if role == "control":
         files.append(contracts / "backup.py")
     if role == "preview":

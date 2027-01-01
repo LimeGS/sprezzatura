@@ -170,18 +170,45 @@ def resolve_model(session, run, model_id: str) -> dict:
     raise ApiError(404, "MESH_MODEL_NOT_FOUND", "Mesh model not found in this run")
 
 
-def component(session, run, model_id: str, part: str, *, ranged: bool = False) -> Response:
+def _etag_matches(if_none_match: str | None, etag: str) -> bool:
+    if not if_none_match:
+        return False
+    for raw_tag in if_none_match.split(","):
+        tag = raw_tag.strip()
+        if tag == "*":
+            return True
+        if tag.startswith("W/"):
+            tag = tag[2:].strip()
+        if tag == etag:
+            return True
+    return False
+
+
+def component(
+    session,
+    run,
+    model_id: str,
+    part: str,
+    *,
+    ranged: bool = False,
+    if_none_match: str | None = None,
+) -> Response:
     try:
         model = resolve_model(session, run, model_id)
         if part != "original" and not model["modes"]["3d"]["available"]:
             raise ValueError(model["modes"]["3d"]["reason"])
+        if part == "texture" and not model["modes"]["3d-ct"]["available"]:
+            raise ValueError(model["modes"]["3d-ct"]["reason"])
+        etag = f'"{model["binding"]}-{part}"'
         headers = {
             "X-Studio-Mesh-Binding": model["binding"],
-            "ETag": f'"{model["binding"]}-{part}"',
+            "ETag": etag,
             "Accept-Ranges": "bytes",
             "X-Content-Type-Options": "nosniff",
-            "Cache-Control": "no-store",
+            "Cache-Control": "private, no-cache",
         }
+        if _etag_matches(if_none_match, etag):
+            return Response(status_code=304, headers=headers)
         if part == "original":
             stream = os.fdopen(os.open(model["_path"], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb")
             info = os.fstat(stream.fileno())

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hmac
 import logging
+import stat
 import threading
 from collections import OrderedDict
 from contextlib import asynccontextmanager
@@ -32,6 +33,8 @@ MAX_PIXELS = 1 << 20
 MAX_CHUNKS = 4096
 CACHE_ENTRIES = 64
 CACHE_BYTES = 256 << 20
+RENDER_CACHE_ENTRIES = 64
+RENDER_CACHE_BYTES = 256 << 20
 CONCURRENCY = 2
 SCIENCE_CONCURRENCY = 2
 SCIENCE_WAIT_SECONDS = 60
@@ -48,34 +51,124 @@ class TileRequest(BaseModel):
 
 
 class _Cache:
-    def __init__(self) -> None:
+    def __init__(self, *, max_entries: int | None = None, max_bytes: int | None = None) -> None:
         self._items: OrderedDict[str, tuple[bytes, str]] = OrderedDict()
         self._bytes = 0
+        self._max_entries = max_entries
+        self._max_bytes = max_bytes
         self._lock = threading.Lock()
 
     def get(self, key: str) -> bytes | None:
+        item = self.get_item(key)
+        return item[0] if item is not None else None
+
+    def get_item(self, key: str) -> tuple[bytes, str] | None:
         with self._lock:
             item = self._items.get(key)
             if item is None:
                 return None
             self._items.move_to_end(key)
-            return item[0]
+            return item
 
     def put(self, key: str, payload: bytes, mime: str = "image/png") -> None:
+        max_entries = CACHE_ENTRIES if self._max_entries is None else self._max_entries
+        max_bytes = CACHE_BYTES if self._max_bytes is None else self._max_bytes
+        if len(payload) > max_bytes:
+            return
         with self._lock:
             if key in self._items:
                 self._bytes -= len(self._items[key][0])
                 del self._items[key]
             self._items[key] = (payload, mime)
             self._bytes += len(payload)
-            while len(self._items) > CACHE_ENTRIES or self._bytes > CACHE_BYTES:
+            while len(self._items) > max_entries or self._bytes > max_bytes:
                 _, (old, _mime) = self._items.popitem(last=False)
                 self._bytes -= len(old)
 
 
 CACHE = _Cache()
+RENDER_CACHE = _Cache(max_entries=RENDER_CACHE_ENTRIES, max_bytes=RENDER_CACHE_BYTES)
 SEMAPHORE = threading.BoundedSemaphore(CONCURRENCY)
 SCIENCE = threading.BoundedSemaphore(SCIENCE_CONCURRENCY)
+
+
+def _file_signature(path: Path) -> tuple[int, int, int, int, int] | None:
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+        raise ValueError("Non-regular publication file")
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def _has_live_journal(db_path: Path) -> bool:
+    return any(Path(str(db_path) + suffix).exists() for suffix in ("-wal", "-journal", "-shm"))
+
+
+def _mesh_render_cache_key(args: dict) -> str | None:
+    if not set(args) <= {"root", "path", "family", "part", "texture_size"}:
+        return None
+    raw_path = args.get("path")
+    family = args.get("family")
+    part = args.get("part")
+    texture_size = args.get("texture_size")
+    if (
+        not isinstance(raw_path, str)
+        or family not in {"chart", "surface", "original"}
+        or part not in {"geometry", "texture"}
+    ):
+        return None
+    if texture_size is not None:
+        if not isinstance(texture_size, (list, tuple)):
+            return None
+        normalized_size = tuple(texture_size)
+    else:
+        normalized_size = None
+
+    path = Path(raw_path)
+    directory = path.parent
+    if family == "chart":
+        db_path = directory / "atlas.sqlite"
+        if _has_live_journal(db_path):
+            return None
+        name = path.stem
+        tracked = (
+            directory / "IDENTITY.json",
+            db_path,
+            directory / (name + ".npz"),
+            directory / (name + ".obj"),
+            directory / (name + "-flat.obj"),
+            directory / (name + ".png"),
+        )
+    elif family == "surface":
+        tracked = (
+            directory / "receipt.json",
+            path,
+            directory / "surface.npz",
+            directory / "uv.npz",
+            directory / "grid.npz",
+            directory / "ct_preview.png",
+        )
+    else:
+        parent = directory.parent
+        db_path = parent / "publications.sqlite"
+        if _has_live_journal(db_path):
+            return None
+        tracked = (
+            path,
+            directory / "LEVEL.json",
+            directory / "image.png",
+            directory / "mask.png",
+            parent / "ORIGINAL.json",
+            db_path,
+        )
+
+    try:
+        signatures = tuple(_file_signature(file) for file in tracked)
+    except (OSError, ValueError):
+        return None
+    return repr((str(path), family, part, normalized_size, signatures))
 
 
 class ScienceCall(BaseModel):
@@ -166,6 +259,16 @@ def science(name: str, payload: ScienceCall, x_preview_token: Annotated[str | No
         return JSONResponse(status_code=401, content={"detail": "invalid preview token"})
     if name not in REGISTRY:
         return JSONResponse(status_code=404, content={"detail": "unknown science function"})
+    cache_key = _mesh_render_cache_key(payload.args) if name == "mesh.render" else None
+    if cache_key is not None:
+        cached = RENDER_CACHE.get_item(cache_key)
+        if cached is not None:
+            raw, media = cached
+            return Response(
+                content=raw,
+                media_type=media,
+                headers={"X-Content-Type-Options": "nosniff", "X-Cache": "HIT"},
+            )
     function, binary = resolve(name)
     if not SCIENCE.acquire(timeout=SCIENCE_WAIT_SECONDS):
         return JSONResponse(
@@ -188,7 +291,12 @@ def science(name: str, payload: ScienceCall, x_preview_token: Annotated[str | No
         SCIENCE.release()
     if binary:
         raw, media = result
-        return Response(content=raw, media_type=media, headers={"X-Content-Type-Options": "nosniff"})
+        headers = {"X-Content-Type-Options": "nosniff"}
+        if name == "mesh.render":
+            if cache_key is not None and _mesh_render_cache_key(payload.args) == cache_key:
+                RENDER_CACHE.put(cache_key, raw, media)
+            headers["X-Cache"] = "MISS"
+        return Response(content=raw, media_type=media, headers=headers)
     return JSONResponse(content={"result": result})
 
 

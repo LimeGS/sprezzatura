@@ -242,3 +242,118 @@ def test_checksum_consistent_but_wrong_obj_topology_is_rejected(tmp_path):
         db.execute("UPDATE charts SET exports=?", (json.dumps(exports),))
     with pytest.raises(ValueError, match="topology"):
         load_chart(tmp_path, path)
+
+
+def surface(root, *, texture=True):
+    directory = root / "surfaces" / "surf-0001"
+    directory.mkdir(parents=True)
+    vertices = np.array([[0.0, 0.0, 1.0], [2.0, 0.0, 2.0], [0.0, 1.0, 1.5]])
+    faces = np.array([[0, 1, 2]], dtype=np.int64)
+    uv = np.array([[0.0, 0.0], [2.0, 0.0], [0.0, 1.0]])
+    (directory / "surface.obj").write_text("".join("v %s %s %s\n" % tuple(row) for row in vertices) + "f 1 2 3\n")
+    np.savez(directory / "surface.npz", vertices_xyz=vertices, faces=faces)
+    np.savez(directory / "uv.npz", uv=uv, faces=faces)
+    np.savez(directory / "grid.npz", valid=np.ones((4, 8), dtype=bool), pitch=1.0, uv_origin=np.array([0.0, 0.0]))
+    if texture:
+        Image.fromarray(np.full((4, 8, 4), [32, 96, 160, 255], dtype=np.uint8)).save(directory / "ct_preview.png")
+    receipt = dict(
+        schema="winding.surface-export.v1",
+        status="EXPORTED_UNCERTIFIED",
+        projection={"status": "PASS"},
+        preview=texture,
+        artifacts={p.name: {"sha256": sha(p)} for p in directory.iterdir()},
+    )
+    (directory / "receipt.json").write_text(json.dumps(receipt))
+    return directory
+
+
+def test_verify_obj_accepts_valid_formats_and_rejects_mismatches():
+    from studio_science.mesh import verify_obj
+
+    positions = np.array([[0.0, 0.0, 1.0], [2.0, 0.0, 2.0], [0.0, 1.0, 1.5]])
+    flat = np.array([[0.0, 0.0], [2.0, 0.0], [0.0, 1.0]])
+    indices = np.array([[0, 1, 2]], dtype=np.int64)
+    model = dict(positions=positions, flat=flat, indices=indices)
+    v_block = "".join(f"v {x} {y} {z}\n" for x, y, z in positions)
+    vt_block = "".join(f"vt {u} {v}\n" for u, v in flat)
+
+    # Valid face formats, comments, blank lines, and within-tolerance coordinates.
+    for face_line in ("f 1/1 2/2 3/3\n", "f 1 2 3\n", "f 1/1/1 2/2/2 3/3/3\n", "f 1//1 2//2 3//3\n", "f 1/ 2/ 3/\n"):
+        raw = ("# comment\n\n" + v_block + vt_block + "vn 0 0 1\n" + face_line).encode()
+        verify_obj(raw, model)
+    verify_obj((v_block + "f 1 2 3\n").encode(), dict(positions=positions, indices=indices))
+    perturbed = positions.copy()
+    perturbed[0, 0] += 5e-11
+    verify_obj(("".join(f"v {x} {y} {z}\n" for x, y, z in perturbed) + "f 1 2 3\n").encode(), model)
+
+    # Coordinate mismatch outside tolerance.
+    bad_pos = positions.copy()
+    bad_pos[1, 2] += 1e-8
+    with pytest.raises(ValueError, match="coordinates"):
+        verify_obj(("".join(f"v {x} {y} {z}\n" for x, y, z in bad_pos) + "f 1 2 3\n").encode(), model)
+
+    # Malformed float and inconsistent column counts across lines.
+    with pytest.raises(ValueError, match="coordinates"):
+        verify_obj(b"v 0 0 1\nv 2 bad 2\nv 0 1 1.5\nf 1 2 3\n", model)
+    with pytest.raises(ValueError, match="coordinates"):
+        verify_obj(b"v 0 0\nv 2 0 2 9\nv 0 1 1.5\nf 1 2 3\n", model)
+
+    # VT coordinate mismatch.
+    with pytest.raises(ValueError, match="coordinates"):
+        verify_obj((v_block + "vt 0 0\nvt 2 0.5\nvt 0 1\nf 1/1 2/2 3/3\n").encode(), model)
+
+    # Topology mismatches across fast and fallback paths.
+    for bad_face in ("f 1/1 3/3 2/2\n", "f 1 3 2\n", "f 1/1/1 3/3/3 2/2/2\n", "f 1//1 3//3 2//2\n", "f 1/ 3/ 2/\n"):
+        with pytest.raises(ValueError, match="topology"):
+            verify_obj((v_block + vt_block + bad_face).encode(), model)
+
+    # UV index mismatches.
+    for bad_uv in ("f 1/2 2/2 3/3\n", "f 1/2/1 2/2/2 3/3/3\n", "f 1/2 2 3\n"):
+        with pytest.raises(ValueError, match="UV indices"):
+            verify_obj((v_block + vt_block + bad_uv).encode(), model)
+
+    # Incomplete and extra counts.
+    with pytest.raises(ValueError, match="Incomplete OBJ correspondence"):
+        verify_obj(b"v 0 0 1\nv 2 0 2\nf 1 2 3\n", model)
+    with pytest.raises(ValueError, match="Incomplete OBJ correspondence"):
+        verify_obj((v_block + "v 0 0 0\nf 1 2 3\n").encode(), model)
+    with pytest.raises(ValueError, match="Incomplete OBJ correspondence"):
+        verify_obj(v_block.encode(), model)
+    with pytest.raises(ValueError, match="Incomplete OBJ texture coordinates"):
+        verify_obj((v_block + "vt 0 0\nf 1 2 3\n").encode(), model)
+
+
+def test_render_texture_skips_arrays_and_verify_obj_for_all_families(tmp_path, monkeypatch):
+    import io
+
+    from studio_science import mesh as fmt
+
+    chart_dir, chart_name, *_ = chart(tmp_path / "c")
+    surface_dir = surface(tmp_path / "s")
+    original_level = original(tmp_path / "o")
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Texture render must not load geometry arrays or verify OBJ")
+
+    monkeypatch.setattr(fmt, "arrays", forbidden)
+    monkeypatch.setattr(fmt, "verify_obj", forbidden)
+
+    chart_raw, chart_media = fmt.render(str(tmp_path / "c"), str(chart_dir / (chart_name + ".obj")), "chart", "texture")
+    assert chart_media == "image/png"
+    assert chart_raw == (chart_dir / (chart_name + ".png")).read_bytes()
+
+    surf_raw, surf_media = fmt.render(str(tmp_path / "s"), str(surface_dir / "surface.obj"), "surface", "texture")
+    assert surf_media == "image/png"
+    assert surf_raw == (surface_dir / "ct_preview.png").read_bytes()
+
+    orig_raw, orig_media = fmt.render(str(tmp_path / "o"), str(original_level / "map.npz"), "original", "texture")
+    assert orig_media == "image/png"
+    with Image.open(io.BytesIO(orig_raw)) as decoded:
+        rgba = np.asarray(decoded.convert("RGBA"))
+    np.testing.assert_array_equal(rgba[0, :, 3], [255, 0, 0, 0])
+    np.testing.assert_array_equal(rgba[0, 0], [0, 0, 0, 255])
+
+    # Tampering with PNG fails checksum verification on texture-only path.
+    (chart_dir / (chart_name + ".png")).write_bytes(chart_raw + b"tampered")
+    with pytest.raises(ValueError, match="checksum"):
+        fmt.render(str(tmp_path / "c"), str(chart_dir / (chart_name + ".obj")), "chart", "texture")

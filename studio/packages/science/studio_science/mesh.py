@@ -10,6 +10,7 @@ import io
 import json
 import math
 import os
+import re
 import sqlite3
 import stat
 import zipfile
@@ -112,6 +113,17 @@ def admit_publication(paths: list[Path]) -> None:
             raise ValueError("Publication display working set exceeds 512MiB")
 
 
+def png_bytes(path: Path, expected: str | None = None) -> bytes:
+    raw = read(path, expected, limit=80 << 20)
+    try:
+        with Image.open(io.BytesIO(raw)) as image:
+            if image.format != "PNG" or max(image.size) > 4096 or min(image.size) < 1:
+                raise ValueError("Texture exceeds 4096×4096 or is not PNG")
+    except Image.DecompressionBombError:
+        raise ValueError("Texture exceeds the image budget") from None
+    return raw
+
+
 def picture(path: Path, expected: str | None = None) -> Image.Image:
     try:
         with Image.open(io.BytesIO(read(path, expected, limit=80 << 20))) as image:
@@ -158,34 +170,99 @@ def geometry(values: dict, position_key: str, uv_key: str = "uv") -> dict:
     return result
 
 
+_FACE_V_VT = re.compile(rb"\d+/\d+[ \t]+\d+/\d+[ \t]+\d+/\d+(?:\n\d+/\d+[ \t]+\d+/\d+[ \t]+\d+/\d+)*\Z")
+_FACE_V = re.compile(rb"\d+[ \t]+\d+[ \t]+\d+(?:\n\d+[ \t]+\d+[ \t]+\d+)*\Z")
+_FACE_V_VT_VN = re.compile(
+    rb"\d+/\d+/\d+[ \t]+\d+/\d+/\d+[ \t]+\d+/\d+/\d+(?:\n\d+/\d+/\d+[ \t]+\d+/\d+/\d+[ \t]+\d+/\d+/\d+)*\Z"
+)
+_FACE_V_VN = re.compile(rb"\d+//\d+[ \t]+\d+//\d+[ \t]+\d+//\d+(?:\n\d+//\d+[ \t]+\d+//\d+[ \t]+\d+//\d+)*\Z")
+
+
+def _verify_coords(lines: list[bytes], expected: np.ndarray) -> None:
+    if not lines:
+        return
+    try:
+        actual = np.loadtxt(io.BytesIO(b"\n".join(lines)), dtype=np.float64, comments=None, ndmin=2)
+    except ValueError:
+        raise ValueError("OBJ and saved coordinates differ") from None
+    if actual.shape != expected.shape or not np.allclose(actual, expected, atol=1e-10, rtol=5e-12):
+        raise ValueError("OBJ and saved coordinates differ")
+
+
+def _verify_faces_fallback(f_lines: list[bytes], expected: np.ndarray) -> None:
+    for row, body in enumerate(f_lines):
+        tokens = body.split()
+        exp = expected[row]
+        actual = [int(p.split(b"/")[0]) for p in tokens]
+        if actual != exp.tolist():
+            raise ValueError("OBJ and saved topology differ")
+        for value, vertex in zip(tokens, exp):
+            fields = value.split(b"/")
+            if len(fields) > 1 and fields[1] and int(fields[1]) != vertex:
+                raise ValueError("OBJ and saved UV indices differ")
+
+
 def verify_obj(raw: bytes, model: dict) -> None:
-    counts = {"v": 0, "vt": 0, "f": 0}
-    for line in io.BytesIO(raw):
-        pieces = line.split()
-        if not pieces or pieces[0] not in (b"v", b"vt", b"f"):
+    v_lines: list[bytes] = []
+    vt_lines: list[bytes] = []
+    f_lines: list[bytes] = []
+    for line in raw.splitlines():
+        pieces = line.split(None, 1)
+        if not pieces:
             continue
-        kind = pieces[0].decode()
-        row = counts[kind]
-        if kind == "f":
-            expected = model["indices"][row] + 1
-            actual = [int(p.split(b"/")[0]) for p in pieces[1:]]
-            if actual != expected.tolist():
-                raise ValueError("OBJ and saved topology differ")
-            for value, vertex in zip(pieces[1:], expected):
-                fields = value.split(b"/")
-                if len(fields) > 1 and fields[1] and int(fields[1]) != vertex:
-                    raise ValueError("OBJ and saved UV indices differ")
-        else:
-            expected = model["positions" if kind == "v" else "flat"][row]
-            if len(pieces) != len(expected) + 1 or not np.allclose(
-                np.array(pieces[1:], float), expected, atol=1e-10, rtol=5e-12
-            ):
+        tag = pieces[0]
+        if tag == b"v":
+            if len(pieces) < 2:
                 raise ValueError("OBJ and saved coordinates differ")
-        counts[kind] += 1
-    if counts["v"] != len(model["positions"]) or counts["f"] != len(model["indices"]):
+            v_lines.append(pieces[1])
+        elif tag == b"vt":
+            if len(pieces) < 2:
+                raise ValueError("OBJ and saved coordinates differ")
+            vt_lines.append(pieces[1])
+        elif tag == b"f":
+            if len(pieces) < 2:
+                raise ValueError("OBJ and saved topology differ")
+            f_lines.append(pieces[1].strip())
+
+    positions = model["positions"]
+    indices = model["indices"]
+    if len(v_lines) != len(positions) or len(f_lines) != len(indices):
         raise ValueError("Incomplete OBJ correspondence")
-    if counts["vt"] not in (0, len(model["positions"])):
+    if len(vt_lines) not in (0, len(positions)):
         raise ValueError("Incomplete OBJ texture coordinates")
+
+    _verify_coords(v_lines, positions)
+    if vt_lines:
+        if "flat" not in model:
+            raise ValueError("Incomplete OBJ texture coordinates")
+        _verify_coords(vt_lines, model["flat"])
+
+    if not f_lines:
+        return
+    expected = np.asarray(indices, dtype=np.int64) + 1
+    f_bytes = b"\n".join(f_lines)
+    if _FACE_V_VT.match(f_bytes):
+        parsed = np.fromstring(f_bytes.replace(b"/", b" ").decode("ascii"), sep=" ", dtype=np.int64).reshape(-1, 6)
+        if not np.array_equal(parsed[:, 0::2], expected):
+            raise ValueError("OBJ and saved topology differ")
+        if not np.array_equal(parsed[:, 1::2], expected):
+            raise ValueError("OBJ and saved UV indices differ")
+    elif _FACE_V.match(f_bytes):
+        parsed = np.fromstring(f_bytes.decode("ascii"), sep=" ", dtype=np.int64).reshape(-1, 3)
+        if not np.array_equal(parsed, expected):
+            raise ValueError("OBJ and saved topology differ")
+    elif _FACE_V_VT_VN.match(f_bytes):
+        parsed = np.fromstring(f_bytes.replace(b"/", b" ").decode("ascii"), sep=" ", dtype=np.int64).reshape(-1, 9)
+        if not np.array_equal(parsed[:, 0::3], expected):
+            raise ValueError("OBJ and saved topology differ")
+        if not np.array_equal(parsed[:, 1::3], expected):
+            raise ValueError("OBJ and saved UV indices differ")
+    elif _FACE_V_VN.match(f_bytes):
+        parsed = np.fromstring(f_bytes.replace(b"//", b" ").decode("ascii"), sep=" ", dtype=np.int64).reshape(-1, 6)
+        if not np.array_equal(parsed[:, 0::2], expected):
+            raise ValueError("OBJ and saved topology differ")
+    else:
+        _verify_faces_fallback(f_lines, expected)
 
 
 def chart_record(path: Path) -> tuple[dict, dict]:
@@ -454,19 +531,68 @@ def describe(root: str, path: str, uncommitted_ok: bool = False) -> dict:
     return out
 
 
+def load_chart_texture(root: Path, path: Path) -> bytes:
+    _, record = chart_record(path)
+    directory, name = path.parent, path.stem
+    image_name = name + ".png"
+    if image_name not in record["exports"]:
+        raise ValueError("CT texture unavailable")
+    image_path = member(directory, image_name)
+    admit_publication([image_path])
+    return png_bytes(image_path, record["exports"][image_name])
+
+
+def load_original_texture(root: Path, path: Path) -> bytes:
+    record = original_record(path)
+    files = record["files"]
+    if "image.png" not in files or "mask.png" not in files:
+        raise ValueError("CT texture unavailable")
+    image_path = member(path.parent, "image.png")
+    mask_path = member(path.parent, "mask.png")
+    admit_publication([image_path, mask_path])
+    canvas = record["rendering"]["canvas"]
+    texture_size = (canvas["width"], canvas["height"])
+    image = picture(image_path, files["image.png"])
+    mask = picture(mask_path, files["mask.png"])
+    if mask.size != image.size or image.size != texture_size:
+        raise ValueError("CT mask/image/canvas dimensions differ")
+    rgba = np.array(image)
+    rgba[:, :, 3] = (np.asarray(mask)[:, :, 0] == 2) * 255
+    buffer = io.BytesIO()
+    Image.fromarray(rgba).save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def load_surface_texture(root: Path, path: Path) -> bytes:
+    record = surface_record(path)
+    directory, files = path.parent, record["artifacts"]
+    if (
+        record.get("projection", {}).get("status") != "PASS"
+        or "ct_preview.png" not in files
+        or not record.get("preview")
+    ):
+        raise ValueError("CT texture unavailable")
+    image_path = member(directory, "ct_preview.png")
+    admit_publication([image_path])
+    return png_bytes(image_path, files["ct_preview.png"]["sha256"])
+
+
 def render(root: str, path: str, family: str, part: str, texture_size: list | None = None) -> tuple[bytes, str]:
     """Packed display geometry or the CT texture PNG of one committed publication."""
-    loader = {"chart": load_chart, "surface": load_surface, "original": load_original}[family]
-    loaded = loader(
-        Path(root),
-        Path(path),
-        with_texture=part == "texture",
-        texture_size=tuple(texture_size) if texture_size else None,
-    )
+    if part == "texture":
+        texture_loader = {
+            "chart": load_chart_texture,
+            "surface": load_surface_texture,
+            "original": load_original_texture,
+        }[family]
+        return texture_loader(Path(root), Path(path)), "image/png"
     if part == "geometry":
+        loader = {"chart": load_chart, "surface": load_surface, "original": load_original}[family]
+        loaded = loader(
+            Path(root),
+            Path(path),
+            with_texture=False,
+            texture_size=tuple(texture_size) if texture_size else None,
+        )
         return pack(loaded), "application/octet-stream"
-    if part == "texture" and loaded.get("texture") is not None:
-        buffer = io.BytesIO()
-        loaded["texture"].save(buffer, format="PNG")
-        return buffer.getvalue(), "image/png"
     raise ValueError("CT texture unavailable")

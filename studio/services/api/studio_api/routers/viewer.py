@@ -51,4 +51,11 @@ def mesh_model_component(
     session: DbSession,
 ):
     run = authorized_run(session, context.project.id, run_id)
-    return mesh_viewer.component(session, run, model_id, part, ranged="range" in request.headers)
+    return mesh_viewer.component(
+        session,
+        run,
+        model_id,
+        part,
+        ranged="range" in request.headers,
+        if_none_match=request.headers.get("if-none-match"),
+    )

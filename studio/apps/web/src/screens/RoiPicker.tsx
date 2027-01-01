@@ -13,7 +13,7 @@ import {
   type Slice,
   type ZStack,
 } from "../scanPreview";
-import { Button, InlineNotice, Input } from "../ui";
+import { Button, InlineNotice, Input, SplitLayout } from "../ui";
 import { ToggleGroup, ToggleGroupItem } from "../components/ui/toggle-group";
 import {
   bandRoi,
@@ -717,9 +717,7 @@ export function RoiPicker({
   );
 
   return (
-    <div
-      className={`grid gap-6 border-t border-border pt-4 ${previewOnly ? "" : "xl:grid-cols-[minmax(0,1.85fr)_minmax(0,1fr)]"}`}
-    >
+    <SplitLayout ratio="preview-left" singleColumn={previewOnly} className="border-t border-border pt-4">
       <section aria-label="Volume preview" className="min-w-0 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-base font-semibold">Volume preview</h3>
@@ -918,6 +916,6 @@ export function RoiPicker({
           ) : null}
         </section>
       ) : null}
-    </div>
+    </SplitLayout>
   );
 }

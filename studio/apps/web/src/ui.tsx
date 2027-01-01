@@ -26,6 +26,7 @@ import { Input as ShadcnInput } from "./components/ui/input";
 import { Textarea as ShadcnTextarea } from "./components/ui/textarea";
 import { NativeSelect } from "./components/ui/native-select";
 import { Card, CardContent, CardHeader, CardTitle } from "./components/ui/card";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./components/ui/collapsible";
 import { Badge as ShadcnBadge } from "./components/ui/badge";
 import {
   AlertDialog,
@@ -59,6 +60,8 @@ import {
   Check,
   TriangleAlert,
 } from "lucide-react";
+
+export { Card };
 
 export type Tone = "good" | "warn" | "bad" | "info" | "neutral";
 
@@ -156,7 +159,7 @@ export function Button({
       type="button"
       {...props}
       variant={BUTTONS[variant]}
-      size={size === "sm" ? "sm" : "lg"}
+      size={size === "sm" ? "sm" : "default"}
       className={className}
     />
   );
@@ -294,7 +297,7 @@ export function Panel({
             ) : null}
             <div className="min-w-0">{title}</div>
           </CardTitle>
-          <div className="flex items-center gap-2">{actions}</div>
+          {actions ? <div className="flex items-center gap-2">{actions}</div> : null}
         </CardHeader>
       ) : null}
       <CardContent className="p-5">{children}</CardContent>
@@ -325,6 +328,88 @@ export function PageHeader({
   );
 }
 
+export function Disclosure({
+  summary,
+  children,
+  defaultOpen,
+  open,
+  onOpenChange,
+  variant = "bordered",
+  forceMount = true,
+  className = "",
+  triggerClassName = "",
+  contentClassName = "",
+}: {
+  summary: ReactNode;
+  children: ReactNode;
+  defaultOpen?: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  variant?: "card" | "bordered" | "subtle";
+  forceMount?: boolean;
+  className?: string;
+  triggerClassName?: string;
+  contentClassName?: string;
+}) {
+  const containerStyles =
+    variant === "card"
+      ? "overflow-hidden rounded-xl border border-border bg-card text-card-foreground shadow-sm"
+      : variant === "bordered"
+        ? "overflow-hidden rounded-lg border border-border bg-black/20"
+        : "";
+  const triggerStyles =
+    variant === "card"
+      ? "min-h-12 px-5 py-3 text-sm font-semibold hover:bg-white/[0.03]"
+      : variant === "bordered"
+        ? "min-h-10 px-4 py-2.5 text-sm font-medium text-stone-200 hover:bg-white/[0.03]"
+        : "min-h-8 py-1 text-xs text-muted-foreground hover:text-stone-200";
+  const contentStyles =
+    variant === "card" ? "border-t border-border p-5" : variant === "bordered" ? "border-t border-border p-4" : "pt-2";
+  return (
+    <Collapsible
+      defaultOpen={defaultOpen}
+      open={open}
+      onOpenChange={onOpenChange}
+      className={`${containerStyles} ${className}`.trim()}
+    >
+      <CollapsibleTrigger
+        className={`group/disclosure flex w-full items-center justify-between gap-2 text-left transition-colors ${triggerStyles} ${triggerClassName}`.trim()}
+      >
+        <span className="flex min-w-0 flex-1 flex-wrap items-center gap-2">{summary}</span>
+        <ChevronDown
+          className="size-4 shrink-0 text-muted-foreground transition-transform duration-150 group-data-[state=open]/disclosure:rotate-180"
+          aria-hidden="true"
+        />
+      </CollapsibleTrigger>
+      <CollapsibleContent
+        forceMount={forceMount ? true : undefined}
+        className={`${forceMount ? "data-[state=closed]:hidden " : ""}${contentStyles} ${contentClassName}`.trim()}
+      >
+        {children}
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
+
+export function SplitLayout({
+  ratio = "preview-left",
+  singleColumn = false,
+  className = "",
+  children,
+}: {
+  ratio?: "preview-left" | "sidebar-left";
+  singleColumn?: boolean;
+  className?: string;
+  children: ReactNode;
+}) {
+  const columns = singleColumn
+    ? ""
+    : ratio === "sidebar-left"
+      ? "items-start lg:grid-cols-[minmax(260px,320px)_minmax(0,1fr)] xl:grid-cols-[360px_minmax(0,1fr)]"
+      : "lg:grid-cols-[minmax(0,1.85fr)_minmax(0,1fr)]";
+  return <div className={`grid gap-6 ${columns} ${className}`.trim()}>{children}</div>;
+}
+
 export function Stat({
   label,
   value,
@@ -339,7 +424,7 @@ export function Stat({
   icon?: ReactNode;
 }) {
   return (
-    <div className="panel relative px-6 py-5">
+    <Card className="relative gap-0 px-6 py-5">
       <p className="pr-8 text-base font-medium text-stone-200">{label}</p>
       {icon ? (
         <span className="absolute top-5 right-6 text-stone-300" aria-hidden="true">
@@ -352,7 +437,7 @@ export function Stat({
         {value}
       </div>
       {detail ? <p className="mt-2 text-sm text-muted-foreground">{detail}</p> : null}
-    </div>
+    </Card>
   );
 }
 

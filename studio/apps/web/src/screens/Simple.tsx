@@ -4,7 +4,19 @@ import { api } from "../api/client";
 import { listResources } from "../api/resources";
 import { newIdempotencyKey } from "../api/idempotency";
 import type { InputCoverage, Plan, Recipe, Run } from "../api/types";
-import { Badge, Button, ErrorNotice, Field, Input, Loading, PageHeader, Select, stateTone, useProject } from "../ui";
+import {
+  Badge,
+  Button,
+  Disclosure,
+  ErrorNotice,
+  Field,
+  Input,
+  Loading,
+  PageHeader,
+  Select,
+  stateTone,
+  useProject,
+} from "../ui";
 import { Link, navigate } from "../router";
 import { PUBLIC_SCANS, publicScanKey } from "../publicScans";
 import { RoiPicker, boundedRoi, emptyRoi } from "./RoiPicker";
@@ -1123,13 +1135,12 @@ export function SimpleScreen() {
                     </p>
                   ) : null}
                   {plan.preview ? (
-                    <details>
-                      <summary className="cursor-pointer text-xs text-stone-400">Command</summary>
-                      <p className="mt-2 font-mono text-[11px] text-stone-400">recipe {recipeId}</p>
-                      <pre className="mt-2 max-h-40 overflow-auto rounded bg-black/30 p-2 font-mono text-[11px] text-teal-100/80">
+                    <Disclosure summary="Command" variant="subtle" contentClassName="space-y-2">
+                      <p className="font-mono text-[11px] text-stone-400">recipe {recipeId}</p>
+                      <pre className="max-h-40 overflow-auto rounded bg-black/30 p-2 font-mono text-[11px] text-teal-100/80">
                         {plan.preview.argv.map((item) => JSON.stringify(item)).join(" ")}
                       </pre>
-                    </details>
+                    </Disclosure>
                   ) : null}
                 </div>
               ) : null}

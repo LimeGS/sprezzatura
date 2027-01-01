@@ -16,6 +16,7 @@ import {
   PageHeader,
   Panel,
   Select,
+  SplitLayout,
   formatBytes,
   useProject,
 } from "../ui";
@@ -218,8 +219,8 @@ export function ExplorerScreen() {
         }
       />
 
-      <div className="grid items-start gap-6 xl:grid-cols-[360px_minmax(0,1fr)]">
-        <div className="space-y-4">
+      <SplitLayout ratio="sidebar-left">
+        <div className="min-w-0 space-y-4">
           <Panel title="Source" icon={<Database className="size-5" />}>
             <div className="space-y-3">
               <Field label="Artifact" hint="run outputs and published bundles">
@@ -479,7 +480,7 @@ export function ExplorerScreen() {
             </Empty>
           ) : null}
         </Panel>
-      </div>
+      </SplitLayout>
     </div>
   );
 }

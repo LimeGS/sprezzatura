@@ -7,6 +7,7 @@ import type { JsonSchema, Operation, Plan, Recipe, Run } from "../api/types";
 import {
   Badge,
   Button,
+  Disclosure,
   Empty,
   ErrorNotice,
   Field,
@@ -547,14 +548,11 @@ export function PlanScreen() {
           </Panel>
 
           {plan?.preview ? (
-            <details className="panel p-5">
-              <summary className="cursor-pointer text-sm font-medium text-stone-200">
-                Effective parameters and environment
-              </summary>
-              <pre className="mt-4 max-h-72 overflow-auto font-mono text-sm text-muted-foreground">
+            <Disclosure variant="card" summary="Effective parameters and environment">
+              <pre className="max-h-72 overflow-auto font-mono text-sm text-muted-foreground">
                 {pretty({ parameters: plan.preview.effective_parameters, notes: plan.preview.notes })}
               </pre>
-            </details>
+            </Disclosure>
           ) : null}
         </div>
       </div>

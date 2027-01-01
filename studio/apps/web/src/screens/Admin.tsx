@@ -23,6 +23,7 @@ import type {
 import {
   Badge,
   Button,
+  Disclosure,
   Empty,
   ErrorNotice,
   Field,
@@ -1203,12 +1204,11 @@ export function AdminScreen() {
                         </TableCell>
                         <TableCell className="text-muted-foreground">{event.actor}</TableCell>
                         <TableCell className="max-w-72">
-                          <details>
-                            <summary className="cursor-pointer text-sm text-stone-300">detail</summary>
-                            <pre className="mt-3 overflow-auto font-mono text-xs text-muted-foreground">
+                          <Disclosure summary="detail" variant="subtle" triggerClassName="text-sm text-stone-300">
+                            <pre className="overflow-auto font-mono text-xs text-muted-foreground">
                               {pretty(event.detail)}
                             </pre>
-                          </details>
+                          </Disclosure>
                         </TableCell>
                         <TableCell className="text-muted-foreground">{formatDate(event.created_at)}</TableCell>
                       </TableRow>

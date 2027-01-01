@@ -6,7 +6,17 @@ import type { EngineAttemptReport, EngineEvent, EngineEvents } from "../api/sche
 import { AttemptHistory, EngineProducts } from "../screens/Engine";
 import type { EngineOperation, EngineRun } from "../screens/engineHelpers";
 import { Square } from "lucide-react";
-import { Badge, Button, ErrorNotice, Loading, Panel, RuntimeVerificationDisclosure, useConfirm, useProject } from "../ui";
+import {
+  Badge,
+  Button,
+  Disclosure,
+  ErrorNotice,
+  Loading,
+  Panel,
+  RuntimeVerificationDisclosure,
+  useConfirm,
+  useProject,
+} from "../ui";
 import { ProgressBar } from "./ui/progress";
 import { extractLatestNativeProgress, formatSpan, isNativeTerminal, nativeStatusTone } from "./nativeMonitorHelpers";
 
@@ -210,12 +220,11 @@ export function NativeRunMonitor({
           />
 
           {data.result ? (
-            <details className="text-xs">
-              <summary className="cursor-pointer py-1">Verified result JSON</summary>
-              <pre className="mt-2 max-h-64 overflow-auto rounded border p-3 font-mono text-xs">
+            <Disclosure summary="Verified result JSON" variant="subtle" className="text-xs">
+              <pre className="max-h-64 overflow-auto rounded border p-3 font-mono text-xs">
                 {JSON.stringify(data.result, null, 2)}
               </pre>
-            </details>
+            </Disclosure>
           ) : null}
 
           <EngineProducts key={`prod:${data.attempt_id}`} project={projectId} run={data} />

@@ -9,6 +9,7 @@ import { Link } from "../router";
 import {
   Badge,
   Button,
+  Disclosure,
   Empty,
   ErrorNotice,
   Field,
@@ -515,29 +516,26 @@ export function MeshExtractorScreen() {
                   ]}
                 />
               ) : null}
-              <details className="space-y-3 rounded border border-border p-3">
-                <summary className="cursor-pointer text-sm font-medium">Register Zarr stream</summary>
-                <div className="mt-3 space-y-3">
-                  <Field label="Public stream URL">
-                    <Input
-                      value={streamUrl}
-                      onChange={(event) => setStreamUrl(event.target.value)}
-                      placeholder="https://…/field.zarr"
-                    />
-                  </Field>
-                  <Field label="Stream name (optional)">
-                    <Input
-                      value={streamName}
-                      onChange={(event) => setStreamName(event.target.value)}
-                      placeholder="Public field"
-                    />
-                  </Field>
-                  <Button disabled={!canOperate || !streamUrl.trim() || registering} onClick={() => void register()}>
-                    {registering ? "Registering…" : "Register stream"}
-                  </Button>
-                  {streamError ? <ErrorNotice error={streamError} onRetry={() => void register()} /> : null}
-                </div>
-              </details>
+              <Disclosure summary="Register Zarr stream" variant="bordered" contentClassName="space-y-3">
+                <Field label="Public stream URL">
+                  <Input
+                    value={streamUrl}
+                    onChange={(event) => setStreamUrl(event.target.value)}
+                    placeholder="https://…/field.zarr"
+                  />
+                </Field>
+                <Field label="Stream name (optional)">
+                  <Input
+                    value={streamName}
+                    onChange={(event) => setStreamName(event.target.value)}
+                    placeholder="Public field"
+                  />
+                </Field>
+                <Button disabled={!canOperate || !streamUrl.trim() || registering} onClick={() => void register()}>
+                  {registering ? "Registering…" : "Register stream"}
+                </Button>
+                {streamError ? <ErrorNotice error={streamError} onRetry={() => void register()} /> : null}
+              </Disclosure>
             </div>
           </Panel>
 
@@ -676,89 +674,90 @@ export function MeshExtractorScreen() {
                       />
                     </Field>
                   </div>
-                  <details open={showCustom} onToggle={(e) => setShowCustom(e.currentTarget.open)}>
-                    <summary className="cursor-pointer text-xs text-muted-foreground">
-                      {windings.length} W {windings.length === 1 ? "level" : "levels"} selected
-                    </summary>
-                    <div className="mt-2 space-y-2">
-                      <Field label="Search W">
-                        <Input
-                          aria-label="Search W levels"
-                          value={wSearch}
-                          onChange={(e) => {
-                            setWSearch(e.target.value);
-                            setWVisibleLimit(W_PAGE_SIZE);
-                          }}
-                          placeholder="Filter W"
-                        />
-                      </Field>
-                      <div className="max-h-40 overflow-auto rounded border border-border p-2">
-                        <ul className="flex flex-wrap gap-2" aria-label="Winding levels">
-                          {wVisible.map((value) => {
-                            const checked = !omittedW.has(value);
-                            return (
-                              <li key={value}>
-                                <label className="flex min-h-6 min-w-6 cursor-pointer items-center gap-1.5 rounded px-1.5 py-0.5 font-mono text-xs">
-                                  <input
-                                    type="checkbox"
-                                    checked={checked}
-                                    onChange={() => {
-                                      setWTouched(true);
-                                      setOmittedW((prev) => {
-                                        const next = new Set(prev);
-                                        if (next.has(value)) next.delete(value);
-                                        else next.add(value);
-                                        return next;
-                                      });
-                                    }}
-                                  />
-                                  {value}
-                                </label>
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      </div>
-                      {wHidden.length > 0 ? (
-                        <div
-                          role="status"
-                          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-background/60 px-2.5 py-1.5 text-xs text-muted-foreground"
-                        >
-                          <span>
-                            Showing {wVisible.length} of {wFiltered.length} matching W levels ·{" "}
-                            {hiddenSelectedCount > 0
-                              ? `${hiddenSelectedCount} hidden ${hiddenSelectedCount === 1 ? "level remains" : "levels remain"} selected`
-                              : "0 hidden levels selected"}
-                          </span>
-                          <div className="flex shrink-0 items-center gap-1.5">
+                  <Disclosure
+                    open={showCustom}
+                    onOpenChange={setShowCustom}
+                    summary={`${windings.length} W ${windings.length === 1 ? "level" : "levels"} selected`}
+                    variant="subtle"
+                    contentClassName="space-y-2"
+                  >
+                    <Field label="Search W">
+                      <Input
+                        aria-label="Search W levels"
+                        value={wSearch}
+                        onChange={(e) => {
+                          setWSearch(e.target.value);
+                          setWVisibleLimit(W_PAGE_SIZE);
+                        }}
+                        placeholder="Filter W"
+                      />
+                    </Field>
+                    <div className="max-h-40 overflow-auto rounded border border-border p-2">
+                      <ul className="flex flex-wrap gap-2" aria-label="Winding levels">
+                        {wVisible.map((value) => {
+                          const checked = !omittedW.has(value);
+                          return (
+                            <li key={value}>
+                              <label className="flex min-h-6 min-w-6 cursor-pointer items-center gap-1.5 rounded px-1.5 py-0.5 font-mono text-xs">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => {
+                                    setWTouched(true);
+                                    setOmittedW((prev) => {
+                                      const next = new Set(prev);
+                                      if (next.has(value)) next.delete(value);
+                                      else next.add(value);
+                                      return next;
+                                    });
+                                  }}
+                                />
+                                {value}
+                              </label>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                    {wHidden.length > 0 ? (
+                      <div
+                        role="status"
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-background/60 px-2.5 py-1.5 text-xs text-muted-foreground"
+                      >
+                        <span>
+                          Showing {wVisible.length} of {wFiltered.length} matching W levels ·{" "}
+                          {hiddenSelectedCount > 0
+                            ? `${hiddenSelectedCount} hidden ${hiddenSelectedCount === 1 ? "level remains" : "levels remain"} selected`
+                            : "0 hidden levels selected"}
+                        </span>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <Button
+                            size="sm"
+                            variant="subtle"
+                            onClick={() => setWVisibleLimit((prev) => prev + W_PAGE_SIZE)}
+                          >
+                            Show {nextWBatch} more
+                          </Button>
+                          {hiddenSelectedCount > 0 ? (
                             <Button
                               size="sm"
                               variant="subtle"
-                              onClick={() => setWVisibleLimit((prev) => prev + W_PAGE_SIZE)}
+                              onClick={() => {
+                                setWTouched(true);
+                                setOmittedW((prev) => {
+                                  const next = new Set(prev);
+                                  for (const value of wHidden) next.add(value);
+                                  return next;
+                                });
+                              }}
                             >
-                              Show {nextWBatch} more
+                              Deselect hidden
                             </Button>
-                            {hiddenSelectedCount > 0 ? (
-                              <Button
-                                size="sm"
-                                variant="subtle"
-                                onClick={() => {
-                                  setWTouched(true);
-                                  setOmittedW((prev) => {
-                                    const next = new Set(prev);
-                                    for (const value of wHidden) next.add(value);
-                                    return next;
-                                  });
-                                }}
-                              >
-                                Deselect hidden
-                              </Button>
-                            ) : null}
-                          </div>
+                          ) : null}
                         </div>
-                      ) : null}
-                    </div>
-                  </details>
+                      </div>
+                    ) : null}
+                  </Disclosure>
                 </div>
               ) : mode === "list" ? (
                 <Field label="Raw phi levels" hint="Comma or whitespace separated; 1–4096 finite, distinct values.">

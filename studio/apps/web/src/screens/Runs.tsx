@@ -5,6 +5,7 @@ import type { Run } from "../api/types";
 import {
   Badge,
   Button,
+  Card,
   Empty,
   ErrorNotice,
   Input,
@@ -241,7 +242,7 @@ export function RunsScreen({ embedded = false }: { embedded?: boolean }) {
       ) : null}
 
       {rows.length ? (
-        <div className="panel overflow-x-auto">
+        <Card className="gap-0 overflow-x-auto py-0">
           <Table aria-label="Runs">
             <TableHeader>
               <TableRow className="bg-white/[0.02]">
@@ -307,7 +308,7 @@ export function RunsScreen({ embedded = false }: { embedded?: boolean }) {
           <p className="border-t border-border px-5 py-4 text-xs text-muted-foreground">
             Showing {rows.length} of {runs.data?.total ?? rows.length} runs
           </p>
-        </div>
+        </Card>
       ) : null}
     </div>
   );

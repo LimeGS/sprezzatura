@@ -250,6 +250,50 @@ Errors examples(const std::string& text, const fs::path& cwd) {
     return errors;
 }
 
+Errors markdown_links(const fs::path& file, const std::string& text, const fs::path& root) {
+    static const std::regex token(
+        R"md((`+).*?\1|\\.|]\(\s*(?:<([^>]+)>|((?:[^()\s]|\([^()]*\))+))(?:\s+(?:"[^"]*"|'[^']*'))?\s*\))md");
+    static const std::regex marker(R"(^\s*(`{3,}|~{3,}))");
+    static const std::regex external(R"(^([a-zA-Z][a-zA-Z0-9+.-]*:|//))");
+    const auto canonical_root = fs::weakly_canonical(root);
+    const auto parent = fs::weakly_canonical(file).parent_path();
+    Errors errors;
+    std::string fence;
+    std::istringstream lines(text);
+    for (std::string line; std::getline(lines, line);) {
+        std::smatch match;
+        if (std::regex_search(line, match, marker)) {
+            if (fence.empty()) fence = match[1];
+            else if (match[1].str().starts_with(fence) &&
+                     line.find_first_not_of(" \t\r", match.length()) == std::string::npos)
+                fence.clear();
+            continue;
+        }
+        if (!fence.empty() || line.starts_with("    ") || line.starts_with('\t') ||
+            line.find("](") == std::string::npos)
+            continue;
+        for (std::sregex_iterator it(line.begin(), line.end(), token), end; it != end; ++it) {
+            const auto& url = (*it)[(*it)[2].matched ? 2 : 3];
+            if (!url.matched) continue;
+            const auto raw_url = url.str();
+            const auto path_part = raw_url.substr(0, raw_url.find_first_of("?#"));
+            if (path_part.empty() || std::regex_search(path_part, external)) continue;
+            std::string decoded;
+            try {
+                decoded = unquote(path_part);
+            } catch (const std::runtime_error& error) {
+                errors.push_back(std::string("broken link ") + raw_url + " (" + error.what() + ")");
+                continue;
+            }
+            const auto target = fs::weakly_canonical(parent / decoded);
+            const auto relative = target.lexically_relative(canonical_root);
+            if (relative.empty() || *relative.begin() == ".." || !fs::exists(target))
+                errors.push_back("broken link " + raw_url);
+        }
+    }
+    return errors;
+}
+
 Errors sources() {
     Errors errors;
     const fs::path docs = "docs";
@@ -264,25 +308,41 @@ Errors sources() {
         if (decisions.find("](" + name + ")") == decisions.npos)
             errors.push_back("missing from decision index: " + name);
 
-    auto check = [&](const fs::path& path, const std::string& name) {
+    auto check = [&](const fs::path& path, const std::string& name, bool check_links = false) {
+        const auto text = read(path);
         const auto cwd = name == "guides/studio/runbook.md" ? "studio" : ".";
-        for (const auto& error : examples(read(path), cwd)) errors.push_back(name + ": " + error);
+        for (const auto& error : examples(text, cwd)) errors.push_back(name + ": " + error);
+        if (check_links)
+            for (const auto& error : markdown_links(path, text)) errors.push_back(name + ": " + error);
     };
     for (const fs::path path : {"README.md", "notebooks/README.md", "CONTRIBUTING.md"})
         check(path, path.filename().string());
-    for (const auto section : {"guides", "tutorials", "ref", "explanation", "operator", "advanced",
-                               "pipeline", "science", "developers", "engineering", "troubleshooting",
-                               "getting-started", "qualification", "archive"}) {
+
+    std::set<fs::path> top_files, sections;
+    for (const auto& entry : fs::directory_iterator(docs)) {
+        if (entry.is_directory()) sections.insert(entry.path());
+        else if (entry.is_regular_file() && entry.path().extension() == ".md") top_files.insert(entry.path());
+    }
+    for (const auto& path : top_files) {
+        const auto name = path.lexically_relative(docs).generic_string();
+        for (const auto& error : markdown_links(path, read(path))) errors.push_back(name + ": " + error);
+    }
+    for (const auto& section : sections) {
         std::set<fs::path> paths;
-        for (const auto& entry : fs::recursive_directory_iterator(docs / section))
-            if (entry.path().extension() == ".md") paths.insert(entry.path());
+        for (const auto& entry : fs::recursive_directory_iterator(section))
+            if (entry.is_regular_file() && entry.path().extension() == ".md") paths.insert(entry.path());
+        if (paths.empty()) continue;
+        const bool is_adr = section.filename() == "adr";
         for (const auto& path : paths) {
             const auto name = path.lexically_relative(docs).generic_string();
-            if (index.find("](" + name + ")") == index.npos)
+            if (!is_adr && index.find("](" + name + ")") == index.npos)
                 errors.push_back("missing from docs/README.md: " + name);
-            check(path, name);
+            check(path, name, true);
         }
     }
+    const fs::path status_history = "records/status-history.md";
+    for (const auto& error : markdown_links(status_history, read(status_history)))
+        errors.push_back(status_history.generic_string() + ": " + error);
     for (const auto& guide : catalogue().guides)
         if (!fs::is_regular_file(guide)) errors.push_back("catalogue guide missing: " + guide);
     return errors;

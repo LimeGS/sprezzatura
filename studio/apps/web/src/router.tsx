@@ -19,10 +19,20 @@ export function useLocation(): string {
   return useSyncExternalStore(subscribe, snapshot, snapshot);
 }
 
+export function isNativeEngine(): boolean {
+  return import.meta.env.VITE_NATIVE_ENGINE !== "0";
+}
+
 export function navigate(to: string): void {
   window.history.pushState(null, "", to);
   for (const listener of listeners) listener();
   window.scrollTo({ top: 0 });
+}
+
+export function replaceRoute(to: string): void {
+  if (window.location.pathname + window.location.search === to) return;
+  window.history.replaceState(null, "", to);
+  for (const listener of listeners) listener();
 }
 
 export function Link({ to, onClick, children, ...props }: Omit<React.ComponentProps<"a">, "href"> & { to: string }) {
@@ -101,4 +111,37 @@ export function matchRoute(pathname: string): Match | null {
     if (matched) return { screen: route.screen, params };
   }
   return null;
+}
+
+export const NATIVE_REDIRECT_SCREENS = new Set<ScreenName>(["catalog", "simple", "plan", "experiments"]);
+
+const ROUTE_TITLES: Record<ScreenName, string> = {
+  simple: "WF Builder",
+  catalog: "Catalog",
+  resources: "Resources",
+  "mesh-extractor": "Mesh extractor",
+  "mesh-flattener": "Mesh flattener",
+  plan: "Plan a run",
+  engine: "C++ engine",
+  runs: "Runs",
+  run: "Run detail",
+  viewer: "Mesh viewer",
+  explorer: "Explorer",
+  experiments: "Experiments",
+  admin: "Admin & library",
+};
+
+export function routeTitle(
+  pathname: string,
+  { native = isNativeEngine(), view = "simple" }: { native?: boolean; view?: "simple" | "expert" } = {},
+): string {
+  const match = matchRoute(pathname);
+  if (!match) return "Studio";
+  if (native) {
+    if (NATIVE_REDIRECT_SCREENS.has(match.screen)) return "C++ engine";
+    return ROUTE_TITLES[match.screen];
+  }
+  if (view === "simple" && match.screen === "catalog") return "WF Builder";
+  if (view === "simple" && match.screen === "resources") return "Assets";
+  return ROUTE_TITLES[match.screen];
 }

@@ -17,7 +17,7 @@ import {
   useProject,
   useStudioView,
 } from "../ui";
-import { Link } from "../router";
+import { isNativeEngine, Link } from "../router";
 import { Table, TableHeader, TableHead, TableBody, TableRow, TableCell } from "../components/ui/table";
 import { Layers, Play, TriangleAlert, Plus, RefreshCw, Search, Check } from "lucide-react";
 import { displayState } from "./screenHelpers";
@@ -83,6 +83,7 @@ export function ActiveRuns() {
 
 /** Compact run list beside a run's monitor: in flight and failed first, then recent. */
 export function RunsRail({ currentId }: { currentId: string }) {
+  const native = isNativeEngine();
   const runs = useRecentRuns();
   const rows = runs.data?.runs ?? [];
   const groups: Array<[string, Run[]]> = [
@@ -94,8 +95,8 @@ export function RunsRail({ currentId }: { currentId: string }) {
     <nav aria-label="Run list" className="space-y-4 rounded-xl border border-border bg-card/60 p-4">
       <div className="flex items-center gap-2">
         <p className="flex-1 text-sm font-semibold">Runs</p>
-        <Link to="/simple" className="text-xs underline">
-          Build field
+        <Link to={native ? "/engine" : "/simple"} className="text-xs underline">
+          {native ? "New C++ run" : "Build field"}
         </Link>
       </div>
       {runs.error ? <ErrorNotice error={runs.error} onRetry={() => void runs.refetch()} /> : null}
@@ -134,6 +135,7 @@ export function RunsRail({ currentId }: { currentId: string }) {
 export function RunsScreen({ embedded = false }: { embedded?: boolean }) {
   const { project } = useProject();
   const view = useStudioView();
+  const native = isNativeEngine();
   const [state, setState] = useState("");
   const [search, setSearch] = useState("");
 
@@ -167,9 +169,9 @@ export function RunsScreen({ embedded = false }: { embedded?: boolean }) {
           }
           actions={
             <Button variant="primary" asChild>
-              <Link to={view === "simple" ? "/simple" : "/plan"}>
+              <Link to={native ? "/engine" : view === "simple" ? "/simple" : "/plan"}>
                 <Plus />
-                {view === "simple" ? "Build field" : "New plan"}
+                {native ? "New C++ run" : view === "simple" ? "Build field" : "New plan"}
               </Link>
             </Button>
           }
@@ -229,8 +231,8 @@ export function RunsScreen({ embedded = false }: { embedded?: boolean }) {
           ) : (
             <>
               Start from a{" "}
-              <Link to="/plan" className="text-amber-200 underline">
-                plan
+              <Link to={native ? "/engine" : "/plan"} className="text-amber-200 underline">
+                {native ? "C++ engine run" : "plan"}
               </Link>
               .
             </>

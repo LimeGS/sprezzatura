@@ -12,6 +12,7 @@ import {
   PageHeader,
   Panel,
   Select,
+  StudioViewToggle,
   Input,
   formatBytes,
   formatDate,
@@ -20,7 +21,7 @@ import {
   useProject,
   useStudioView,
 } from "../ui";
-import { Link, navigate } from "../router";
+import { isNativeEngine, Link, navigate } from "../router";
 import { Tabs } from "radix-ui";
 import { RunMonitor } from "../components/RunMonitor";
 import { RunsRail, isTerminalRunState } from "./Runs";
@@ -93,6 +94,7 @@ const PRIMARY_ACTIONS = new Set(["stop", "resume", "retry"]);
 export function RunScreen({ runId }: { runId: string }) {
   const { project, role } = useProject();
   const view = useStudioView();
+  const native = isNativeEngine();
   const client = useQueryClient();
   const [stream, setStream] = useState<Logs["stream"]>("both");
   const [attemptId, setAttemptId] = useState("");
@@ -362,7 +364,8 @@ export function RunScreen({ runId }: { runId: string }) {
           }
           description={`Created by ${detail.created_by} · ${formatDate(detail.created_at)} · revision ${current.revision}`}
           actions={
-            <div className="flex flex-wrap gap-2 sm:-translate-y-2">
+            <div className="flex flex-wrap items-center gap-2 sm:-translate-y-2">
+              {native ? <StudioViewToggle /> : null}
               <Button variant="ghost" asChild>
                 <Link to="/runs">
                   <ArrowLeft />

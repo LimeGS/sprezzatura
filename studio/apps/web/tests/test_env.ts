@@ -91,6 +91,10 @@ export function installBrowserEnv(initialUrl = "http://localhost:5173/"): Browse
         historyCalls.push({ state, title, url });
         if (url != null) setUrl(String(url));
       },
+      replaceState(state: unknown, title: string, url?: string | URL | null) {
+        historyCalls.push({ state, title, url });
+        if (url != null) setUrl(String(url));
+      },
     },
     scrollTo(options?: unknown) {
       scrollCalls.push(options);

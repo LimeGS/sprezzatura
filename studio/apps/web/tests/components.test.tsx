@@ -370,14 +370,37 @@ test("ui.tsx components, ProjectProvider, useProject, and Shell render across mo
     setStudioView("simple");
     const nativeSimple = renderToStaticMarkup(<Shell>content</Shell>);
     assert.ok(nativeSimple.includes("C++ engine"));
+    assert.ok(nativeSimple.includes("Runs"));
     assert.ok(nativeSimple.includes("Mesh extractor"));
     assert.ok(nativeSimple.includes("Mesh flattener"));
+    assert.ok(nativeSimple.includes("Resources"));
+    assert.ok(nativeSimple.includes("System"));
+    assert.ok(nativeSimple.includes("Explorer"));
+    assert.ok(nativeSimple.includes("Admin &amp; library"));
+    assert.ok(nativeSimple.includes('href="/engine"'));
     assert.ok(!nativeSimple.includes("WF Builder"));
+    assert.ok(!nativeSimple.includes('aria-label="Studio view"'));
+
+    env.setUrl("http://localhost:5173/runs");
+    const nativeRuns = renderToStaticMarkup(<Shell>content</Shell>);
+    assert.ok(nativeRuns.includes('href="/runs" aria-current="page"'));
+    assert.ok(nativeRuns.includes(">Runs<"));
+
+    env.setUrl("http://localhost:5173/explorer");
+    const nativeExplorer = renderToStaticMarkup(<Shell>content</Shell>);
+    assert.ok(nativeExplorer.includes('href="/explorer" aria-current="page"'));
+    assert.ok(nativeExplorer.includes(">Explorer<"));
+
+    env.setUrl("http://localhost:5173/admin");
+    const nativeAdmin = renderToStaticMarkup(<Shell>content</Shell>);
+    assert.ok(nativeAdmin.includes('href="/admin" aria-current="page"'));
+    assert.ok(nativeAdmin.includes(">Admin &amp; library<"));
 
     env.env.VITE_NATIVE_ENGINE = "0";
     env.setUrl("http://localhost:5173/");
     const legacySimple = renderToStaticMarkup(<Shell>content</Shell>);
     assert.ok(legacySimple.includes("WF Builder"));
+    assert.ok(legacySimple.includes('aria-label="Studio view"'));
     assert.ok(!legacySimple.includes("C++ engine"));
 
     setStudioView("expert");

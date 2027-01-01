@@ -1297,6 +1297,15 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
         </form>
       )}
       {!runId && view === "expert" && <EngineHistory key={project.id} project={project.id} />}
+      {!runId && (
+        <p className="text-sm text-muted-foreground">
+          Looking for previous runs?{" "}
+          <Link to="/runs" className="text-stone-200 underline hover:text-white">
+            View all native runs
+          </Link>
+          .
+        </p>
+      )}
     </div>
   );
 }

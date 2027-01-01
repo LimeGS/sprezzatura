@@ -27,6 +27,7 @@ import {
   type EngineRun,
 } from "../src/screens/engineHelpers";
 import { AttemptHistory, EngineHistory, EngineProducts, EngineScreen } from "../src/screens/Engine";
+import { filterNativeRuns, NativeRunsScreen, type EngineRunSummary } from "../src/screens/NativeRuns";
 import { ProjectProvider, setStudioView } from "../src/ui";
 import type { Project, Resource } from "../src/api/types";
 import { installBrowserEnv, makeQueryClient, renderWithQuery } from "./test_env";
@@ -896,6 +897,102 @@ test("EngineScreen renders form view (capabilities, inline options, CUDA sample)
       qc,
     );
     assert.ok(failedGenericHtml.includes("Check the input revisions and recipe"));
+  } finally {
+    env.restore();
+  }
+});
+
+test("NativeRunsScreen and filterNativeRuns render loading, populated, paginated, empty, and error states", () => {
+  const sampleRuns: EngineRunSummary[] = [
+    { run_id: "eng_01j9k2m4", attempt_id: "att-1", operation: "run", command: "run", status: "RUNNING" },
+    {
+      run_id: "eng_01j9k1p8",
+      attempt_id: "att-2",
+      operation: "extract-sheet",
+      command: "extract-sheet",
+      status: "COMPLETED",
+    },
+    { run_id: "eng_01j9j4c9", status: "INVALID_RECEIPT" },
+  ];
+
+  assert.equal(filterNativeRuns(sampleRuns, "", "").length, 3);
+  assert.deepEqual(
+    filterNativeRuns(sampleRuns, "COMPLETED", "").map((r) => r.run_id),
+    ["eng_01j9k1p8"],
+  );
+  assert.deepEqual(
+    filterNativeRuns(sampleRuns, "", "extract").map((r) => r.run_id),
+    ["eng_01j9k1p8"],
+  );
+  assert.deepEqual(
+    filterNativeRuns(sampleRuns, "", "j9k2m4").map((r) => r.run_id),
+    ["eng_01j9k2m4"],
+  );
+  assert.deepEqual(filterNativeRuns(sampleRuns, "FAILED", ""), []);
+
+  const env = installBrowserEnv("http://localhost:5173/runs");
+  try {
+    // Loading state
+    const loadingQc = makeQueryClient();
+    loadingQc.setQueryData(["projects", "dev"], { projects: [PROJECT] });
+    const loadingHtml = renderWithQuery(
+      <ProjectProvider>
+        <NativeRunsScreen />
+      </ProjectProvider>,
+      loadingQc,
+    );
+    assert.ok(loadingHtml.includes("Loading runs"));
+    assert.ok(loadingHtml.includes("New C++ run"));
+    assert.ok(loadingHtml.includes('href="/engine"'));
+
+    // Empty state
+    const emptyQc = makeQueryClient();
+    emptyQc.setQueryData(["projects", "dev"], { projects: [PROJECT] });
+    emptyQc.setQueryData(["engine-runs", "proj-1", null], { runs: [], next_cursor: null });
+    const emptyHtml = renderWithQuery(
+      <ProjectProvider>
+        <NativeRunsScreen />
+      </ProjectProvider>,
+      emptyQc,
+    );
+    assert.ok(emptyHtml.includes("No native runs yet"));
+
+    // Populated + paginated state
+    const popQc = makeQueryClient();
+    popQc.setQueryData(["projects", "dev"], { projects: [PROJECT] });
+    popQc.setQueryData(["engine-runs", "proj-1", null], { runs: sampleRuns, next_cursor: "cursor-2" });
+    const popHtml = renderWithQuery(
+      <ProjectProvider>
+        <NativeRunsScreen />
+      </ProjectProvider>,
+      popQc,
+    );
+    assert.ok(popHtml.includes("Sprezzatura · C++"));
+    assert.ok(popHtml.includes("eng_01j9k2m4"));
+    assert.ok(popHtml.includes('href="/engine?run=eng_01j9k2m4"'));
+    assert.ok(popHtml.includes("extract-sheet"));
+    assert.ok(popHtml.includes("Invalid receipt"));
+    assert.ok(popHtml.includes("Next page"));
+
+    // Error state
+    const errQc = makeQueryClient();
+    errQc.setQueryData(["projects", "dev"], { projects: [PROJECT] });
+    errQc.setQueryDefaults(["engine-runs", "proj-1", null], { queryFn: () => Promise.reject(new Error("boom")) });
+    errQc
+      .getQueryCache()
+      .build(errQc, { queryKey: ["engine-runs", "proj-1", null] })
+      .setState({
+        status: "error",
+        error: new Error("runs fetch failed"),
+        fetchStatus: "idle",
+      });
+    const errHtml = renderWithQuery(
+      <ProjectProvider>
+        <NativeRunsScreen />
+      </ProjectProvider>,
+      errQc,
+    );
+    assert.ok(errHtml.includes("runs fetch failed"));
   } finally {
     env.restore();
   }

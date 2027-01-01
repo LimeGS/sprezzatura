@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { resumeUpload } from "../api/uploads";
 import { listResources } from "../api/resources";
-import { Link } from "../router";
+import { isNativeEngine, Link } from "../router";
 import { PUBLIC_SCANS, publicScanKey } from "../publicScans";
 import { componentKind } from "./screenHelpers";
 import type { ImportJob, Resource, ResourceDetail } from "../api/types";
@@ -21,6 +21,7 @@ import {
   Panel,
   Select,
   Stat,
+  StudioViewToggle,
   formatBytes,
   formatDate,
   pretty,
@@ -102,6 +103,7 @@ const ASSET_TABS = [
 export function ResourcesScreen() {
   const { project, role } = useProject();
   const simple = useStudioView() === "simple";
+  const native = isNativeEngine();
   const client = useQueryClient();
   const canOperate = role === "operator" || role === "admin";
   const capabilities = useQuery({
@@ -861,6 +863,7 @@ export function ResourcesScreen() {
             "Uploads are chunked and hashed. Registered paths stay read-only and are only accepted inside an authorized import root. Corrupt bundles are quarantined, never published."
           )
         }
+        actions={native ? <StudioViewToggle /> : undefined}
       />
 
       {!simple ? (

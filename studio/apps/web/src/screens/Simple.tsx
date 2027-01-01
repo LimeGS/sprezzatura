@@ -71,7 +71,7 @@ function Step({
 }
 
 /** Infer / Reuse choice for one observation input. */
-function ObservationRow({
+export function ObservationRow({
   label,
   detail,
   mode,
@@ -101,11 +101,15 @@ function ObservationRow({
         {(["infer", "reuse"] as const).map((value) => (
           <label
             key={value}
-            className={`flex min-h-10 flex-1 cursor-pointer items-center justify-center gap-2 rounded-md border px-3 text-sm whitespace-nowrap ${
+            className={`flex min-h-10 flex-1 cursor-pointer items-center justify-center gap-2 rounded-md border px-3 text-sm whitespace-nowrap has-[:focus-visible]:border-ring has-[:focus-visible]:ring-[3px] has-[:focus-visible]:ring-ring/50 ${
               mode === value ? "border-white bg-secondary font-medium" : "border-border hover:border-stone-500"
             }`}
           >
-            <RadioGroupItem value={value} aria-label={value === "infer" ? "Infer" : "Reuse"} className="sr-only" />
+            <RadioGroupItem
+              value={value}
+              aria-label={value === "infer" ? "Infer from CT" : "Reuse imported"}
+              className="sr-only"
+            />
             {value === "infer" ? "Infer from CT" : "Reuse imported"}
           </label>
         ))}

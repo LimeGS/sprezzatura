@@ -680,7 +680,7 @@ export function MeshExtractorScreen() {
                             const checked = !omittedW.has(value);
                             return (
                               <li key={value}>
-                                <label className="flex items-center gap-1 text-xs font-mono">
+                                <label className="flex min-h-6 min-w-6 cursor-pointer items-center gap-1.5 rounded px-1.5 py-0.5 font-mono text-xs">
                                   <input
                                     type="checkbox"
                                     checked={checked}

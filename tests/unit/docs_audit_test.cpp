@@ -77,12 +77,41 @@ void test_site() {
            "local links, images and site boundary");
     fs::remove_all(root);
 }
+
+void test_markdown_links() {
+    char directory[] = "build/docs-links-test-XXXXXX";
+    if (!mkdtemp(directory)) throw std::runtime_error("cannot create test dir");
+    const fs::path root = directory;
+    fs::create_directories(root / "docs/guides");
+    fs::create_directories(root / "records");
+    std::ofstream(root / "docs/guides/ok.md") << "# Ok\n";
+    const std::string md = R"(
+[valid](../docs/guides/ok.md#sec)
+[broken](../docs/guides/missing.md)
+[escape](../../outside.md)
+[web](https://example.org/missing)
+[proto](//example.org/missing)
+[frag](#local-anchor)
+`[inline](../docs/guides/missing.md)`
+
+    [indented](../docs/guides/missing.md)
+
+```md
+[fenced](../docs/guides/missing.md)
+```
+)";
+    expect(docs::markdown_links(root / "records/status-history.md", md, root),
+           {"broken link ../docs/guides/missing.md", "broken link ../../outside.md"},
+           "relative markdown link validation");
+    fs::remove_all(root);
+}
 }  // namespace
 
 int main() try {
     test_commands();
     test_retired_provider();
     test_site();
+    test_markdown_links();
     expect(docs::sources(), {}, "current guides");
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

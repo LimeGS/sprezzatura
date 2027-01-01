@@ -18,17 +18,43 @@ export interface MeshGeometry {
   texcoords?: Float32Array;
   center: number[];
 }
+export interface ReadProgress {
+  loaded: number;
+  total: number | null;
+}
+
 export const ENCODED_LIMIT = 256 << 20;
 const WORKING_LIMIT = 512 << 20;
 
-export async function readBounded(response: Response, limit: number): Promise<ArrayBuffer> {
-  if (Number(response.headers.get("Content-Length")) > limit) {
+export async function readBounded(
+  response: Response,
+  limit: number,
+  onProgress?: (progress: ReadProgress) => void,
+  throttleMs = 50,
+): Promise<ArrayBuffer> {
+  const contentLengthHeader = response.headers.get("Content-Length");
+  const parsedLength =
+    contentLengthHeader !== null && contentLengthHeader.trim() !== "" ? Number(contentLengthHeader) : Number.NaN;
+  const total = Number.isFinite(parsedLength) && parsedLength >= 0 ? parsedLength : null;
+  if (total !== null && total > limit) {
     await response.body?.cancel();
     throw new Error("Display response exceeds its encoded byte budget.");
   }
   const reader = response.body!.getReader(),
     blocks: Uint8Array[] = [];
   let bytes = 0;
+  let lastReport = -Infinity;
+  const report = (force = false) => {
+    if (!onProgress) return;
+    const now = performance.now();
+    if (!force && now - lastReport < throttleMs) return;
+    lastReport = now;
+    onProgress({
+      loaded: bytes,
+      total: total !== null && bytes <= total ? total : force ? bytes : null,
+    });
+  };
+  report(true);
   try {
     while (true) {
       const { value, done } = await reader.read();
@@ -39,10 +65,12 @@ export async function readBounded(response: Response, limit: number): Promise<Ar
         throw new Error("Display response exceeds its encoded byte budget.");
       }
       blocks.push(value);
+      report(false);
     }
   } finally {
     reader.releaseLock();
   }
+  report(true);
   const result = new Uint8Array(bytes);
   let offset = 0;
   for (const block of blocks) {

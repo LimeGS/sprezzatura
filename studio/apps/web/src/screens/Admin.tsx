@@ -23,9 +23,11 @@ import type {
 import {
   Badge,
   Button,
+  Disclosure,
   Empty,
   ErrorNotice,
   Field,
+  InlineNotice,
   Input,
   KeyValue,
   Loading,
@@ -37,6 +39,7 @@ import {
   formatDate,
   pretty,
   stateTone,
+  useConfirm,
   useProject,
 } from "../ui";
 import { Link, replaceRoute, useSearchParam } from "../router";
@@ -55,6 +58,7 @@ import {
 
 export function AdminScreen() {
   const { project, role } = useProject();
+  const confirm = useConfirm();
   const client = useQueryClient();
   const isAdmin = role === "admin";
   const canOperate = isAdmin || role === "operator";
@@ -597,7 +601,9 @@ export function AdminScreen() {
                           {formatBytes(root.free_bytes)} free
                         </span>
                       </div>
-                      <p className="mt-2 break-all font-mono text-xs leading-5 text-muted-foreground">{root.path}</p>
+                      {root.path ? (
+                        <p className="mt-2 break-all font-mono text-xs leading-5 text-muted-foreground">{root.path}</p>
+                      ) : null}
                     </div>
                   ))}
                 </div>
@@ -645,10 +651,44 @@ export function AdminScreen() {
                     size="sm"
                     variant="danger"
                     disabled={retentionApply.isPending || !preview.candidates.length}
-                    onClick={() => {
-                      if (
-                        window.confirm(`Delete ${preview.candidates.length} candidate path(s)? This cannot be undone.`)
-                      ) {
+                    onClick={async () => {
+                      const candidateCount = preview.candidates.length;
+                      const visibleCandidates = preview.candidates.slice(0, 5);
+                      const remainingCount = candidateCount - visibleCandidates.length;
+                      const ok = await confirm({
+                        title: "Apply retention cleanup?",
+                        description: `Delete ${candidateCount} candidate path${candidateCount === 1 ? "" : "s"} and free ${formatBytes(preview.candidate_bytes)} of storage? This cannot be undone.${preview.protected.length ? ` ${preview.protected.length} protected run${preview.protected.length === 1 ? "" : "s"} stay in place.` : ""}`,
+                        details: (
+                          <div className="divide-y divide-border/60 rounded-md border border-border/80 bg-background/60">
+                            {visibleCandidates.map((candidate, index) => (
+                              <div
+                                key={candidate.path ?? `${candidate.kind}:${candidate.run_id ?? index}`}
+                                className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
+                              >
+                                <div className="flex min-w-0 items-center gap-2">
+                                  <span className="truncate font-mono text-stone-200">
+                                    {candidate.path ?? `${candidate.kind}:${candidate.run_id ?? index}`}
+                                  </span>
+                                  <span className="inline-flex shrink-0 items-center rounded border border-amber-500/20 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-400">
+                                    {candidate.reason || candidate.kind}
+                                  </span>
+                                </div>
+                                <span className="shrink-0 font-mono text-stone-300 tabular-nums">
+                                  {formatBytes(candidate.bytes)}
+                                </span>
+                              </div>
+                            ))}
+                            {remainingCount > 0 ? (
+                              <div className="px-3.5 py-2 text-xs text-muted-foreground">
+                                +{remainingCount} more candidate path{remainingCount === 1 ? "" : "s"}
+                              </div>
+                            ) : null}
+                          </div>
+                        ),
+                        confirmLabel: "Apply cleanup",
+                        tone: "danger",
+                      });
+                      if (ok) {
                         retentionApply.mutate();
                       }
                     }}
@@ -665,16 +705,16 @@ export function AdminScreen() {
               {retentionPreview.error ? <ErrorNotice error={retentionPreview.error} /> : null}
               {retentionApply.error ? <ErrorNotice error={retentionApply.error} /> : null}
               {applyResult ? (
-                <p className="mt-4 text-sm text-teal-200/80">
+                <InlineNotice as="p" tone="status" className="mt-4 text-sm text-teal-200/80">
                   Removed {applyResult.removed} path(s), freed {formatBytes(applyResult.freed_bytes)}.
-                </p>
+                </InlineNotice>
               ) : null}
               {preview ? (
                 <div className="mt-4 space-y-3 text-sm">
                   {preview.candidates.length ? (
-                    preview.candidates.map((candidate) => (
+                    preview.candidates.map((candidate, index) => (
                       <div
-                        key={candidate.path}
+                        key={candidate.path ?? `${candidate.kind}:${candidate.run_id ?? index}`}
                         className="flex flex-wrap items-center gap-3 rounded-lg border border-border p-3"
                       >
                         <Badge tone="warn">{candidate.kind}</Badge>
@@ -710,7 +750,20 @@ export function AdminScreen() {
                       <span className="text-muted-foreground">{pin.reason ?? "no reason"}</span>
                       <span className="text-muted-foreground">{pin.created_by}</span>
                       {canOperate ? (
-                        <Button size="sm" variant="ghost" className="ml-auto" onClick={() => deletePin.mutate(pin.id)}>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="ml-auto"
+                          onClick={async () => {
+                            const ok = await confirm({
+                              title: "Unpin revision?",
+                              description: `Unpin revision ${pin.revision_id.slice(0, 12)}…${pin.reason ? ` (${pin.reason})` : ""}? Retention cleanup will be able to reclaim its storage once unpinned.`,
+                              confirmLabel: "Unpin",
+                              tone: "danger",
+                            });
+                            if (ok) deletePin.mutate(pin.id);
+                          }}
+                        >
                           Unpin
                         </Button>
                       ) : null}
@@ -744,7 +797,15 @@ export function AdminScreen() {
                           size="sm"
                           variant="ghost"
                           className="ml-auto"
-                          onClick={() => releaseReservation.mutate(reservation.id)}
+                          onClick={async () => {
+                            const ok = await confirm({
+                              title: "Release storage reservation?",
+                              description: `Release the ${formatBytes(reservation.bytes)} reservation for ${reservation.run_id ? `run ${reservation.run_id.slice(0, 8)}` : "this project"}? Held storage quota will become available to other runs.`,
+                              confirmLabel: "Release",
+                              tone: "danger",
+                            });
+                            if (ok) releaseReservation.mutate(reservation.id);
+                          }}
                         >
                           Release
                         </Button>
@@ -785,7 +846,7 @@ export function AdminScreen() {
                     {archives.data.archives.map((archive) => (
                       <TableRow key={archive.id}>
                         <TableCell className="max-w-72 whitespace-normal break-all font-mono text-sm text-stone-300">
-                          {archive.path}
+                          {archive.path ?? archive.id}
                         </TableCell>
                         <TableCell
                           className="max-w-40 truncate font-mono text-xs text-muted-foreground"
@@ -899,7 +960,15 @@ export function AdminScreen() {
                           size="sm"
                           variant="ghost"
                           className="shrink-0"
-                          onClick={() => deleteBookmark.mutate(bookmark.id)}
+                          onClick={async () => {
+                            const ok = await confirm({
+                              title: "Delete bookmark?",
+                              description: `Remove bookmark "${bookmark.name}" (${bookmark.target_type})? The underlying target will not be deleted.`,
+                              confirmLabel: "Delete",
+                              tone: "danger",
+                            });
+                            if (ok) deleteBookmark.mutate(bookmark.id);
+                          }}
                         >
                           Delete
                         </Button>
@@ -1135,12 +1204,11 @@ export function AdminScreen() {
                         </TableCell>
                         <TableCell className="text-muted-foreground">{event.actor}</TableCell>
                         <TableCell className="max-w-72">
-                          <details>
-                            <summary className="cursor-pointer text-sm text-stone-300">detail</summary>
-                            <pre className="mt-3 overflow-auto font-mono text-xs text-muted-foreground">
+                          <Disclosure summary="detail" variant="subtle" triggerClassName="text-sm text-stone-300">
+                            <pre className="overflow-auto font-mono text-xs text-muted-foreground">
                               {pretty(event.detail)}
                             </pre>
-                          </details>
+                          </Disclosure>
                         </TableCell>
                         <TableCell className="text-muted-foreground">{formatDate(event.created_at)}</TableCell>
                       </TableRow>

@@ -15,7 +15,7 @@ from ..models import Archive, ModelTool, RestoreJob, RuntimeProfile, Worker
 from ..schemas import ArchiveCreate, ModelToolCreate, RestoreCreate, RuntimeProfileCreate
 from ..services import admin as admin_service
 from ..settings import settings
-from .deps import AdminProject, CorrelationId, ViewerProject
+from .deps import AdminProject, CorrelationId, ViewerProject, include_paths
 
 router = APIRouter(tags=["admin"])
 
@@ -125,11 +125,12 @@ def list_archives(context: ViewerProject, session: DbSession) -> dict:
             select(Archive).where(Archive.project_id == context.project.id).order_by(Archive.created_at.desc())
         )
     )
+    show_paths = include_paths(context.role)
     return {
         "archives": [
             {
                 "id": row.id,
-                "path": row.path,
+                **({"path": row.path} if show_paths else {}),
                 "sha256": row.sha256,
                 "bytes": row.bytes,
                 "progress": read_progress(row.project_id, "archives", row.id),

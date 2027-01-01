@@ -73,10 +73,12 @@ string destination(const fs::path& source, const string& url, const string& revi
     const auto path = url.substr(0, url.find_first_of("?#"));
     if (path.empty() || std::regex_search(path, external)) return url;
     const auto suffix = url.substr(path.size());
-    auto target = fs::weakly_canonical(root / "docs" / source.parent_path() / docs::unquote(path));
-    if (target == root / "docs/adr")
+    const auto base = source == archive ? root / "records" : root / "docs" / source.parent_path();
+    auto target = fs::weakly_canonical(base / docs::unquote(path));
+    if (target == root / "docs/adr") {
+        if (source == archive) return "../adr/README.md" + suffix;
         return path.substr(0, path.find_last_not_of('/') + 1) + "/README.md" + suffix;
-    if (source == archive && path == "../docs/migration/STATUS.md") return "STATUS.md" + suffix;
+    }
     if (source == "migration/STATUS.md" && target == root / "records/status-history.md")
         return "status-history.md" + suffix;
 
@@ -84,7 +86,11 @@ string destination(const fs::path& source, const string& url, const string& revi
     if (source == archive && (archived_guides.contains(relative) ||
         (relative == "docs/migration/isolated-products.md" && suffix == "#hosted-cpu-dependency-cache")))
         return repo + "blob/" + comparisons + "/" + quote(relative) + suffix;
-    if (relative == "docs" || relative.starts_with("docs/")) return url;
+    if (relative == "docs" || relative.starts_with("docs/")) {
+        if (source == archive)
+            return quote(target.lexically_relative(root / "docs" / source.parent_path()).generic_string()) + suffix;
+        return url;
+    }
     if (source == archive && !fs::exists(target)) {
         static const auto paths = moves();
         if (relative.starts_with("components/cli/"))

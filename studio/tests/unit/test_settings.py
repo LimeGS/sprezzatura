@@ -51,3 +51,17 @@ def test_production_refuses_weak_or_development_tokens(name, value):
 def test_blank_import_authorization_root_means_off():
     assert Settings(import_authorization_root="").import_authorization_root is None
     assert str(Settings(import_authorization_root="/srv/datasets").import_authorization_root) == "/srv/datasets"
+
+
+def test_trusted_proxy_ips_defaults_and_cidrs():
+    default = Settings()
+    assert [str(net) for net in default.trusted_proxy_networks] == ["127.0.0.1/32", "::1/128"]
+    custom = Settings(trusted_proxy_ips=" 10.0.0.0/8, 172.16.0.5, fd00::/8 ")
+    assert [str(net) for net in custom.trusted_proxy_networks] == ["10.0.0.0/8", "172.16.0.5/32", "fd00::/8"]
+    assert Settings(trusted_proxy_ips="").trusted_proxy_networks == ()
+
+
+@pytest.mark.parametrize("value", ["not-an-ip", "127.0.0.1,999.0.0.1", "proxy.internal"])
+def test_trusted_proxy_ips_rejects_invalid_entries(value):
+    with pytest.raises(ValidationError, match="STUDIO_TRUSTED_PROXY_IPS"):
+        Settings(trusted_proxy_ips=value)

@@ -1,4 +1,5 @@
 import type { MeshMonitor } from "../api/types";
+import { Disclosure } from "../ui";
 import { ProgressBar } from "./ui/progress";
 
 function span(seconds: number | null | undefined): string {
@@ -67,9 +68,13 @@ export function MeshProgress({ mesh, live }: { mesh: MeshMonitor; live: boolean 
           ) : null}
         </p>
         {requested.length > 0 ? (
-          <details className="text-xs text-muted-foreground" open={requested.length <= 12}>
-            <summary className="cursor-pointer py-1">Requested levels</summary>
-            <ul className="mt-2 flex flex-wrap gap-2">
+          <Disclosure
+            summary="Requested levels"
+            variant="subtle"
+            defaultOpen={requested.length <= 12}
+            className="text-xs text-muted-foreground"
+          >
+            <ul className="flex flex-wrap gap-2">
               {requested.map((item, index) => (
                 <li key={index} className="rounded border border-stone-700 px-2 py-0.5 font-mono">
                   {chip(item)}
@@ -77,15 +82,16 @@ export function MeshProgress({ mesh, live }: { mesh: MeshMonitor; live: boolean 
                 </li>
               ))}
             </ul>
-          </details>
+          </Disclosure>
         ) : null}
       </div>
       {mesh.finished && mesh.levels ? (
-        <details className="text-xs text-muted-foreground">
-          <summary className="cursor-pointer py-1">
-            Result per mesh · {mesh.levels.filter((row) => row.empty).length} empty
-          </summary>
-          <div className="mt-2 max-h-64 overflow-auto">
+        <Disclosure
+          summary={`Result per mesh · ${mesh.levels.filter((row) => row.empty).length} empty`}
+          variant="subtle"
+          className="text-xs text-muted-foreground"
+        >
+          <div className="max-h-64 overflow-auto">
             <table className="w-full text-left">
               <thead>
                 <tr>
@@ -109,7 +115,7 @@ export function MeshProgress({ mesh, live }: { mesh: MeshMonitor; live: boolean 
               </tbody>
             </table>
           </div>
-        </details>
+        </Disclosure>
       ) : null}
       <p className="text-xs text-muted-foreground">
         Extraction advances tile by tile: every tile adds to all requested levels. Per-mesh counts are final only when

@@ -6,7 +6,7 @@ export STUDIO_DATA_ROOT ?= $(CURDIR)/studio-data
 export STUDIO_DATABASE_URL ?= sqlite:///$(CURDIR)/studio-data/studio.db
 
 .PHONY: help install dev-up dev-down test test-web e2e smoke backup restore-test \
-        contract-check client-check lint verify
+        contract-check client-check env-docs-check lint verify
 
 help:
 	@echo "dev-up      start the stack (Compose when a daemon is running, otherwise host processes)"
@@ -31,7 +31,7 @@ dev-down:
 
 test: export PYTHONPYCACHEPREFIX :=
 test: export PYTHONDONTWRITEBYTECODE := 1
-test: contract-check client-check test-web
+test: contract-check client-check env-docs-check test-web
 	STUDIO_TEST_ENGINE="$(STUDIO_ENGINE_BIN)" PYTHONPATH= $(PY) -m pytest -q
 
 test-web:
@@ -51,6 +51,9 @@ runtime-check: contract-check
 
 client-check:
 	$(PY) tools/generate_client.py --check
+
+env-docs-check:
+	$(PY) tools/generate_env_reference.py --check
 
 verify: lint test
 	cd $(WEB) && npm run build

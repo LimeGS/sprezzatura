@@ -8,7 +8,7 @@ import math
 import os
 import sqlite3
 import stat
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlalchemy import select
@@ -39,7 +39,7 @@ def number(value):
 
 def timestamp(value):
     if isinstance(value, datetime):
-        return value.replace(tzinfo=timezone.utc).timestamp() if value.tzinfo is None else value.timestamp()
+        return value.replace(tzinfo=UTC).timestamp() if value.tzinfo is None else value.timestamp()
     return number(value)
 
 
@@ -230,7 +230,7 @@ def preparation_cycles(reader: Metadata) -> dict:
 
 
 def monitoring(session: Session, run: Run, attempt_id: str | None = None) -> dict:
-    now = datetime.now(timezone.utc).timestamp()
+    now = datetime.now(UTC).timestamp()
     attempt = selected_attempt(session, run, attempt_id)
     latest = selected_attempt(session, run)
     historical = bool(attempt and latest and attempt.id != latest.id)

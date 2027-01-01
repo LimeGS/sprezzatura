@@ -192,7 +192,7 @@ def validate_names(data: dict[str, Any]) -> None:
             "surface-precision",
             "tiff-compression-level",
         }
-        expected_inline = INLINE.keys() if command in PREPARED else INLINE.keys() | inline_extra
+        expected_inline = INLINE.keys() - inline_extra if command in PREPARED else INLINE.keys()
         if (
             "config" in opts
             and "source" in opts

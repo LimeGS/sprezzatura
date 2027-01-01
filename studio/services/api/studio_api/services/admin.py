@@ -6,7 +6,7 @@ import hashlib
 import shutil
 import tarfile
 import tempfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlalchemy import select
@@ -23,7 +23,7 @@ from .paths import published_root
 
 
 def _utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def create_runtime_profile(session: Session, *, actor: str, payload, correlation_id: str) -> RuntimeProfile:

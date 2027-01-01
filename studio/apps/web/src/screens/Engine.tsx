@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { CheckCircle2, FileText, Sparkles } from "lucide-react";
-import { api, apiJson, apiUrl, downloadBoundFile } from "../api/client";
+import { CheckCircle2, Download, FileText, Pause, Play, Sparkles } from "lucide-react";
+import { api, apiJson, apiUrl, downloadBlob, downloadBoundFile } from "../api/client";
 import type {
   EngineAttemptReport,
   EngineAttempts,
@@ -11,20 +11,26 @@ import type {
 } from "../api/schema";
 import { newIdempotencyKey } from "../api/idempotency";
 import { listResources } from "../api/resources";
+import { ActivityInspector } from "../components/ActivityInspector";
 import { NativeRunMonitor } from "../components/NativeRunMonitor";
-import { extractLatestNativeProgress, nativeStatusTone } from "../components/nativeMonitorHelpers";
+import { extractLatestNativeProgress, formatSpan, nativeStatusTone } from "../components/nativeMonitorHelpers";
 import { navigate, useSearchParam, Link } from "../router";
 import {
   Badge,
   Button,
+  Disclosure,
   Empty,
   ErrorNotice,
   Field,
+  InlineNotice,
   Input,
+  KeyValue,
   PageHeader,
   Panel,
+  RuntimeVerificationDisclosure,
   Select,
   Textarea,
+  stateTone,
   useProject,
   useStudioView,
 } from "../ui";
@@ -45,7 +51,6 @@ import {
   formatEngineEvent,
   GPU_SAMPLE_RECIPE as gpuSample,
   initialFormStateForOperation,
-  needsCapabilitiesForOperation,
   PRODUCT_ENDPOINT as productEndpoint,
   SAMPLE_RECIPE as sample,
   SIMPLE_WORKFLOW_PRESETS,
@@ -133,12 +138,12 @@ export function EngineProducts({ project, run }: { project: string; run: EngineR
         </Button>
       )}
       {model && (
-        <details
-          onToggle={(e) => {
-            setExpanded(e.currentTarget.open);
-          }}
+        <Disclosure
+          open={expanded}
+          onOpenChange={setExpanded}
+          summary={`Mesh viewer (${activeMesh})`}
+          variant="bordered"
         >
-          <summary className="cursor-pointer py-2 text-sm text-stone-300">Mesh viewer ({activeMesh})</summary>
           {objNames.length > 1 && (
             <div className="mb-3 max-w-xs">
               <Field label="Mesh product">
@@ -162,7 +167,7 @@ export function EngineProducts({ project, run }: { project: string; run: EngineR
               nativeUrl={url(activeMesh)}
             />
           )}
-        </details>
+        </Disclosure>
       )}
     </section>
   );
@@ -181,11 +186,33 @@ export function AttemptHistory({
   const [attempt, setAttempt] = useState(run.attempt_id);
   const [view, setView] = useState<"events" | "logs" | "report">(initialView);
   const [offset, setOffset] = useState(0);
+  const [offsetHistory, setOffsetHistory] = useState<number[]>([]);
+  const [autoFollow, setAutoFollow] = useState(true);
   const [logLevel, setLogLevel] = useState("");
   const [logStage, setLogStage] = useState("");
   const [logComponent, setLogComponent] = useState("");
   const [includeHeartbeats, setIncludeHeartbeats] = useState(false);
   const path = { project_id: project, run_id: run.run_id };
+
+  const resetPagination = () => {
+    setOffset(0);
+    setOffsetHistory([]);
+  };
+
+  const goNext = (nextCursor: number) => {
+    setOffsetHistory((prev) => [...prev, offset]);
+    setOffset(nextCursor);
+  };
+
+  const goPrevious = () => {
+    setOffsetHistory((prev) => {
+      if (!prev.length) return prev;
+      const previousOffset = prev[prev.length - 1];
+      setOffset(previousOffset);
+      return prev.slice(0, -1);
+    });
+  };
+
   const history = useQuery({
     queryKey: ["engine-attempts", project, run.run_id, run.attempt_id, cursor],
     queryFn: () =>
@@ -203,7 +230,7 @@ export function AttemptHistory({
         "engine_attempt_events_v1_projects__project_id__engine_runs__run_id__attempts__attempt_id__events_get",
         { path: { ...path, attempt_id: attempt }, query: { cursor: offset } },
       ),
-    refetchInterval: (q) => (q.state.data?.terminal === false ? 2500 : false),
+    refetchInterval: (q) => (autoFollow && q.state.data?.terminal === false ? 2500 : false),
     retry: false,
   });
   const logs = useQuery({
@@ -233,7 +260,7 @@ export function AttemptHistory({
           },
         },
       ),
-    refetchInterval: (q) => (q.state.data?.terminal === false ? 2500 : false),
+    refetchInterval: (q) => (autoFollow && q.state.data?.terminal === false ? 2500 : false),
     retry: false,
   });
   const report = useQuery({
@@ -244,203 +271,330 @@ export function AttemptHistory({
         "engine_attempt_report_v1_projects__project_id__engine_runs__run_id__attempts__attempt_id__report_get",
         { path: { ...path, attempt_id: attempt } },
       ),
-    refetchInterval: (q) => (q.state.data?.terminal === false ? 2500 : false),
+    refetchInterval: (q) => (autoFollow && q.state.data?.terminal === false ? 2500 : false),
     retry: false,
   });
   const page = events.data;
   const logPage = logs.data;
   const rep = report.data;
-  return (
-    <details className="space-y-3 rounded-lg border border-border/70 p-3">
-      <summary className="cursor-pointer text-sm font-medium text-stone-200">Attempt history &amp; logs</summary>
-      {history.error && <ErrorNotice error={history.error} onRetry={() => void history.refetch()} />}
-      <div className="flex flex-wrap gap-2">
-        {history.data?.attempts.map((item) => (
-          <Button
-            key={item.attempt_id}
-            size="sm"
-            variant="subtle"
-            aria-pressed={attempt === item.attempt_id}
-            onClick={() => {
-              setAttempt(item.attempt_id);
-              setOffset(0);
-            }}
-          >
-            {item.command} · {item.submitted_at} · {item.attempt_id}
-          </Button>
-        ))}
+
+  const formatLogLine = (item: EngineLogs["logs"][number]) =>
+    `${item.ts ? `[${item.ts}] ` : ""}${item.level ? `[${item.level}] ` : ""}${item.component ? `[${item.component}] ` : ""}${item.message ?? formatEngineEvent(item).message}`;
+
+  const downloadLoadedLogs = () => {
+    const lines = (logPage?.logs ?? []).map(formatLogLine).join("\n");
+    downloadBlob(new Blob([lines], { type: "text/plain" }), `${run.run_id}-${attempt}-logs.log`);
+  };
+
+  const hasPrevious = offsetHistory.length > 0;
+  const hasNextEvents = Boolean(page && page.next_cursor !== null && page.next_cursor > offset);
+  const hasNextLogs = Boolean(logPage && logPage.next_cursor !== null && logPage.next_cursor > offset);
+
+  const followToggle = (
+    <Button
+      size="sm"
+      variant={autoFollow ? "primary" : "subtle"}
+      aria-pressed={autoFollow}
+      onClick={() => setAutoFollow((value) => !value)}
+    >
+      {autoFollow ? (
+        <Pause className="size-3.5" aria-hidden="true" />
+      ) : (
+        <Play className="size-3.5" aria-hidden="true" />
+      )}
+      {autoFollow ? "Follow output" : "Paused"}
+    </Button>
+  );
+
+  const attemptBar = (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-sm font-medium text-stone-200">Attempt history &amp; logs</h3>
+        <div className="flex flex-wrap items-center gap-2">
+          {cursor ? (
+            <Button size="sm" variant="subtle" onClick={() => setCursor(null)}>
+              Newest attempts
+            </Button>
+          ) : null}
+          {history.data?.next_cursor ? (
+            <Button size="sm" variant="subtle" onClick={() => setCursor(history.data.next_cursor)}>
+              Older attempts
+            </Button>
+          ) : null}
+        </div>
       </div>
-      {cursor && (
-        <Button size="sm" onClick={() => setCursor(null)}>
-          Newest attempts
-        </Button>
-      )}
-      {history.data?.next_cursor && (
-        <Button size="sm" onClick={() => setCursor(history.data.next_cursor)}>
-          Older attempts
-        </Button>
-      )}
-      <div className="flex flex-wrap gap-2">
-        {(["events", "logs", "report"] as const).map((tab) => (
-          <Button
-            key={tab}
-            size="sm"
-            variant={view === tab ? "primary" : "subtle"}
-            aria-pressed={view === tab}
-            onClick={() => {
-              setView(tab);
-              setOffset(0);
-            }}
-          >
-            {tab === "events" ? "Events" : tab === "logs" ? "Structured logs" : "Report"}
-          </Button>
-        ))}
-      </div>
-      {view === "events" && (
-        <>
-          {events.error && <ErrorNotice error={events.error} onRetry={() => void events.refetch()} />}
-          {page && (
-            <>
-              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                <span className="break-all font-mono">{attempt}</span>
-                <Badge tone={nativeStatusTone(page.status)}>{page.status}</Badge>
-              </div>
-              {page.diagnostic && (
-                <p className="text-sm text-amber-200">
-                  {page.diagnostic.field}: {page.diagnostic.hint}
-                </p>
-              )}
-              <ol className="divide-y divide-border/50 overflow-auto rounded-md border border-border/60 bg-black/20 font-mono text-xs">
-                {page.events.map((item, index) => {
-                  const formatted = formatEngineEvent(item);
-                  const levelTone =
-                    formatted.level === "ERROR" || formatted.level === "CRITICAL"
-                      ? "bad"
-                      : formatted.level === "WARN"
-                        ? "warn"
-                        : "neutral";
-                  return (
-                    <li key={item.seq ?? index} className="flex flex-wrap items-center gap-2 px-3 py-1.5">
-                      {formatted.timestamp ? (
-                        <span className="shrink-0 text-muted-foreground tabular-nums">{formatted.timestamp}</span>
-                      ) : null}
-                      {formatted.stage ? <Badge tone="neutral">{formatted.stage}</Badge> : null}
-                      {formatted.level ? <Badge tone={levelTone}>{formatted.level}</Badge> : null}
-                      <span className="min-w-0 break-words text-stone-200">{formatted.message}</span>
-                    </li>
-                  );
-                })}
-              </ol>
-              {offset > 0 && (
-                <Button size="sm" onClick={() => setOffset(0)}>
-                  First events
-                </Button>
-              )}
-              {page.next_cursor !== null && page.next_cursor > offset && (
-                <Button size="sm" onClick={() => setOffset(page.next_cursor!)}>
-                  Next events
-                </Button>
-              )}
-            </>
-          )}
-        </>
-      )}
-      {view === "logs" && (
-        <>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-4 sm:items-end">
-            <Field label="Level">
-              <Select
-                aria-label="Log level"
-                value={logLevel}
-                onChange={(e) => {
-                  setLogLevel(e.target.value);
-                  setOffset(0);
+      {history.error ? <ErrorNotice error={history.error} onRetry={() => void history.refetch()} /> : null}
+      {history.data?.attempts?.length ? (
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Attempts">
+          {history.data.attempts.map((item) => {
+            const activeAttempt = attempt === item.attempt_id;
+            return (
+              <Button
+                key={item.attempt_id}
+                size="sm"
+                variant={activeAttempt ? "primary" : "subtle"}
+                aria-pressed={activeAttempt}
+                onClick={() => {
+                  setAttempt(item.attempt_id);
+                  resetPagination();
                 }}
               >
-                <option value="">All</option>
-                {["DEBUG", "INFO", "WARN", "ERROR", "CRITICAL"].map((lvl) => (
-                  <option key={lvl} value={lvl}>
-                    {lvl}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <Field label="Stage">
-              <Input
-                aria-label="Log stage"
-                className="font-mono text-xs"
-                value={logStage}
-                onChange={(e) => {
-                  setLogStage(e.target.value);
-                  setOffset(0);
-                }}
-              />
-            </Field>
-            <Field label="Component">
-              <Input
-                aria-label="Log component"
-                className="font-mono text-xs"
-                value={logComponent}
-                onChange={(e) => {
-                  setLogComponent(e.target.value);
-                  setOffset(0);
-                }}
-              />
-            </Field>
-            <label className="flex h-10 items-center gap-2 text-xs text-stone-300">
-              <input
-                type="checkbox"
-                checked={includeHeartbeats}
-                onChange={(e) => {
-                  setIncludeHeartbeats(e.target.checked);
-                  setOffset(0);
-                }}
-              />
-              Heartbeats
-            </label>
-          </div>
-          {logs.error && <ErrorNotice error={logs.error} onRetry={() => void logs.refetch()} />}
-          {logPage && (
-            <>
-              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                <span className="break-all font-mono">{attempt}</span>
-                <Badge tone={nativeStatusTone(logPage.status)}>{logPage.status}</Badge>
+                {item.command} · {item.submitted_at} · {item.attempt_id}
+              </Button>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
+  );
+
+  const reportStages = rep?.stages ?? [];
+  const reportWarnings = rep?.warnings ?? [];
+  const reportErrors = rep?.errors ?? [];
+  const reportCounts = Object.entries(rep?.counts_by_level ?? {});
+
+  return (
+    <ActivityInspector
+      ariaLabel="Attempt activity"
+      value={view}
+      onValueChange={(next) => {
+        if (next === "events" || next === "logs" || next === "report") {
+          setView(next);
+          resetPagination();
+        }
+      }}
+      headerExtra={<span className="break-all font-mono text-xs text-muted-foreground">{attempt}</span>}
+      subHeader={attemptBar}
+      tabs={[
+        {
+          value: "events",
+          label: "Events",
+          content: (
+            <div className="space-y-3">
+              {events.error ? <ErrorNotice error={events.error} onRetry={() => void events.refetch()} /> : null}
+              {page ? (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                      <Badge tone={nativeStatusTone(page.status)}>{page.status}</Badge>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {followToggle}
+                      <Button size="sm" variant="subtle" disabled={!hasPrevious} onClick={goPrevious}>
+                        Previous
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="subtle"
+                        disabled={!hasNextEvents}
+                        onClick={() => {
+                          if (page.next_cursor !== null) goNext(page.next_cursor);
+                        }}
+                      >
+                        Next events
+                      </Button>
+                    </div>
+                  </div>
+                  {page.diagnostic ? (
+                    <p role="alert" className="text-sm text-amber-200">
+                      {page.diagnostic.field}: {page.diagnostic.hint}
+                    </p>
+                  ) : null}
+                  <ol className="divide-y divide-border/50 overflow-auto rounded-md border border-border/60 bg-black/20 font-mono text-xs">
+                    {page.events.map((item, index) => {
+                      const formatted = formatEngineEvent(item);
+                      const levelTone =
+                        formatted.level === "ERROR" || formatted.level === "CRITICAL"
+                          ? "bad"
+                          : formatted.level === "WARN"
+                            ? "warn"
+                            : "neutral";
+                      return (
+                        <li key={item.seq ?? index} className="flex flex-wrap items-center gap-2 px-3 py-1.5">
+                          {formatted.timestamp ? (
+                            <span className="shrink-0 text-muted-foreground tabular-nums">{formatted.timestamp}</span>
+                          ) : null}
+                          {formatted.stage ? <Badge tone="neutral">{formatted.stage}</Badge> : null}
+                          {formatted.level ? <Badge tone={levelTone}>{formatted.level}</Badge> : null}
+                          <span className="min-w-0 break-words text-stone-200">{formatted.message}</span>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                </>
+              ) : null}
+            </div>
+          ),
+        },
+        {
+          value: "logs",
+          label: "Structured logs",
+          content: (
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-4 sm:items-end">
+                <Field label="Level">
+                  <Select
+                    aria-label="Log level"
+                    value={logLevel}
+                    onChange={(e) => {
+                      setLogLevel(e.target.value);
+                      resetPagination();
+                    }}
+                  >
+                    <option value="">All</option>
+                    {["DEBUG", "INFO", "WARN", "ERROR", "CRITICAL"].map((lvl) => (
+                      <option key={lvl} value={lvl}>
+                        {lvl}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+                <Field label="Stage">
+                  <Input
+                    aria-label="Log stage"
+                    className="font-mono text-xs"
+                    value={logStage}
+                    onChange={(e) => {
+                      setLogStage(e.target.value);
+                      resetPagination();
+                    }}
+                  />
+                </Field>
+                <Field label="Component">
+                  <Input
+                    aria-label="Log component"
+                    className="font-mono text-xs"
+                    value={logComponent}
+                    onChange={(e) => {
+                      setLogComponent(e.target.value);
+                      resetPagination();
+                    }}
+                  />
+                </Field>
+                <label className="flex h-10 items-center gap-2 text-xs text-stone-300">
+                  <input
+                    type="checkbox"
+                    checked={includeHeartbeats}
+                    onChange={(e) => {
+                      setIncludeHeartbeats(e.target.checked);
+                      resetPagination();
+                    }}
+                  />
+                  Heartbeats
+                </label>
               </div>
-              <ol className="overflow-auto rounded-md border border-border/60 bg-black/20 p-2 font-mono text-xs">
-                {logPage.logs.map((item, index) => (
-                  <li key={item.seq ?? index} className="py-0.5">
-                    {item.ts ? `[${item.ts}] ` : ""}
-                    {item.level ? `[${item.level}] ` : ""}
-                    {item.component ? `[${item.component}] ` : ""}
-                    {item.message ?? formatEngineEvent(item).message}
-                  </li>
-                ))}
-              </ol>
-              {offset > 0 && (
-                <Button size="sm" onClick={() => setOffset(0)}>
-                  First logs
-                </Button>
-              )}
-              {logPage.next_cursor !== null && logPage.next_cursor > offset && (
-                <Button size="sm" onClick={() => setOffset(logPage.next_cursor!)}>
-                  Next logs
-                </Button>
-              )}
-            </>
-          )}
-        </>
-      )}
-      {view === "report" && (
-        <>
-          {report.error && <ErrorNotice error={report.error} onRetry={() => void report.refetch()} />}
-          {rep && (
-            <pre className="overflow-auto rounded-md border border-border/60 bg-black/20 p-3 font-mono text-xs">
-              {JSON.stringify(rep, null, 2)}
-            </pre>
-          )}
-        </>
-      )}
-    </details>
+              {logs.error ? <ErrorNotice error={logs.error} onRetry={() => void logs.refetch()} /> : null}
+              {logPage ? (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <Badge tone={nativeStatusTone(logPage.status)}>{logPage.status}</Badge>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {followToggle}
+                      <Button size="sm" variant="subtle" disabled={!hasPrevious} onClick={goPrevious}>
+                        Previous
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="subtle"
+                        disabled={!hasNextLogs}
+                        onClick={() => {
+                          if (logPage.next_cursor !== null) goNext(logPage.next_cursor);
+                        }}
+                      >
+                        Next logs
+                      </Button>
+                      <Button size="sm" variant="ghost" disabled={!logPage.logs.length} onClick={downloadLoadedLogs}>
+                        <Download className="size-3.5" aria-hidden="true" />
+                        Download logs
+                      </Button>
+                    </div>
+                  </div>
+                  <ol className="overflow-auto rounded-md border border-border/60 bg-black/20 p-2 font-mono text-xs">
+                    {logPage.logs.map((item, index) => (
+                      <li key={item.seq ?? index} className="py-0.5">
+                        {formatLogLine(item)}
+                      </li>
+                    ))}
+                  </ol>
+                </>
+              ) : null}
+            </div>
+          ),
+        },
+        {
+          value: "report",
+          label: "Report",
+          content: (
+            <div className="space-y-3">
+              {report.error ? <ErrorNotice error={report.error} onRetry={() => void report.refetch()} /> : null}
+              {rep ? (
+                <div className="space-y-3">
+                  <KeyValue
+                    rows={[
+                      ["Status", rep.status ? <Badge tone={nativeStatusTone(rep.status)}>{rep.status}</Badge> : "—"],
+                      ["Elapsed", rep.elapsed_s != null ? formatSpan(rep.elapsed_s) : "—"],
+                      ["Exit code", rep.exit_code != null ? String(rep.exit_code) : "—"],
+                      ["Events", rep.event_count != null ? String(rep.event_count) : "—"],
+                    ]}
+                  />
+                  {reportStages.length > 0 ? (
+                    <div className="flex flex-wrap items-center gap-1.5" aria-label="Report stages">
+                      {reportStages.map((stage) => (
+                        <Badge key={stage} tone={rep.status === "SUCCEEDED" ? "good" : "neutral"}>
+                          {stage}
+                        </Badge>
+                      ))}
+                    </div>
+                  ) : null}
+                  {reportCounts.length > 0 ? (
+                    <div className="flex flex-wrap items-center gap-1.5" aria-label="Counts by level">
+                      {reportCounts.map(([level, count]) => (
+                        <Badge
+                          key={level}
+                          tone={
+                            level === "ERROR" || level === "CRITICAL" ? "bad" : level === "WARN" ? "warn" : "neutral"
+                          }
+                        >
+                          {level}: {count}
+                        </Badge>
+                      ))}
+                    </div>
+                  ) : null}
+                  {reportWarnings.length > 0 ? (
+                    <div className="rounded-md border border-amber-400/30 bg-amber-400/5 p-3 text-xs">
+                      <p className="font-medium text-amber-200">Warnings ({reportWarnings.length})</p>
+                      <ul className="mt-1 list-disc space-y-0.5 pl-4 text-stone-300">
+                        {reportWarnings.map((warning, index) => (
+                          <li key={index}>{warning}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                  {reportErrors.length > 0 ? (
+                    <div role="alert" className="rounded-md border border-rose-400/30 bg-rose-400/5 p-3 text-xs">
+                      <p className="font-medium text-rose-200">Errors ({reportErrors.length})</p>
+                      <ul className="mt-1 list-disc space-y-0.5 pl-4 text-stone-300">
+                        {reportErrors.map((err, index) => (
+                          <li key={index}>{err}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                  <details className="rounded-md border border-border/60 bg-black/20 px-3 py-2 text-xs">
+                    <summary className="cursor-pointer font-medium text-muted-foreground hover:text-stone-200">
+                      Raw report JSON
+                    </summary>
+                    <pre className="mt-2 max-h-64 overflow-auto font-mono text-xs text-stone-300">
+                      {JSON.stringify(rep, null, 2)}
+                    </pre>
+                  </details>
+                </div>
+              ) : null}
+            </div>
+          ),
+        },
+      ]}
+    />
   );
 }
 
@@ -457,7 +611,16 @@ export function EngineHistory({ project }: { project: string }) {
     retry: false,
   });
   if (history.error) return <ErrorNotice error={history.error} onRetry={() => void history.refetch()} />;
-  if (!history.data?.runs.length) return null;
+  if (!history.data) return null;
+  if (!history.data.runs.length) {
+    return (
+      <Panel title="Project runs">
+        <Empty title="No native runs yet">
+          Queue a workflow above to inspect live progress and verified outputs here.
+        </Empty>
+      </Panel>
+    );
+  }
   return (
     <Panel title="Project runs">
       <div className="divide-y divide-border/60">
@@ -680,7 +843,7 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
   });
   const capabilities = useQuery({
     queryKey: ["engine-capabilities"],
-    enabled: !runId && needsCapabilitiesForOperation(operation, runtime.data),
+    enabled: !runId,
     queryFn: () =>
       api<{
         engine?: {
@@ -718,6 +881,8 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
   const availableResources = (resources.data?.resources ?? []).filter(
     (r) => r.status === "AVAILABLE" && r.latest_revision_id,
   );
+  const workerStatus = capabilities.data?.engine?.worker_status;
+  const noAvailableRevisions = !resources.isPending && !resources.error && availableResources.length === 0;
   const cudaAvailable = Boolean(
     capabilities.data?.engine?.cuda_probe_matches && capabilities.data.engine.worker_status === "ONLINE",
   );
@@ -861,14 +1026,21 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
   return (
     <div className="space-y-6">
       <PageHeader
-        eyebrow="Sprezzatura · C++"
-        title={runId ? "Native run" : "Run a C++ workflow"}
+        eyebrow="Engine"
+        title={runId ? "Engine run" : "Run a workflow"}
         description={
           runId
             ? "Monitor live stage progress, inspect verified outputs, or resume paused checkpoints."
             : view === "simple"
-              ? "Choose a workflow and project scan to launch a native run."
-              : "The C++ worker reads a private copy of each selected project revision. Use local filenames in the recipe."
+              ? "Choose a workflow and project scan to launch an Engine run."
+              : "The Engine worker reads a private copy of each selected project asset revision. Use local filenames in the recipe."
+        }
+        actions={
+          !runId && workerStatus ? (
+            <Badge tone={stateTone(workerStatus)} title="Native worker readiness">
+              Worker · {workerStatus}
+            </Badge>
+          ) : undefined
         }
       />
       {resources.error && <ErrorNotice error={resources.error} onRetry={() => void resources.refetch()} />}
@@ -887,10 +1059,10 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
           <NativeRunMonitor
             projectId={project.id}
             runId={runId}
-            title="Native run"
+            title="Engine run"
             actions={
               <Link className="text-sm font-medium underline underline-offset-4" to="/engine">
-                New native run
+                New engine run
               </Link>
             }
           />
@@ -903,9 +1075,9 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
               </p>
             )}
           {data && !data.diagnostic && ["FAILED", "REJECTED", "RECONCILIATION_REQUIRED"].includes(data.status) && (
-            <p className="text-sm text-amber-200">
+            <InlineNotice as="p" tone="error" className="text-sm text-amber-200">
               Check the input revisions and recipe. The worker log contains the diagnostic.
-            </p>
+            </InlineNotice>
           )}
           {data?.manifest_sha256 && selected?.resume && (
             <Panel title="Continue or verify run">
@@ -999,12 +1171,23 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
                   className="text-xs font-medium text-muted-foreground underline underline-offset-4 hover:text-white"
                   to="/resources"
                 >
-                  Import a resource
+                  Import an asset
                 </Link>
               }
             >
               {activePreset?.requiresInput === false || selected?.input_fields?.length === 0 ? (
                 <p className="text-sm text-muted-foreground">No project input revisions required for this workflow.</p>
+              ) : noAvailableRevisions ? (
+                <Empty
+                  title="No available project assets yet"
+                  action={
+                    <Button asChild variant="primary" size="sm">
+                      <Link to="/resources">Import assets</Link>
+                    </Button>
+                  }
+                >
+                  Import a CT volume, fibre file, or winding field before queuing a native run.
+                </Empty>
               ) : (
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
                   <div className="min-w-0 flex-1">
@@ -1062,14 +1245,16 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
                   {selected?.budget && iterations}
                 </div>
 
-                <details className="border-t border-border/70 pt-3">
-                  <summary className="cursor-pointer text-xs font-medium text-muted-foreground hover:text-stone-200">
-                    Inspect generated JSON
-                  </summary>
-                  <pre className="mt-3 max-h-64 overflow-auto rounded-md border border-border bg-black/30 p-3 font-mono text-xs text-stone-300">
+                <Disclosure
+                  summary="Inspect generated JSON"
+                  variant="subtle"
+                  className="border-t border-border/70 pt-3"
+                  triggerClassName="font-medium"
+                >
+                  <pre className="max-h-64 overflow-auto rounded-md border border-border bg-black/30 p-3 font-mono text-xs text-stone-300">
                     {simpleRecipeJson}
                   </pre>
-                </details>
+                </Disclosure>
 
                 <div className="flex justify-end">
                   <Button type="submit" variant="primary" disabled={submit.isPending || !selected || unavailable}>
@@ -1127,19 +1312,36 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
                 </p>
               )}
               {["extract-sheet", "reconstruct", "benchmark"].includes(operation) && capabilities.data?.engine && (
-                <p className="text-sm text-muted-foreground">
-                  GPU surface plugin:{" "}
-                  {capabilities.data.engine.surface_cuda_authorized &&
-                  capabilities.data.engine.surface_cuda_probe_matches
-                    ? `authorized (${runtime.data?.runtime_identity?.surface_cuda_sha256})`
-                    : "disabled"}
-                  {" · "}cuDSS:{" "}
-                  {capabilities.data.engine.cudss_authorized
-                    ? `authorized (${runtime.data?.runtime_identity?.cudss_sha256})`
-                    : "disabled"}
-                  {operation === "extract-sheet" &&
-                    ` · Remote Zarr: ${capabilities.data.engine.online_fetch_authorized ? "authorized" : "cache-only"}`}
-                </p>
+                <div className="space-y-2">
+                  <p className="text-sm text-muted-foreground">
+                    GPU surface plugin:{" "}
+                    {capabilities.data.engine.surface_cuda_authorized &&
+                    capabilities.data.engine.surface_cuda_probe_matches
+                      ? "authorized"
+                      : "disabled"}
+                    {" · "}cuDSS: {capabilities.data.engine.cudss_authorized ? "authorized" : "disabled"}
+                    {operation === "extract-sheet" &&
+                      ` · Remote Zarr: ${capabilities.data.engine.online_fetch_authorized ? "authorized" : "cache-only"}`}
+                  </p>
+                  <RuntimeVerificationDisclosure
+                    entries={[
+                      {
+                        label: "GPU surface plugin SHA-256",
+                        value:
+                          capabilities.data.engine.surface_cuda_authorized &&
+                          capabilities.data.engine.surface_cuda_probe_matches
+                            ? runtime.data?.runtime_identity?.surface_cuda_sha256
+                            : null,
+                      },
+                      {
+                        label: "cuDSS plugin SHA-256",
+                        value: capabilities.data.engine.cudss_authorized
+                          ? runtime.data?.runtime_identity?.cudss_sha256
+                          : null,
+                      },
+                    ]}
+                  />
+                </div>
               )}
             </div>
           </Panel>
@@ -1148,11 +1350,23 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
             title="Project inputs"
             actions={
               <Link className="text-sm underline underline-offset-4" to="/resources">
-                Import a resource
+                Import an asset
               </Link>
             }
           >
             <div className="space-y-3">
+              {noAvailableRevisions && !allowZeroInputs && selected?.input_fields?.length !== 0 ? (
+                <Empty
+                  title="No available project assets yet"
+                  action={
+                    <Button asChild variant="primary" size="sm">
+                      <Link to="/resources">Import assets</Link>
+                    </Button>
+                  }
+                >
+                  Import a project asset first, then bind its latest revision below.
+                </Empty>
+              ) : null}
               {inputs.map((input, index) => (
                 <div key={index} className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center">
                   <Input
@@ -1227,10 +1441,22 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
             <div className="space-y-4">
               <Field
                 label="Recipe JSON"
-                hint='The compact request can contain up to 1 MiB of UTF-8. To use a verified project JSON file up to 1 MiB for the recipe or source, enter {"schema":"sprezzatura-revision-v1","revision_id":"…"}.'
+                hint="Enter a JSON recipe (up to 1 MiB), or reference a saved project JSON asset."
               >
                 <Textarea required rows={12} value={recipe} onChange={(e) => setRecipe(e.target.value)} />
               </Field>
+              <details className="text-xs text-muted-foreground">
+                <summary className="cursor-pointer select-none font-medium hover:text-stone-200">
+                  Reference a saved JSON asset
+                </summary>
+                <p className="mt-2 leading-relaxed">
+                  To load a verified project JSON file (up to 1 MiB) as the recipe or source, enter{" "}
+                  <code className="font-mono text-stone-300">
+                    {`{"schema":"sprezzatura-revision-v1","revision_id":"…"}`}
+                  </code>
+                  .
+                </p>
+              </details>
               <div className="flex flex-wrap gap-2">
                 {operation === "run" && (
                   <Button
@@ -1254,12 +1480,11 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
                 )}
               </div>
               {selected?.inline_options && (
-                <details className="rounded-md border border-border/70 p-3">
-                  <summary className="cursor-pointer text-sm font-medium">Inline CT options</summary>
-                  <p className="mt-2 text-xs text-muted-foreground">
+                <Disclosure summary="Inline CT options" variant="bordered" contentClassName="space-y-3">
+                  <p className="text-xs text-muted-foreground">
                     Use the input filenames above. The worker reads the grid shape from the CT.
                   </p>
-                  <div className="mt-2">
+                  <div>
                     <Button
                       type="button"
                       size="sm"
@@ -1269,15 +1494,13 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
                       Load inline CT example
                     </Button>
                   </div>
-                  <dl className="mt-3 grid grid-cols-2 gap-2 text-xs">
-                    {Object.entries(selected.inline_options).map(([name, type]) => (
-                      <div key={name}>
-                        <dt className="font-mono text-stone-200">{name}</dt>
-                        <dd className="text-muted-foreground">{type}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                </details>
+                  <KeyValue
+                    rows={Object.entries(selected.inline_options).map(([name, type]) => [
+                      name,
+                      <span className="font-mono text-xs text-muted-foreground">{type}</span>,
+                    ])}
+                  />
+                </Disclosure>
               )}
               {operation === "scroll run" && (
                 <Field label="source.json">

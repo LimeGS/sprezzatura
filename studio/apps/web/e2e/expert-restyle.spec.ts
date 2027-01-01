@@ -61,12 +61,13 @@ test("Experiments keeps labeled editable JSON readable without launching trials"
 
 test("Admin has readable audit headers and all four pages reflow on mobile", async ({ page }) => {
   await page.goto("/admin");
+  await expect(page.getByRole("button", { name: "Register runtime" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Add member" })).toHaveCount(0);
+  await page.getByRole("tab", { name: "Audit" }).click();
   const header = page.getByRole("columnheader", { name: "Action", exact: true });
   await expect(header).toBeVisible();
   await expect.soft(header).toHaveCSS("text-transform", "none");
   expect.soft(await header.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(14);
-  await expect(page.getByRole("button", { name: "Register runtime" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Add member" })).toHaveCount(0);
   for (const width of [390, 1024, 1586]) {
     await page.setViewportSize({ width, height: 844 });
     for (const path of ["/", "/plan?recipe=ct.demo.classical", "/experiments", "/admin"]) {

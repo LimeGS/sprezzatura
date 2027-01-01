@@ -8,7 +8,7 @@ import io
 import json
 import os
 import tarfile
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from PIL import Image
@@ -318,7 +318,7 @@ def test_storage_roots_reservations_pins_and_retention_lifecycle(client, headers
     assert rel.status_code == 200 and rel.json()["state"] == "RELEASED"
 
     # Age pinned_run, old_run, and empty_old_run beyond grace window (keep recent_run inside grace window)
-    old_ts = datetime.now(timezone.utc) - timedelta(days=45)
+    old_ts = datetime.now(UTC) - timedelta(days=45)
     with SessionLocal() as session:
         for rid in (pinned_run["id"], old_run["id"], empty_old_run["id"]):
             row = session.get(Run, rid)

@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -111,7 +111,7 @@ def main(argv: list[str] | None = None) -> int:
     data_root = Path(args.data_root).expanduser().resolve()
     if not data_root.is_dir():
         raise SystemExit(f"data root not found: {data_root}")
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     output = Path(args.output) if args.output else ROOT / "backups" / f"studio-{stamp}.tar.gz"
     if output.resolve().is_relative_to(data_root) or os.path.lexists(output):
         raise SystemExit("choose a new backup path outside the data root")

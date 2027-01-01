@@ -4,16 +4,23 @@ from __future__ import annotations
 
 import ctypes as ct
 import hashlib
+import ipaddress
 import json
 import math
 import os
 import re
+import socket
 import tempfile
 import weakref
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.parse import urlsplit
-from urllib.request import urlopen
+from urllib.parse import unquote, urljoin, urlsplit
+from urllib.request import (
+    HTTPDefaultErrorHandler,
+    HTTPHandler,
+    HTTPSHandler,
+    OpenerDirector,
+)
 
 from . import workflow
 
@@ -27,6 +34,8 @@ _VESUVIUS_HTTPS_PREFIX = "https://vesuvius-challenge-open-data.s3.amazonaws.com/
 _HF_HTTPS_PREFIX = "https://huggingface.co/datasets/"
 _SAFE_SEG_RE = re.compile(r"^[A-Za-z0-9._-]{1,255}$")
 _LOOPBACK_HTTP_RE = re.compile(r"^http://127\.0\.0\.1:([1-9][0-9]{0,4})(?:/(.*))?$")
+_MAX_REDIRECTS = 5
+_REDIRECT_CODES = frozenset({301, 302, 303, 307, 308})
 
 
 def _validate_safe_path(path: str, label: str) -> None:
@@ -41,8 +50,13 @@ def _validate_safe_path(path: str, label: str) -> None:
 
 def _validate_remote_url(source: str) -> str:
     raw = source.rstrip("/")
-    if any(c in raw for c in "?#@ \t\r\n"):
-        raise ValueError("remote Zarr URL must not contain credentials, query, or fragment")
+    if any(
+        c in "?#@" or c.isspace() or ord(c) < 32 or ord(c) == 127
+        for c in raw
+    ):
+        raise ValueError(
+            "remote Zarr URL must not contain credentials, query, fragment, or control characters"
+        )
     if raw.startswith(_VESUVIUS_S3_PREFIX):
         tail = raw[len(_VESUVIUS_S3_PREFIX) :]
         if not tail:
@@ -78,6 +92,92 @@ def _validate_remote_url(source: str) -> str:
     raise ValueError(
         "remote Zarr URL must target Vesuvius S3 or HuggingFace datasets /resolve/"
     )
+
+
+def _resolve_public_host(host: str, port: int = 443) -> None:
+    try:
+        addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except socket.gaierror:
+        raise ValueError("remote Zarr host is unavailable") from None
+    if not addresses or any(
+        not ipaddress.ip_address(row[4][0].split("%", 1)[0]).is_global
+        for row in addresses
+    ):
+        raise ValueError("private remote Zarr network destination")
+
+
+def _validate_fetch_url(
+    url: str, *, is_redirect: bool = False, allow_loopback: bool = False
+) -> bool:
+    if any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in url):
+        raise ValueError("unsafe remote Zarr URL")
+    if allow_loopback and not is_redirect:
+        m = _LOOPBACK_HTTP_RE.fullmatch(url)
+        if m:
+            port = int(m.group(1))
+            if 1 <= port <= 65535:
+                _validate_safe_path(m.group(2) or "", "remote Zarr URL")
+                return True
+    p = urlsplit(url)
+    path = unquote(p.path, errors="strict") if is_redirect else p.path
+    host = p.hostname or ""
+    if (
+        p.scheme != "https"
+        or not host
+        or p.username is not None
+        or p.password is not None
+        or p.port not in (None, 443)
+        or p.fragment
+        or (p.query and not is_redirect)
+        or "%" in path
+        or "\\" in path
+        or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in path)
+        or any(part in (".", "..") for part in path.split("/"))
+    ):
+        raise ValueError("unsafe remote Zarr URL")
+    _resolve_public_host(host, 443)
+    return False
+
+
+def _build_remote_opener(*, allow_http: bool = False) -> OpenerDirector:
+    opener = OpenerDirector()
+    opener.add_handler(HTTPSHandler())
+    if allow_http:
+        opener.add_handler(HTTPHandler())
+    opener.add_handler(HTTPDefaultErrorHandler())
+    return opener
+
+
+def _open_remote_url(url: str, *, timeout: float = 30.0):
+    allow_loopback = os.environ.get("WF_TEST_ALLOW_LOOPBACK_HTTP") == "1"
+    current = url
+    for hop in range(_MAX_REDIRECTS + 1):
+        is_loopback = _validate_fetch_url(
+            current, is_redirect=(hop > 0), allow_loopback=allow_loopback
+        )
+        opener = _build_remote_opener(allow_http=is_loopback)
+        try:
+            response = opener.open(current, timeout=timeout)
+        except HTTPError as exc:
+            if exc.code in _REDIRECT_CODES:
+                location = exc.headers.get("Location") if exc.headers else None
+                exc.close()
+                if not location:
+                    raise ValueError("remote Zarr redirect has no destination") from None
+                current = urljoin(current, location)
+                continue
+            raise
+        status = getattr(response, "status", None)
+        if status in _REDIRECT_CODES:
+            headers = getattr(response, "headers", None)
+            location = headers.get("Location") if headers else None
+            response.close()
+            if not location:
+                raise ValueError("remote Zarr redirect has no destination")
+            current = urljoin(current, location)
+            continue
+        return response
+    raise ValueError("remote Zarr redirect limit exceeded")
 
 
 def _zarr_v3_dtype(np, name: str):
@@ -400,7 +500,7 @@ class Volume:
             path.parent.mkdir(parents=True, exist_ok=True)
             limit = 1 << 20
             with (
-                urlopen(self.source + "/" + name, timeout=30) as response,
+                _open_remote_url(self.source + "/" + name, timeout=30) as response,
                 tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as dst,
             ):
                 tmp = Path(dst.name)

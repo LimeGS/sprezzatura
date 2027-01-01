@@ -1,16 +1,21 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiUrl, downloadBoundFile, sessionHeaders, studioFetch } from "../api/client";
+import { Loader2 } from "lucide-react";
+import { apiUrl, downloadBoundFile, sessionHeaders, studioFetch, type DownloadStage } from "../api/client";
 import { MeshCanvas } from "../mesh/MeshCanvas";
 import type { MeshGeometry, MeshModel, ViewMode } from "../mesh/geometry";
 import { admitTexture, readBounded } from "../mesh/geometry";
+import type { MeshLoadProgress, MeshWorkerMessage } from "../mesh/mesh.worker";
 import { useSearchParam } from "../router";
 import { Badge, Button, Empty, ErrorNotice, Field, Loading, PageHeader, Panel, Select, useProject } from "../ui";
 import {
   collectModeReasons,
+  formatDownloadBusyLabel,
+  formatTransferReadout,
   mergeAvailableModels,
   mergeAvailableRuns,
   normalizeLinkedMeshPath,
+  progressPercent,
   refreshViewerQueries,
   resolveActiveModel,
   resolveActiveRunId,
@@ -223,26 +228,87 @@ export function ModelView({
   const [errorSource, setErrorSource] = useState<"texture" | "download" | null>(null);
   const [loadError, setLoadError] = useState<unknown>(null);
   const [graphicsError, setGraphicsError] = useState<unknown>(null);
+  const [contextLost, setContextLost] = useState(false);
   const [geometryAttempt, setGeometryAttempt] = useState(0);
   const [textureAttempt, setTextureAttempt] = useState(0);
   const [canvasGeneration, setCanvasGeneration] = useState(0);
+  const [meshProgress, setMeshProgress] = useState<MeshLoadProgress | null>(null);
   const [bitmap, setBitmap] = useState<ImageBitmap>(),
     [loadingTexture, setLoadingTexture] = useState(false);
+  const [textureProgress, setTextureProgress] = useState<{
+    phase: "downloading" | "decoding";
+    loaded: number;
+    total: number | null;
+  } | null>(null);
+  const [downloadStage, setDownloadStage] = useState<DownloadStage | null>(null);
+  const downloadingRef = useRef(false);
+  const stallTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const path = { project_id: projectId, run_id: runId, model_id: model.id };
   const geometryUrl = nativeUrl ?? apiUrl(componentOperation, { path: { ...path, part: "geometry" } });
   const textureUrl = apiUrl(componentOperation, { path: { ...path, part: "texture" } });
+
+  const clearStallTimer = useCallback(() => {
+    if (stallTimerRef.current !== null) {
+      clearTimeout(stallTimerRef.current);
+      stallTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => clearStallTimer(), [clearStallTimer]);
+
+  const handleContextStateChange = useCallback(
+    (state: "lost" | "restored") => {
+      clearStallTimer();
+      if (state === "lost") {
+        setContextLost(true);
+        stallTimerRef.current = setTimeout(() => {
+          stallTimerRef.current = null;
+          setGraphicsError(
+            new Error(
+              "Graphics context did not restore automatically. Reload the viewer; original downloads remain available.",
+            ),
+          );
+        }, 6000);
+      } else {
+        setContextLost(false);
+        setGraphicsError(null);
+      }
+    },
+    [clearStallTimer],
+  );
+
+  const reloadViewer = useCallback(() => {
+    clearStallTimer();
+    setContextLost(false);
+    setGraphicsError(null);
+    setCanvasGeneration((n) => n + 1);
+  }, [clearStallTimer]);
+
   useEffect(() => {
     setGeometry(null);
     setLoadError(null);
+    setMeshProgress(null);
     if (!model.modes["3d"].available) return;
+    setMeshProgress({ phase: "downloading", loaded: 0, total: model.bytes > 0 ? model.bytes : null });
     const worker = new Worker(new URL("../mesh/mesh.worker.ts", import.meta.url), { type: "module" });
-    worker.onmessage = (event) => {
-      if (event.data.error) setLoadError(new Error(event.data.error));
-      else setGeometry(event.data.geometry);
+    worker.onmessage = (event: MessageEvent<MeshWorkerMessage>) => {
+      const payload = event.data;
+      if (payload.type === "progress") {
+        setMeshProgress({ phase: payload.phase, loaded: payload.loaded, total: payload.total });
+        return;
+      }
+      if ("error" in payload && payload.error) {
+        setLoadError(new Error(payload.error));
+        setMeshProgress(null);
+      } else if ("geometry" in payload) {
+        setGeometry(payload.geometry);
+        setMeshProgress(null);
+      }
       worker.terminate();
     };
     worker.onerror = () => {
       setLoadError(new Error("Mesh worker failed. Original download remains available."));
+      setMeshProgress(null);
       worker.terminate();
     };
     worker.postMessage({ url: geometryUrl, headers: sessionHeaders(), model });
@@ -251,14 +317,17 @@ export function ModelView({
       worker.terminate();
     };
   }, [geometryUrl, model, geometryAttempt]);
+
   const ct = mode.endsWith("-ct");
   useEffect(() => {
     setBitmap(undefined);
     setLoadingTexture(false);
+    setTextureProgress(null);
     if (!ct || !geometry) return;
     const controller = new AbortController();
     let image: ImageBitmap | undefined;
     setLoadingTexture(true);
+    setTextureProgress({ phase: "downloading", loaded: 0, total: null });
     setError(null);
     setErrorSource(null);
     void (async () => {
@@ -267,7 +336,14 @@ export function ModelView({
       const response = await studioFetch(textureUrl, { signal: controller.signal });
       if (!response.ok || response.headers.get("X-Studio-Mesh-Binding") !== model.binding)
         throw new Error("CT texture changed or is unavailable.");
-      const bytes = await readBounded(response, 80 << 20);
+      const bytes = await readBounded(response, 80 << 20, ({ loaded, total }) => {
+        if (!controller.signal.aborted) {
+          setTextureProgress({ phase: "downloading", loaded, total });
+        }
+      });
+      if (!controller.signal.aborted) {
+        setTextureProgress({ phase: "decoding", loaded: bytes.byteLength, total: bytes.byteLength });
+      }
       validatePngTextureHeader(bytes, model.texture.width, model.texture.height);
       image = await createImageBitmap(new Blob([bytes], { type: "image/png" }), {
         imageOrientation: "none",
@@ -280,11 +356,13 @@ export function ModelView({
       }
       setBitmap(image);
       setLoadingTexture(false);
+      setTextureProgress(null);
     })().catch((reason) => {
       if (!controller.signal.aborted) {
         setError(reason);
         setErrorSource("texture");
         setLoadingTexture(false);
+        setTextureProgress(null);
       }
     });
     return () => {
@@ -292,7 +370,15 @@ export function ModelView({
       image?.close();
     };
   }, [ct, textureUrl, model, geometry, textureAttempt]);
+
   const download = async () => {
+    if (downloadingRef.current) return;
+    downloadingRef.current = true;
+    setDownloadStage({
+      phase: "downloading",
+      loaded: 0,
+      total: nativeUrl ? null : model.bytes > 0 ? model.bytes : null,
+    });
     try {
       setError(null);
       setErrorSource(null);
@@ -302,41 +388,147 @@ export function ModelView({
         model.binding,
         Boolean(nativeUrl),
         nativeUrl ? undefined : model.bytes,
+        setDownloadStage,
       );
     } catch (reason) {
       setError(reason);
       setErrorSource("download");
+    } finally {
+      downloadingRef.current = false;
+      setDownloadStage(null);
     }
   };
+
+  const downloading = downloadStage !== null;
+  const meshPercent = meshProgress ? progressPercent(meshProgress.loaded, meshProgress.total) : null;
+  const meshReadout = meshProgress ? formatTransferReadout(meshProgress.loaded, meshProgress.total) : "";
+  const texturePercent = textureProgress ? progressPercent(textureProgress.loaded, textureProgress.total) : null;
+  const textureReadout = textureProgress ? formatTransferReadout(textureProgress.loaded, textureProgress.total) : "";
+
+  const stageOverlay = (
+    <>
+      {loadingTexture ? (
+        <div
+          role="status"
+          aria-live="polite"
+          data-texture-progress="true"
+          className="pointer-events-none absolute top-3.5 right-3.5 z-10 w-60 rounded-lg border border-zinc-700/60 bg-zinc-900/85 px-3 py-2.5 shadow-xl backdrop-blur-md"
+        >
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <span className="text-[11px] font-medium text-zinc-200">
+              {textureProgress?.phase === "decoding" ? "Decoding saved CT texture" : "Loading saved CT texture"}
+            </span>
+          </div>
+          <div
+            role="progressbar"
+            aria-label="Loading saved CT texture"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={texturePercent ?? undefined}
+            className="mb-1.5 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800"
+          >
+            <div
+              className={
+                texturePercent !== null
+                  ? "h-full rounded-full bg-amber-500 transition-[width] duration-150"
+                  : "h-full w-1/3 animate-pulse rounded-full bg-amber-500"
+              }
+              style={texturePercent !== null ? { width: `${texturePercent}%` } : undefined}
+            />
+          </div>
+          {textureReadout ? (
+            <div className="flex items-center justify-end">
+              <span className="text-[11px] text-zinc-400 tabular-nums">{textureReadout}</span>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      {graphicsError || contextLost ? (
+        <div
+          data-recovery-overlay="true"
+          className="absolute inset-0 z-20 flex items-center justify-center bg-black/75 p-6 backdrop-blur-sm"
+        >
+          <div className="w-full max-w-md">
+            {graphicsError ? (
+              <div
+                role="alert"
+                className="space-y-3 rounded-lg border border-rose-500/30 bg-zinc-950/90 p-5 text-sm shadow-xl"
+              >
+                <p className="font-semibold text-rose-200">3D viewer graphics unavailable</p>
+                <p className="text-xs leading-relaxed text-zinc-300">
+                  {graphicsError instanceof Error ? graphicsError.message : String(graphicsError)}
+                </p>
+                <Button
+                  size="sm"
+                  variant="subtle"
+                  className="border-rose-500/30 bg-transparent text-rose-200 hover:bg-rose-500/10 hover:text-rose-100"
+                  onClick={reloadViewer}
+                >
+                  Reload viewer
+                </Button>
+              </div>
+            ) : (
+              <div
+                role="status"
+                aria-live="polite"
+                className="space-y-3 rounded-lg border border-amber-500/30 bg-zinc-950/90 p-5 text-sm shadow-xl"
+              >
+                <div className="flex items-center gap-2.5 text-amber-200">
+                  <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden="true" />
+                  <p className="font-semibold">Restoring graphics context…</p>
+                </div>
+                <p className="text-xs leading-relaxed text-zinc-300">
+                  WebGL context was interrupted. Rebuilding buffers and textures while preserving your camera view.
+                </p>
+                <Button size="sm" variant="subtle" onClick={reloadViewer}>
+                  Reload viewer
+                </Button>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : null}
+    </>
+  );
+
   return (
     <div className="space-y-4">
-      <div role="group" aria-label="Mesh display mode" className="flex flex-wrap gap-2">
-        {(Object.keys(names) as ViewMode[]).map((value) => (
-          <Button
-            key={value}
-            size="sm"
-            variant={mode === value ? "primary" : "subtle"}
-            aria-pressed={mode === value}
-            disabled={!model.modes[value].available}
-            title={model.modes[value].reason ?? undefined}
-            onClick={() => {
-              setError(null);
-              setErrorSource(null);
-              setMode(value);
-            }}
-          >
-            {names[value]}
-          </Button>
-        ))}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div role="group" aria-label="Mesh display mode" className="flex flex-wrap gap-2">
+          {(Object.keys(names) as ViewMode[]).map((value) => (
+            <Button
+              key={value}
+              size="sm"
+              variant={mode === value ? "primary" : "subtle"}
+              aria-pressed={mode === value}
+              disabled={!model.modes[value].available}
+              title={model.modes[value].reason ?? undefined}
+              onClick={() => {
+                setError(null);
+                setErrorSource(null);
+                setMode(value);
+              }}
+            >
+              {names[value]}
+            </Button>
+          ))}
+        </div>
+        <Button
+          size="sm"
+          variant="subtle"
+          disabled={downloading}
+          aria-busy={downloading || undefined}
+          onClick={() => void download()}
+        >
+          {downloading ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : null}
+          {downloadStage ? formatDownloadBusyLabel(downloadStage) : "Download original"}
+        </Button>
       </div>
       {collectModeReasons(model).map((reason) => (
         <p key={reason} className="text-sm text-muted-foreground">
           {reason}
         </p>
       ))}
-      <Button size="sm" onClick={() => void download()}>
-        Download original
-      </Button>
       {model.notice ? <p className="text-xs text-muted-foreground">{model.notice}</p> : null}
       {error ? (
         <ErrorNotice
@@ -352,36 +544,69 @@ export function ModelView({
           }
         />
       ) : null}
-      {loadError ? <ErrorNotice error={loadError} onRetry={() => setGeometryAttempt((n) => n + 1)} /> : null}
-      {graphicsError ? (
-        <ErrorNotice
-          error={graphicsError}
-          retryLabel="Reload viewer"
-          onRetry={() => {
-            setGraphicsError(null);
-            setCanvasGeneration((n) => n + 1);
-          }}
-        />
-      ) : null}
-      {!geometry && model.modes["3d"].available && !loadError ? <Loading label="Loading full mesh" /> : null}
-      {loadingTexture ? <Loading label="Loading saved CT texture" /> : null}
       {geometry ? (
         <>
-          {!graphicsError ? (
-            <MeshCanvas
-              key={canvasGeneration}
-              geometry={geometry}
-              mode={mode}
-              texture={bitmap}
-              onError={setGraphicsError}
-            />
-          ) : null}
-          <Badge>{geometry.indices.length / 3} faces</Badge>
+          <MeshCanvas
+            key={canvasGeneration}
+            geometry={geometry}
+            mode={mode}
+            texture={bitmap}
+            onError={setGraphicsError}
+            onContextStateChange={handleContextStateChange}
+            overlay={stageOverlay}
+            footerExtra={<Badge>{(geometry.indices.length / 3).toLocaleString()} faces</Badge>}
+          />
           <p className="text-xs text-muted-foreground">
-            {!graphicsError ? "All admitted faces shown. " : ""}CT is saved texture, not ink or physical validation;
-            unsupported pixels are neutral grey.
+            {!graphicsError && !contextLost ? "All admitted faces shown. " : ""}CT is saved texture, not ink or physical
+            validation; unsupported pixels are neutral grey.
           </p>
         </>
+      ) : model.modes["3d"].available ? (
+        <div
+          data-mesh-stage="true"
+          className="relative flex h-[60vh] min-h-80 w-full items-center justify-center overflow-hidden rounded-xl border border-border/80 bg-[#070709] p-6"
+        >
+          {loadError ? (
+            <div className="w-full max-w-md">
+              <ErrorNotice error={loadError} onRetry={() => setGeometryAttempt((n) => n + 1)} />
+            </div>
+          ) : (
+            <div
+              role="status"
+              aria-live="polite"
+              data-mesh-progress="true"
+              className="w-full max-w-sm space-y-2.5 rounded-lg border border-zinc-800 bg-zinc-900/85 p-4 shadow-xl"
+            >
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-medium text-zinc-100">Loading full mesh</span>
+                <span className="text-zinc-400">
+                  {meshProgress?.phase === "parsing" ? "Parsing geometry…" : "Downloading…"}
+                </span>
+              </div>
+              <div
+                role="progressbar"
+                aria-label="Loading full mesh"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={meshPercent ?? undefined}
+                className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-800"
+              >
+                <div
+                  className={
+                    meshPercent !== null
+                      ? "h-full rounded-full bg-amber-500 transition-[width] duration-150"
+                      : "h-full w-1/3 animate-pulse rounded-full bg-amber-500"
+                  }
+                  style={meshPercent !== null ? { width: `${meshPercent}%` } : undefined}
+                />
+              </div>
+              <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-400 tabular-nums">
+                <span>{meshReadout || "Preparing stream…"}</span>
+                <span>{meshPercent !== null ? `${meshPercent}%` : ""}</span>
+              </div>
+            </div>
+          )}
+        </div>
       ) : null}
     </div>
   );

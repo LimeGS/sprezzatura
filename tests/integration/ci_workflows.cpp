@@ -162,7 +162,7 @@ void job(const std::string& wf, const std::string& name, const Json& config) {
         includes(commands, {
             "uv==0.13.13",
             "uv sync --frozen --extra test --extra dev",
-            "--target sprezzatura",
+            "--target sprezzatura sprezzatura-mesh wf_solver",
             "make -C studio client-check env-docs-check",
             "STUDIO_TEST_ENGINE=",
             "pytest -q --tb=short",

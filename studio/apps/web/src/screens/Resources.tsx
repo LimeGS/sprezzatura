@@ -28,6 +28,7 @@ import {
   formatDate,
   pretty,
   stateTone,
+  useConfirm,
   useFieldControl,
   useProject,
   useStudioView,
@@ -98,6 +99,7 @@ const ASSET_TABS = [
 
 export function ResourcesScreen() {
   const { project, role } = useProject();
+  const confirm = useConfirm();
   const simple = useStudioView() === "simple";
   const native = isNativeEngine();
   const client = useQueryClient();
@@ -1070,12 +1072,14 @@ export function ResourcesScreen() {
                     size="sm"
                     variant="danger"
                     disabled={archive.isPending}
-                    onClick={() => {
-                      if (
-                        window.confirm(
-                          `Archive ${detail.data?.name}? The payload remains on disk; the resource stops being available.`,
-                        )
-                      ) {
+                    onClick={async () => {
+                      const ok = await confirm({
+                        title: "Archive resource?",
+                        description: `Archive "${detail.data?.name ?? "this resource"}"? The payload remains on disk, but the resource will no longer be available for new runs.`,
+                        confirmLabel: "Archive",
+                        tone: "danger",
+                      });
+                      if (ok) {
                         archive.mutate(selected);
                       }
                     }}

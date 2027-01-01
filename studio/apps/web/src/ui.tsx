@@ -26,6 +26,16 @@ import { Textarea as ShadcnTextarea } from "./components/ui/textarea";
 import { NativeSelect } from "./components/ui/native-select";
 import { Card, CardContent, CardHeader, CardTitle } from "./components/ui/card";
 import { Badge as ShadcnBadge } from "./components/ui/badge";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "./components/ui/alert-dialog";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "./components/ui/sheet";
 import { ToggleGroup, ToggleGroupItem } from "./components/ui/toggle-group";
 import {
@@ -46,6 +56,7 @@ import {
   AlertCircle,
   Copy,
   Check,
+  TriangleAlert,
 } from "lucide-react";
 
 export type Tone = "good" | "warn" | "bad" | "info" | "neutral";
@@ -558,6 +569,135 @@ export function formatDate(value: string | null | undefined): string {
 
 export function pretty(value: unknown): string {
   return JSON.stringify(value, null, 2);
+}
+
+/* ------------------------------------------------------------------ confirm */
+
+export type ConfirmTone = "danger" | "default";
+
+export interface ConfirmOptions {
+  title: string;
+  description: ReactNode;
+  details?: ReactNode;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  tone?: ConfirmTone;
+}
+
+type ConfirmFn = (options: ConfirmOptions) => Promise<boolean>;
+
+interface PendingConfirm {
+  options: ConfirmOptions;
+  resolve: (confirmed: boolean) => void;
+}
+
+const ConfirmContext = createContext<ConfirmFn | null>(null);
+
+const fallbackConfirm: ConfirmFn = async () => false;
+
+export function ConfirmDialogProvider({ children }: { children: ReactNode }) {
+  const [active, setActive] = useState<PendingConfirm | null>(null);
+  const activeRef = useRef<PendingConfirm | null>(null);
+  const queueRef = useRef<PendingConfirm[]>([]);
+  const cancelRef = useRef<HTMLButtonElement | null>(null);
+
+  const advance = useCallback(() => {
+    const next = queueRef.current.shift() ?? null;
+    activeRef.current = next;
+    setActive(next);
+  }, []);
+
+  const settle = useCallback(
+    (confirmed: boolean) => {
+      const current = activeRef.current;
+      if (!current) return;
+      activeRef.current = null;
+      current.resolve(confirmed);
+      advance();
+    },
+    [advance],
+  );
+
+  const confirm = useCallback<ConfirmFn>((options) => {
+    return new Promise<boolean>((resolve) => {
+      const entry: PendingConfirm = { options, resolve };
+      if (!activeRef.current) {
+        activeRef.current = entry;
+        setActive(entry);
+      } else {
+        queueRef.current.push(entry);
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (activeRef.current) {
+        activeRef.current.resolve(false);
+        activeRef.current = null;
+      }
+      while (queueRef.current.length) {
+        queueRef.current.shift()?.resolve(false);
+      }
+    };
+  }, []);
+
+  const tone = active?.options.tone ?? "default";
+
+  return (
+    <ConfirmContext.Provider value={confirm}>
+      {children}
+      <AlertDialog
+        open={Boolean(active)}
+        onOpenChange={(open) => {
+          if (!open) settle(false);
+        }}
+      >
+        {active ? (
+          <AlertDialogContent
+            onOpenAutoFocus={(event) => {
+              event.preventDefault();
+              cancelRef.current?.focus();
+            }}
+          >
+            <AlertDialogHeader>
+              <div className="flex items-center gap-2.5">
+                {tone === "danger" ? (
+                  <TriangleAlert className="size-5 shrink-0 text-amber-400" aria-hidden="true" />
+                ) : null}
+                <AlertDialogTitle>{active.options.title}</AlertDialogTitle>
+              </div>
+              <AlertDialogDescription>{active.options.description}</AlertDialogDescription>
+            </AlertDialogHeader>
+            {active.options.details ? <div>{active.options.details}</div> : null}
+            <AlertDialogFooter>
+              <AlertDialogCancel
+                ref={cancelRef}
+                className="border-[#343636] bg-transparent text-stone-200 hover:bg-secondary/70"
+                onClick={() => settle(false)}
+              >
+                {active.options.cancelLabel ?? "Cancel"}
+              </AlertDialogCancel>
+              <AlertDialogAction
+                className={
+                  tone === "danger"
+                    ? "bg-red-600 text-white hover:bg-red-500 focus-visible:ring-red-500/60"
+                    : "bg-primary text-primary-foreground hover:bg-primary/90"
+                }
+                onClick={() => settle(true)}
+              >
+                {active.options.confirmLabel ?? "Confirm"}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        ) : null}
+      </AlertDialog>
+    </ConfirmContext.Provider>
+  );
+}
+
+export function useConfirm(): ConfirmFn {
+  return useContext(ConfirmContext) ?? fallbackConfirm;
 }
 
 /* ------------------------------------------------------------------ project */

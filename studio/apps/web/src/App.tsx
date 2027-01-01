@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { EngineScreen } from "./screens/Engine";
 import { NativeRunsScreen } from "./screens/NativeRuns";
-import { ProjectProvider, Shell, Empty, ErrorNotice, useStudioView, useProject } from "./ui";
+import { ConfirmDialogProvider, ProjectProvider, Shell, Empty, ErrorNotice, useStudioView, useProject } from "./ui";
 import { isNativeEngine, matchRoute, NATIVE_REDIRECT_SCREENS, replaceRoute, useLocation } from "./router";
 import { SimpleScreen } from "./screens/Simple";
 import { CatalogScreen } from "./screens/Catalog";
@@ -19,11 +19,13 @@ import { MeshFlattenerScreen } from "./screens/MeshFlattener";
 
 export function App() {
   return (
-    <ProjectProvider>
-      <Shell>
-        <ScreenBoundary />
-      </Shell>
-    </ProjectProvider>
+    <ConfirmDialogProvider>
+      <ProjectProvider>
+        <Shell>
+          <ScreenBoundary />
+        </Shell>
+      </ProjectProvider>
+    </ConfirmDialogProvider>
   );
 }
 

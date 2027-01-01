@@ -854,49 +854,47 @@ export function AdminScreen() {
           {audit.isPending ? <Loading /> : null}
           {audit.error ? <ErrorNotice error={audit.error} /> : null}
           {audit.data ? (
-            <div className="max-h-96 overflow-y-auto">
-              <Table aria-label="Audit events">
-                <TableHeader className="sticky top-0 bg-card">
+            <Table aria-label="Audit events" stickyHeader containerClassName="max-h-96 overflow-auto">
+              <TableHeader className="sticky top-0 z-10 bg-card">
+                <TableRow>
+                  <TableHead>#</TableHead>
+                  <TableHead>Action</TableHead>
+                  <TableHead>Object</TableHead>
+                  <TableHead>Actor</TableHead>
+                  <TableHead>Detail</TableHead>
+                  <TableHead>When</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {audit.data.events.length === 0 ? (
                   <TableRow>
-                    <TableHead>#</TableHead>
-                    <TableHead>Action</TableHead>
-                    <TableHead>Object</TableHead>
-                    <TableHead>Actor</TableHead>
-                    <TableHead>Detail</TableHead>
-                    <TableHead>When</TableHead>
+                    <TableCell colSpan={6}>
+                      <Empty title="No audit events" />
+                    </TableCell>
                   </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {audit.data.events.length === 0 ? (
-                    <TableRow>
-                      <TableCell colSpan={6}>
-                        <Empty title="No audit events" />
-                      </TableCell>
-                    </TableRow>
-                  ) : null}
-                  {audit.data.events.map((event) => (
-                    <TableRow key={event.id} className="align-top">
-                      <TableCell className="font-mono text-xs text-muted-foreground">{event.id}</TableCell>
-                      <TableCell className="text-stone-200">{event.action}</TableCell>
-                      <TableCell className="font-mono text-xs text-muted-foreground">
-                        {event.object_type}
-                        {event.object_id ? ` · ${event.object_id.slice(0, 8)}` : ""}
-                      </TableCell>
-                      <TableCell className="text-muted-foreground">{event.actor}</TableCell>
-                      <TableCell className="max-w-72">
-                        <details>
-                          <summary className="cursor-pointer text-sm text-stone-300">detail</summary>
-                          <pre className="mt-3 overflow-auto font-mono text-xs text-muted-foreground">
-                            {pretty(event.detail)}
-                          </pre>
-                        </details>
-                      </TableCell>
-                      <TableCell className="text-muted-foreground">{formatDate(event.created_at)}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
+                ) : null}
+                {audit.data.events.map((event) => (
+                  <TableRow key={event.id} className="align-top">
+                    <TableCell className="font-mono text-xs text-muted-foreground">{event.id}</TableCell>
+                    <TableCell className="text-stone-200">{event.action}</TableCell>
+                    <TableCell className="font-mono text-xs text-muted-foreground">
+                      {event.object_type}
+                      {event.object_id ? ` · ${event.object_id.slice(0, 8)}` : ""}
+                    </TableCell>
+                    <TableCell className="text-muted-foreground">{event.actor}</TableCell>
+                    <TableCell className="max-w-72">
+                      <details>
+                        <summary className="cursor-pointer text-sm text-stone-300">detail</summary>
+                        <pre className="mt-3 overflow-auto font-mono text-xs text-muted-foreground">
+                          {pretty(event.detail)}
+                        </pre>
+                      </details>
+                    </TableCell>
+                    <TableCell className="text-muted-foreground">{formatDate(event.created_at)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
           ) : null}
         </Panel>
       ) : null}

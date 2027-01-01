@@ -49,7 +49,7 @@ function Step({
     <section
       id={id}
       aria-labelledby={`${id}-title`}
-      className="scroll-mt-4 rounded-xl border border-border bg-card/60 p-5"
+      className="scroll-mt-[var(--scroll-offset-top)] rounded-xl border border-border bg-card/60 p-5"
     >
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <span
@@ -1133,7 +1133,7 @@ export function SimpleScreen() {
           ) : null}
         </div>
 
-        <div className="space-y-4 xl:sticky xl:top-4">
+        <div className="space-y-4 xl:sticky xl:top-[var(--scroll-offset-top)]">
           <nav aria-label="Steps" className="rounded-xl border border-border bg-card/60 p-4">
             <p className="mb-2 text-sm font-semibold">Steps</p>
             <ol className="space-y-1 text-sm">

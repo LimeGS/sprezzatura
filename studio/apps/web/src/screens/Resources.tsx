@@ -678,89 +678,91 @@ export function ResourcesScreen() {
           {resources.isPending ? <Loading /> : null}
           {resources.error ? <ErrorNotice error={resources.error} onRetry={() => void resources.refetch()} /> : null}
           {visible.length ? (
-            <div className={simple ? "overflow-x-auto" : "max-h-[28rem] overflow-auto"}>
-              <Table aria-label={simple ? "Assets" : "Resources"}>
-                <TableHeader className="sticky top-0 bg-card">
-                  <TableRow>
-                    <TableHead className="py-3 text-stone-300">Name</TableHead>
-                    <TableHead className="py-3 text-stone-300">{simple ? "Component" : "Kind"}</TableHead>
-                    <TableHead className="py-3 text-stone-300">Source</TableHead>
-                    <TableHead className="py-3 text-stone-300">Status</TableHead>
-                    <TableHead className="py-3 text-stone-300">Revision</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {visible.map((resource) => {
-                    const Icon = COMPONENT_ICONS[componentKind(resource) as keyof typeof COMPONENT_ICONS] ?? Box;
-                    return (
-                      <TableRow
-                        key={resource.id}
-                        onClick={() => {
-                          setSelected(resource.id);
-                          setVerifyResult(null);
-                          setDetailError(null);
-                        }}
-                        className={`cursor-pointer ${selected === resource.id ? "bg-secondary" : ""}`}
-                      >
-                        <TableCell className="py-3 pr-4 whitespace-normal">
-                          <div className="flex items-center gap-5">
-                            <Icon className="size-6 shrink-0 text-stone-300" strokeWidth={1.5} aria-hidden="true" />
-                            <div>
-                              <button
-                                type="button"
-                                aria-expanded={selected === resource.id}
-                                aria-controls={selected === resource.id ? "resource-detail" : undefined}
-                                className="rounded text-left text-stone-200 underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-amber-300"
-                              >
-                                {resource.name}
-                              </button>
-                              <div className="mt-1 font-mono text-[11px] text-muted-foreground">
-                                {resource.id.slice(0, 8)}
-                              </div>
+            <Table
+              aria-label={simple ? "Assets" : "Resources"}
+              stickyHeader={!simple}
+              containerClassName={simple ? undefined : "max-h-[28rem] overflow-auto"}
+            >
+              <TableHeader className={simple ? undefined : "sticky top-0 z-10 bg-card"}>
+                <TableRow>
+                  <TableHead className="py-3 text-stone-300">Name</TableHead>
+                  <TableHead className="py-3 text-stone-300">{simple ? "Component" : "Kind"}</TableHead>
+                  <TableHead className="py-3 text-stone-300">Source</TableHead>
+                  <TableHead className="py-3 text-stone-300">Status</TableHead>
+                  <TableHead className="py-3 text-stone-300">Revision</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {visible.map((resource) => {
+                  const Icon = COMPONENT_ICONS[componentKind(resource) as keyof typeof COMPONENT_ICONS] ?? Box;
+                  return (
+                    <TableRow
+                      key={resource.id}
+                      onClick={() => {
+                        setSelected(resource.id);
+                        setVerifyResult(null);
+                        setDetailError(null);
+                      }}
+                      className={`cursor-pointer ${selected === resource.id ? "bg-secondary" : ""}`}
+                    >
+                      <TableCell className="py-3 pr-4 whitespace-normal">
+                        <div className="flex items-center gap-5">
+                          <Icon className="size-6 shrink-0 text-stone-300" strokeWidth={1.5} aria-hidden="true" />
+                          <div>
+                            <button
+                              type="button"
+                              aria-expanded={selected === resource.id}
+                              aria-controls={selected === resource.id ? "resource-detail" : undefined}
+                              className="rounded text-left text-stone-200 underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-amber-300"
+                            >
+                              {resource.name}
+                            </button>
+                            <div className="mt-1 font-mono text-[11px] text-muted-foreground">
+                              {resource.id.slice(0, 8)}
                             </div>
                           </div>
-                        </TableCell>
-                        <TableCell className="py-3 pr-4 text-sm text-stone-300">
-                          {simple ? (KIND_LABELS[componentKind(resource)] ?? "Other") : resource.kind}
-                        </TableCell>
-                        <TableCell className="max-w-xs py-3 pr-4 whitespace-normal text-sm text-stone-300">
-                          <span>
-                            {
-                              { local: "Local", remote: "Remote", mixed: "Local + remote", unknown: "Unknown" }[
-                                resource.source?.kind ?? "unknown"
-                              ]
-                            }
-                          </span>
-                          {resource.source?.uri ? (
-                            <code
-                              className="mt-1 block break-all text-xs text-muted-foreground"
-                              title={resource.source.uri}
-                            >
-                              {resource.source.uri}
-                            </code>
-                          ) : null}
-                        </TableCell>
-                        <TableCell className="py-3 pr-4">
-                          <Badge tone={stateTone(resource.status)} title={resource.status}>
-                            {simple && resource.status === "AVAILABLE" ? (
-                              <>
-                                <span className="size-1.5 rounded-full bg-teal-200" />
-                                Available
-                              </>
-                            ) : (
-                              resource.status
-                            )}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="py-3 text-sm text-stone-300">
-                          {resource.latest_revision_no ?? "—"}
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </div>
+                        </div>
+                      </TableCell>
+                      <TableCell className="py-3 pr-4 text-sm text-stone-300">
+                        {simple ? (KIND_LABELS[componentKind(resource)] ?? "Other") : resource.kind}
+                      </TableCell>
+                      <TableCell className="max-w-xs py-3 pr-4 whitespace-normal text-sm text-stone-300">
+                        <span>
+                          {
+                            { local: "Local", remote: "Remote", mixed: "Local + remote", unknown: "Unknown" }[
+                              resource.source?.kind ?? "unknown"
+                            ]
+                          }
+                        </span>
+                        {resource.source?.uri ? (
+                          <code
+                            className="mt-1 block break-all text-xs text-muted-foreground"
+                            title={resource.source.uri}
+                          >
+                            {resource.source.uri}
+                          </code>
+                        ) : null}
+                      </TableCell>
+                      <TableCell className="py-3 pr-4">
+                        <Badge tone={stateTone(resource.status)} title={resource.status}>
+                          {simple && resource.status === "AVAILABLE" ? (
+                            <>
+                              <span className="size-1.5 rounded-full bg-teal-200" />
+                              Available
+                            </>
+                          ) : (
+                            resource.status
+                          )}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="py-3 text-sm text-stone-300">
+                        {resource.latest_revision_no ?? "—"}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
           ) : registered.length || query ? (
             <Empty title="No matching assets">Try another kind or search.</Empty>
           ) : !resources.isPending && !resources.error ? (

@@ -520,7 +520,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </aside>
       ) : null}
       <div className="min-w-0 flex-1">
-        <header className="sticky top-0 z-20 flex h-14 items-center gap-4 border-b border-border/60 bg-background px-4 lg:px-6">
+        <header className="sticky top-0 z-20 flex h-[var(--shell-header-height)] items-center gap-4 border-b border-border/60 bg-background px-4 lg:px-6">
           <Button
             variant="ghost"
             size="sm"

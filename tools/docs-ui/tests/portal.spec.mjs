@@ -242,3 +242,187 @@ test('320px and 1024px reflow keeps navigation, TOC disclosure, notebook links, 
   await expect(page.locator('aside').getByRole('link', { name: 'Notebook setup' })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1024)
 })
+
+test('search dialog labeling, live regions, error alert and focus return', async ({ page }) => {
+  let releaseSearch
+  await page.route('**/assets/search.json', async (route) => {
+    await new Promise((resolve) => {
+      releaseSearch = resolve
+    })
+    await route.continue()
+  })
+  await page.goto('./')
+  const trigger = page.locator('header .find')
+  await trigger.click()
+  const dialog = page.getByRole('dialog', { name: 'Search documentation' })
+  await expect(dialog).toBeVisible()
+  const input = dialog.getByLabel('Search documentation')
+  await expect(input).toBeFocused()
+  await expect(input).toHaveAttribute('id', 'docs-search-input')
+  await expect(dialog.locator('label[for="docs-search-input"] button')).toHaveCount(0)
+  const status = dialog.getByRole('status')
+  await expect(status).toHaveAttribute('aria-live', 'polite')
+  await expect(status).toHaveText('Loading…')
+  releaseSearch()
+  await expect(dialog.getByRole('link').first()).toBeVisible()
+  await expect(status).toHaveText('')
+  await input.fill('xyznonexistentterm12345')
+  await expect(status).toHaveText('No matches. Try a different term.')
+  await dialog.getByRole('button', { name: 'Close search' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(trigger).toBeFocused()
+
+  // Escape also returns focus to the trigger that opened search.
+  await trigger.click()
+  await expect(dialog).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await expect(trigger).toBeFocused()
+})
+
+test('search dialog announces fetch failures with role=alert', async ({ page }) => {
+  await page.route('**/assets/search.json', (route) => route.abort())
+  await page.goto('./')
+  await page.locator('header .find').click()
+  const dialog = page.getByRole('dialog', { name: 'Search documentation' })
+  await expect(dialog.getByRole('alert')).toHaveText('Search is unavailable. Use the navigation.')
+})
+
+test('mobile navigation drawer traps focus, marks background inert and restores focus', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 820 })
+  await page.goto('./')
+  const menuBtn = page.locator('header .menubtn')
+  await expect(menuBtn).toHaveAttribute('aria-controls', 'navigation')
+  await expect(menuBtn).toHaveAttribute('aria-expanded', 'false')
+
+  // Open and verify dialog semantics, inert background, and Tab/Shift+Tab trapping.
+  await menuBtn.click()
+  const drawer = page.locator('.sidebar.open')
+  await expect(drawer).toHaveAttribute('role', 'dialog')
+  await expect(drawer).toHaveAttribute('aria-modal', 'true')
+  await expect(drawer).toHaveAttribute('aria-label', 'Navigation')
+  await expect(menuBtn).toHaveAttribute('aria-expanded', 'true')
+  await expect
+    .poll(() => page.evaluate(() => document.querySelector('.sidebar').contains(document.activeElement)))
+    .toBe(true)
+
+  const backgroundInert = await page.evaluate(() =>
+    ['header', 'main', 'aside'].map((sel) => {
+      const el = document.querySelector(sel)
+      return { sel, inert: el.inert, hidden: el.getAttribute('aria-hidden') }
+    }),
+  )
+  for (const item of backgroundInert) {
+    expect(item.inert).toBe(true)
+    expect(item.hidden).toBe('true')
+  }
+
+  // Shift+Tab from first focusable wraps to last inside drawer; Tab from last wraps to first.
+  await page.keyboard.press('Shift+Tab')
+  expect(
+    await page.evaluate(() => document.querySelector('.sidebar').contains(document.activeElement)),
+  ).toBe(true)
+  await page.keyboard.press('Tab')
+  expect(
+    await page.evaluate(() => document.querySelector('.sidebar').contains(document.activeElement)),
+  ).toBe(true)
+
+  // Close with Escape -> focus returns to .menubtn and background is no longer inert.
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.sidebar.open')).toHaveCount(0)
+  await expect(menuBtn).toBeFocused()
+  expect(await page.evaluate(() => document.querySelector('header').inert)).toBe(false)
+  expect(await page.evaluate(() => document.querySelector('main').inert)).toBe(false)
+
+  // Close via .mobilehead button -> focus returns to .menubtn.
+  await menuBtn.click()
+  await expect(drawer).toBeVisible()
+  await drawer.locator('.mobilehead button').click()
+  await expect(page.locator('.sidebar.open')).toHaveCount(0)
+  await expect(menuBtn).toBeFocused()
+
+  // Close via scrim click -> focus returns to .menubtn.
+  await menuBtn.click()
+  await expect(drawer).toBeVisible()
+  await page.locator('.scrim').click({ position: { x: 350, y: 400 } })
+  await expect(page.locator('.sidebar.open')).toHaveCount(0)
+  await expect(menuBtn).toBeFocused()
+
+  // Resizing wider than 840px while open releases inert automatically.
+  await menuBtn.click()
+  await expect(drawer).toBeVisible()
+  await page.setViewportSize({ width: 1270, height: 790 })
+  await expect(page.locator('.sidebar.open')).toHaveCount(0)
+  expect(await page.evaluate(() => document.querySelector('header').inert)).toBe(false)
+  expect(await page.evaluate(() => document.querySelector('main').inert)).toBe(false)
+  expect(await page.evaluate(() => document.querySelector('aside').inert)).toBe(false)
+})
+
+test('full-screen 3D viewer traps focus in place, exposes canvas role and restores focus', async ({ page }) => {
+  await page.goto('pipeline/flattening/')
+  const canvas = page.locator('.host[data-ready=true] canvas')
+  await expect(canvas).toBeVisible({ timeout: 10000 })
+  await expect(canvas).toHaveAttribute('role', 'application')
+
+  await page.evaluate(() => {
+    window.__viewerCanvas = document.querySelector('.host canvas')
+  })
+
+  const fullScreenBtn = page.getByRole('button', { name: 'Full screen' })
+  await fullScreenBtn.click()
+  const viewerDialog = page.locator('.viewer.large')
+  await expect(viewerDialog).toHaveAttribute('role', 'dialog')
+  await expect(viewerDialog).toHaveAttribute('aria-modal', 'true')
+  await expect(viewerDialog).toHaveAttribute('aria-label', 'Full-screen 3D viewer')
+
+  // Canvas stays mounted in place (same node, no WebGL context loss).
+  expect(
+    await page.evaluate(() => document.querySelector('.host canvas') === window.__viewerCanvas),
+  ).toBe(true)
+  expect(await page.evaluate(() => document.querySelector('header').inert)).toBe(true)
+
+  // Cycling Tab keeps focus inside .viewer.large.
+  for (let i = 0; i < 12; i++) {
+    await page.keyboard.press('Tab')
+    expect(
+      await page.evaluate(() => document.querySelector('.viewer.large').contains(document.activeElement)),
+    ).toBe(true)
+  }
+
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.viewer.large')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Full screen' })).toBeFocused()
+  expect(await page.evaluate(() => document.querySelector('header').inert)).toBe(false)
+  expect(
+    await page.evaluate(() => document.querySelector('.host canvas') === window.__viewerCanvas),
+  ).toBe(true)
+})
+
+test('copy buttons announce status via shared live region and expose updated labels', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__copied = []
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async (text) => {
+          window.__copied.push(text)
+        },
+      },
+    })
+  })
+  await page.goto('notebooks/real-ct/')
+  const announcer = page.locator('body > [role="status"][aria-live="polite"]')
+  await expect(announcer).toHaveCount(1)
+
+  const copyLink = page.locator('.copy')
+  await copyLink.click()
+  await expect(announcer).toHaveText('Link copied')
+  await expect(copyLink).toContainText('Copied')
+
+  const copyCode = page.locator('.copy-code').first()
+  await expect(copyCode).not.toHaveAttribute('aria-label')
+  await expect(copyCode).toHaveAccessibleName('Copy code')
+  await copyCode.click()
+  await expect(announcer).toHaveText('Code copied')
+  await expect(copyCode).toHaveAccessibleName('Copied code')
+})

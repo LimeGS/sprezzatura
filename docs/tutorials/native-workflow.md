@@ -17,10 +17,13 @@ value of `NOT_RUN` gives no GPU test result.
 
 ## Work with an existing field
 
-Use `sprezzatura COMMAND --config FILE --output DIR`. Select the command
-by the product you need. Each command has its own JSON input format.
-The functions in these headers take the same two paths and return JSON.
-For `recover_field`, also pass the SHA-256 digest of the calling binary.
+Most commands use `sprezzatura COMMAND --config FILE --output DIR`. Select the command
+by the product you need. Each `--config` command has its own JSON input format.
+`cut-handles`, `decimate-obj` and `build-pyramid` accept `--input` or `--component` with `--output DIR`, not `--config`.
+
+Most functions in these headers take the same two paths and return JSON.
+`prepare_handles`, `decimate_obj` and `recover_field` also accept an optional `collar`, a `factor`,
+or the SHA-256 digest of the calling binary.
 
 | Product | Command and instructions | C++ entry point |
 | --- | --- | --- |
@@ -31,19 +34,19 @@ For `recover_field`, also pass the SHA-256 digest of the calling binary.
 | Spiral geometry | [spiral-quality](../guides/surfaces/native-spiral-quality.md) | `wf/spiral_quality.hpp` · `wf::flow::spiral_quality` |
 | Surface, field and CT agreement | [audit-surface](../guides/surfaces/native-surface-audit.md) | `wf/surface_audit.hpp` · `wf::flow::audit_surface` |
 | Historical solver checkpoint | [recover-field](../guides/field/native-recovery.md) | `wf/recovery.hpp` · `wf::flow::recover_field` |
-| Disk chart | [prepare-chart](../guides/surfaces/native-disk.md) | `wf/disk.hpp` · `wf::flow::prepare_disk` |
+| Disk chart | [prepare-chart](../guides/surfaces/native-disk.md) | `wf/disk.hpp` · `wf::flow::prepare_chart` |
 | Chart recovery | [recover-chart](../guides/surfaces/native-chart-recovery.md) | `wf/chart_checkpoint.hpp` · `wf::flow::import_checkpoint` |
 | Tile recovery | [recover-tiles](../guides/surfaces/native-chart-recovery.md) | `wf/chart_checkpoint.hpp` · `wf::flow::continue_export` |
 | Chart partition | [split-charts](../guides/surfaces/native-surface-charts.md) | `wf/surface_charts.hpp` · `wf::flow::split_charts` |
-| Handle removal | [cut-handles](../guides/surfaces/native-handles.md) | `wf/handles.hpp` · `wf::flow::prepare_handles` |
+| Handle removal | [cut-handles](../guides/surfaces/native-handles.md) (`--input`, optional `--collar`) | `wf/handles.hpp` · `wf::flow::prepare_handles` |
 | Transverse hypotheses | [field-topology](../guides/surfaces/native-topology.md) | `wf/topology.hpp` · `wf::flow::field_topology` |
 | Guided surface | [tifxyz-guide](../guides/surfaces/native-guide.md) | `wf/guide.hpp` · `wf::flow::project_guide` |
 | Arrival field | [solve-arrival](../guides/models/native-arrival.md) | `wf/arrival.hpp` · `wf::flow::solve_arrival` |
 | UVW and XYZ | [query-uvw](../guides/surfaces/native-uvw-query.md) | `wf/uvw_query.hpp` · `wf::flow::query_uvw` |
 | Physical fibre tiles | [split-afv](../guides/field/native-split-afv.md) | `wf/split_afv.hpp` · `wf::flow::split_afv` |
 | Export curves or prediction maps | [export-afv and export-lasagna](../guides/surfaces/native-product-export.md) | `wf/split_afv.hpp` and `wf/lasagna_export.hpp` |
-| Evaluation | [split-fibres and split-geometry](../guides/models/native-evaluation.md) | `wf/evaluation.hpp` · `wf::flow::build_split` |
-| Mesh reduction and Deep Zoom | [decimate-obj and build-pyramid](../guides/surfaces/native-pyramid.md) | `wf/pyramid.hpp` · `wf::flow::build_pyramid` |
+| Evaluation | [split-fibres and split-geometry](../guides/models/native-evaluation.md) | `wf/evaluation.hpp` · `wf::flow::split_fibres` and `wf::flow::split_geometry` |
+| Mesh reduction and Deep Zoom | [decimate-obj and build-pyramid](../guides/surfaces/native-pyramid.md) (`--input` and `--factor`, or `--component`) | `wf/pyramid.hpp` · `wf::flow::decimate_obj` and `wf::flow::build_pyramid` |
 | Adjacent turns | [splice-turns](../guides/surfaces/native-splice.md) | `wf/splice.hpp` · `wf::flow::splice_turns` |
 | Radial mesh | [extract-range](../guides/surfaces/native-range.md) | `wf/range.hpp` · `wf::flow::extract_range` |
 | Combined mesh | [join-ranges](../guides/surfaces/native-range.md) | `wf/range.hpp` · `wf::flow::join_ranges` |

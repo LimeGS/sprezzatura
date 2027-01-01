@@ -24,6 +24,7 @@ from .files import secure_join
 
 ENCODED = 256 << 20
 WORKING = 512 << 20
+MAX_DESCRIBE_BATCH = 100
 
 
 def read(path: Path, expected: str | None = None, *, limit: int = ENCODED) -> bytes:
@@ -134,17 +135,66 @@ def picture(path: Path, expected: str | None = None) -> Image.Image:
         raise ValueError("Texture exceeds the image budget") from None
 
 
-def journal(path: Path, query: str, parameters=()) -> list:
+def _open_journal(path: Path) -> sqlite3.Connection:
     for suffix in ("-wal", "-journal", "-shm"):
         if Path(str(path) + suffix).exists():
             raise ValueError("Publication journal is live")
     if path.is_symlink() or not path.is_file():
         raise ValueError("Publication catalog missing")
-    with sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True) as db:
+    db = sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)
+    try:
         db.execute("PRAGMA query_only=ON")
         db.execute("PRAGMA trusted_schema=OFF")
         db.set_progress_handler(lambda: 1, 500_000)
+    except BaseException:
+        db.close()
+        raise
+    return db
+
+
+class _BatchContext:
+    """Caches read-only catalog SQLite connections and shared directory manifests within one batch."""
+
+    def __init__(self) -> None:
+        self._connections: dict[Path, sqlite3.Connection] = {}
+        self._documents: dict[Path, dict] = {}
+
+    def query(self, path: Path, sql: str, parameters=()) -> list:
+        db = self._connections.get(path)
+        if db is None:
+            db = _open_journal(path)
+            self._connections[path] = db
+        return db.execute(sql, parameters).fetchmany(10_001)
+
+    def document(self, path: Path) -> dict:
+        cached = self._documents.get(path)
+        if cached is not None:
+            return cached
+        loaded = document(path)
+        self._documents[path] = loaded
+        return loaded
+
+    def close(self) -> None:
+        for db in self._connections.values():
+            db.close()
+        self._connections.clear()
+        self._documents.clear()
+
+    def __enter__(self) -> _BatchContext:
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        self.close()
+
+
+def journal(path: Path, query: str, parameters=(), *, batch: _BatchContext | None = None) -> list:
+    if batch is not None:
+        return batch.query(path, query, parameters)
+    db = _open_journal(path)
+    try:
         return db.execute(query, parameters).fetchmany(10_001)
+    finally:
+        db.close()
 
 
 def geometry(values: dict, position_key: str, uv_key: str = "uv") -> dict:
@@ -265,12 +315,18 @@ def verify_obj(raw: bytes, model: dict) -> None:
         _verify_faces_fallback(f_lines, expected)
 
 
-def chart_record(path: Path) -> tuple[dict, dict]:
+def chart_record(path: Path, *, batch: _BatchContext | None = None) -> tuple[dict, dict]:
     directory, name = path.parent, path.stem
-    identity = document(member(directory, "IDENTITY.json"))
+    identity_path = member(directory, "IDENTITY.json")
+    identity = batch.document(identity_path) if batch is not None else document(identity_path)
     if identity.get("algorithm") != "lscm-linked-charts-v2":
         raise ValueError("Unsupported chart publication")
-    rows = journal(member(directory, "atlas.sqlite"), "SELECT sha,faces,exports FROM charts WHERE name=?", (name,))
+    rows = journal(
+        member(directory, "atlas.sqlite"),
+        "SELECT sha,faces,exports FROM charts WHERE name=?",
+        (name,),
+        batch=batch,
+    )
     if len(rows) != 1:
         raise ValueError("Chart is not committed")
     return identity, dict(sha=rows[0][0], faces=rows[0][1], exports=json.loads(rows[0][2]))
@@ -309,13 +365,21 @@ def load_chart(root: Path, path: Path, *, with_texture=True, texture_size=None) 
     return model
 
 
-def original_record(path: Path) -> dict:
+def original_record(path: Path, *, batch: _BatchContext | None = None) -> dict:
     level = path.parent
     parent = level.parent
     record = document(member(level, "LEVEL.json"))
     sha = hashlib.sha256(read(level / "LEVEL.json", limit=4 << 20)).hexdigest()
-    index = document(member(parent, "ORIGINAL.json")).get("level_receipt_sha256", {})
-    rows = journal(member(parent, "publications.sqlite"), "SELECT receipt_sha FROM levels WHERE name=?", (level.name,))
+    original_path = member(parent, "ORIGINAL.json")
+    index = (batch.document(original_path) if batch is not None else document(original_path)).get(
+        "level_receipt_sha256", {}
+    )
+    rows = journal(
+        member(parent, "publications.sqlite"),
+        "SELECT receipt_sha FROM levels WHERE name=?",
+        (level.name,),
+        batch=batch,
+    )
     if index.get(level.name) != sha or rows != [(sha,)]:
         raise ValueError("Level publication is not committed")
     if not isinstance(record.get("identity"), dict) or not record["identity"].get("mesh_sha256"):
@@ -460,9 +524,7 @@ def original_notice(record: dict) -> str:
     return notice
 
 
-def describe(root: str, path: str, uncommitted_ok: bool = False) -> dict:
-    """Publication family, member files and display availability of one mesh candidate."""
-    root, path = Path(root), Path(path)
+def _describe_one(root: Path, path: Path, uncommitted_ok: bool = False, *, batch: _BatchContext | None = None) -> dict:
     out = dict(
         format="obj",
         family="obj",
@@ -479,7 +541,7 @@ def describe(root: str, path: str, uncommitted_ok: bool = False) -> dict:
     files = [path]
     try:
         if path.parent.name == "flat" and path.name.startswith("chart-"):
-            _, record = chart_record(path)
+            _, record = chart_record(path, batch=batch)
             files += [secure_join(path.parent, name) for name in record["exports"]]
             files += [
                 member(path.parent, path.stem + ".npz"),
@@ -498,7 +560,7 @@ def describe(root: str, path: str, uncommitted_ok: bool = False) -> dict:
             out["textured"] = out["flat"] and "ct_preview.png" in record["artifacts"] and bool(record.get("preview"))
             out["texture_path"] = str(path.parent / "ct_preview.png") if out["textured"] else None
         elif path.name == "map.npz":
-            record = original_record(path)
+            record = original_record(path, batch=batch)
             files += [secure_join(path.parent, name) for name in record["files"]]
             files += [
                 path.parent / "LEVEL.json",
@@ -529,6 +591,30 @@ def describe(root: str, path: str, uncommitted_ok: bool = False) -> dict:
             out["texture_error"] = "CT texture unavailable"
     out["files"] = [str(file) for file in sorted(set(files))]
     return out
+
+
+def describe(root: str, path: str, uncommitted_ok: bool = False) -> dict:
+    """Publication family, member files and display availability of one mesh candidate."""
+    return _describe_one(Path(root), Path(path), uncommitted_ok)
+
+
+def describe_batch(root: str, paths: list[str], uncommitted_ok: bool = False) -> list[dict | None]:
+    """Describe up to 100 mesh candidates in input order, reusing per-directory catalog connections."""
+    if not isinstance(paths, list):
+        raise ValueError("paths must be a list")
+    if len(paths) > MAX_DESCRIBE_BATCH:
+        raise ValueError(f"Batch describe exceeds {MAX_DESCRIBE_BATCH} paths")
+    if not paths:
+        return []
+    root_path = Path(root)
+    results: list[dict | None] = []
+    with _BatchContext() as batch:
+        for raw_path in paths:
+            try:
+                results.append(_describe_one(root_path, Path(raw_path), uncommitted_ok, batch=batch))
+            except (ScienceError, OSError, ValueError, KeyError, TypeError, IndexError, sqlite3.Error):
+                results.append(None)
+    return results
 
 
 def load_chart_texture(root: Path, path: Path) -> bytes:

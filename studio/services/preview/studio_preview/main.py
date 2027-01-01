@@ -203,15 +203,27 @@ def _validate_science_args(name: str, args: dict) -> JSONResponse | None:
         if key in _SCIENCE_PATH_KEYS or key.endswith(_SCIENCE_PATH_SUFFIXES):
             if not _path_allowed(value):
                 return _failure(403, "api", "PATH_OUTSIDE_ROOTS", f"science argument {key!r} is outside managed roots")
-        elif key == "paths" and isinstance(value, dict):
-            for entry_key, entry_val in value.items():
-                if not _path_allowed(entry_val):
-                    return _failure(
-                        403,
-                        "api",
-                        "PATH_OUTSIDE_ROOTS",
-                        f"science path {entry_key!r} is outside managed roots",
-                    )
+        elif key == "paths":
+            if isinstance(value, dict):
+                for entry_key, entry_val in value.items():
+                    if not _path_allowed(entry_val):
+                        return _failure(
+                            403,
+                            "api",
+                            "PATH_OUTSIDE_ROOTS",
+                            f"science path {entry_key!r} is outside managed roots",
+                        )
+            elif isinstance(value, list):
+                for index, entry_val in enumerate(value):
+                    if not _path_allowed(entry_val):
+                        return _failure(
+                            403,
+                            "api",
+                            "PATH_OUTSIDE_ROOTS",
+                            f"science path [{index}] is outside managed roots",
+                        )
+            else:
+                return _failure(403, "api", "PATH_OUTSIDE_ROOTS", "science argument 'paths' is outside managed roots")
         elif key == "source" and isinstance(value, str) and not value.startswith(_REMOTE_SOURCE_PREFIXES):
             if not _path_allowed(value):
                 return _failure(403, "api", "PATH_OUTSIDE_ROOTS", "science source path is outside managed roots")

@@ -187,6 +187,7 @@ def test_mesh_render_cache_hits_bypass_science_semaphore_and_invalidate_on_chang
         ("coverage.compute", {"paths": {"source": "/etc"}, "parameters": {}}),
         ("coverage.compute", {"paths": {}, "parameters": {}, "source": "/etc"}),
         ("mesh.describe", {"root": "/etc", "path": "/etc/passwd"}),
+        ("mesh.describe_batch", {"root": "/etc", "paths": ["/etc/passwd"]}),
     ],
 )
 def test_science_endpoint_rejects_paths_outside_managed_roots(preview, monkeypatch, name, args):
@@ -202,6 +203,32 @@ def test_science_endpoint_rejects_paths_outside_managed_roots(preview, monkeypat
     monkeypatch.setattr(preview_main, "resolve", lambda _name: (should_not_run, False))
     response = preview.post(f"/science/{name}", headers=TOKEN, json={"args": args})
     assert response.status_code == 403, (name, args, response.text)
+    assert response.json()["code"] == "PATH_OUTSIDE_ROOTS"
+    assert called is False
+
+
+def test_describe_batch_rejects_mixed_managed_and_outside_paths(preview, monkeypatch):
+    from studio_preview import main as preview_main
+
+    managed_dir = settings().data_root / "workspaces" / "batch-check"
+    managed_dir.mkdir(parents=True, exist_ok=True)
+    allowed_file = managed_dir / "ok.obj"
+    allowed_file.write_text("v 0 0 0\n")
+
+    called = False
+
+    def should_not_run(**kwargs):
+        nonlocal called
+        called = True
+        return []
+
+    monkeypatch.setattr(preview_main, "resolve", lambda _name: (should_not_run, False))
+    response = preview.post(
+        "/science/mesh.describe_batch",
+        headers=TOKEN,
+        json={"args": {"root": str(managed_dir), "paths": [str(allowed_file), "/etc/passwd"]}},
+    )
+    assert response.status_code == 403, response.text
     assert response.json()["code"] == "PATH_OUTSIDE_ROOTS"
     assert called is False
 

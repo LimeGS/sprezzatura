@@ -28,6 +28,12 @@ import {
   CardTitle,
 } from "../src/components/ui/card";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../src/components/ui/collapsible";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "../src/components/ui/dropdown-menu";
 import { Input as ShadcnInput } from "../src/components/ui/input";
 import { NativeSelect, NativeSelectOptGroup, NativeSelectOption } from "../src/components/ui/native-select";
 import { ProgressBar } from "../src/components/ui/progress";
@@ -97,9 +103,13 @@ import {
 } from "../src/components/FieldProgress";
 import { RunMonitor } from "../src/components/RunMonitor";
 import { NativeRunMonitor } from "../src/components/NativeRunMonitor";
+import { ActivityInspector } from "../src/components/ActivityInspector";
+import { LifecycleActionBar } from "../src/components/LifecycleActionBar";
+import { DownloadActionButton } from "../src/components/DownloadActionButton";
 import { RunScreen } from "../src/screens/Run";
-import { ActiveRuns, RunsScreen, isTerminalRunState } from "../src/screens/Runs";
+import { ActiveRuns, RunsRail, RunsScreen, isTerminalRunState } from "../src/screens/Runs";
 import { MeshExtractorScreen } from "../src/screens/MeshExtractor";
+import { MeshFlattenerScreen } from "../src/screens/MeshFlattener";
 import { ObservationRow } from "../src/screens/Simple";
 import { App } from "../src/App";
 import { navigate } from "../src/router";
@@ -133,6 +143,13 @@ test("shadcn UI primitives render all exported slots and variants", () => {
         <CollapsibleTrigger>Toggle</CollapsibleTrigger>
         <CollapsibleContent>Hidden content</CollapsibleContent>
       </Collapsible>
+      <DropdownMenu open>
+        <DropdownMenuTrigger>More</DropdownMenuTrigger>
+        <DropdownMenuContent>
+          <DropdownMenuItem>Action one</DropdownMenuItem>
+          <DropdownMenuItem variant="destructive">Delete item</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
       <ShadcnInput type="text" defaultValue="abc" />
       <ShadcnTextarea defaultValue="notes" />
       <NativeSelect defaultValue="a">
@@ -205,6 +222,7 @@ test("shadcn UI primitives render all exported slots and variants", () => {
   assert.ok(html.includes('data-slot="button"'));
   assert.ok(html.includes('data-slot="card-footer"'));
   assert.ok(html.includes('data-slot="collapsible-content"'));
+  assert.ok(html.includes('data-slot="dropdown-menu-trigger"'));
   assert.ok(html.includes('data-slot="native-select-optgroup"'));
   assert.ok(html.includes('data-slot="progress"'));
   assert.ok(html.includes('data-slot="progress-indicator"'));
@@ -2605,6 +2623,521 @@ test("accessibility: SheetContent close button, ObservationRow radios, and MeshE
     assert.ok(windingLabelMatch[1].includes("min-w-6"));
     assert.ok(windingLabelMatch[1].includes("cursor-pointer"));
     assert.ok(windingLabelMatch[1].includes("gap-1.5"));
+  } finally {
+    env.restore();
+  }
+});
+
+/* ---------------- Unified Run Monitoring Components & Screen Requirements */
+
+test("ActivityInspector renders flat tabs, active selection, headerExtra/subHeader, and handles keyboard navigation", async () => {
+  const env = installBrowserEnv("http://localhost:5173/runs/r1");
+  try {
+    const selected: string[] = [];
+    const tabs = [
+      { value: "logs", label: "Logs", content: <div>Log body</div> },
+      { value: "events", label: "Events", content: <div>Event body</div> },
+      { value: "attempts", label: "Attempts", content: <div>Attempt body</div> },
+    ];
+    const html = renderToStaticMarkup(
+      <ActivityInspector
+        tabs={tabs}
+        value="logs"
+        onValueChange={(v) => selected.push(v)}
+        headerExtra={<span>Auto-follow</span>}
+        subHeader={<div>Attempt picker</div>}
+      />,
+    );
+    assert.ok(html.includes('role="tablist"'));
+    assert.ok(html.includes('role="tabpanel"'));
+    assert.ok(html.includes('aria-selected="true"'));
+    assert.ok(html.includes("Auto-follow"));
+    assert.ok(html.includes("Attempt picker"));
+    assert.ok(html.includes("Log body"));
+    assert.ok(!html.includes("<details"));
+
+    // Interactive mount verifies keyboard navigation (ArrowRight, ArrowLeft, Home, End)
+    const mounted = await mountWithQuery(
+      <ActivityInspector tabs={tabs} value="logs" onValueChange={(v) => selected.push(v)} />,
+    );
+    const findButtons = (node: typeof mounted.container): Array<typeof mounted.container> => {
+      const out: Array<typeof mounted.container> = [];
+      if (node.tagName === "BUTTON") out.push(node);
+      for (const child of node.childNodes) out.push(...findButtons(child));
+      return out;
+    };
+    const buttons = findButtons(mounted.container);
+    assert.equal(buttons.length, 3);
+    const dispatchKey = async (btn: typeof mounted.container, key: string) => {
+      const propKey = Object.keys(btn).find((k) => k.startsWith("__reactProps$"));
+      const props = propKey ? (btn as unknown as Record<string, Record<string, unknown>>)[propKey] : null;
+      const onKeyDown = props?.onKeyDown as ((e: { key: string; preventDefault: () => void }) => void) | undefined;
+      await act(async () => {
+        onKeyDown?.({ key, preventDefault() {} });
+      });
+    };
+    await dispatchKey(buttons[0], "ArrowRight");
+    await dispatchKey(buttons[0], "ArrowLeft");
+    await dispatchKey(buttons[1], "Home");
+    await dispatchKey(buttons[0], "End");
+    await dispatchKey(buttons[0], "Enter");
+    assert.deepEqual(selected, ["events", "attempts", "logs", "attempts"]);
+    await mounted.unmount();
+  } finally {
+    env.restore();
+  }
+});
+
+test("LifecycleActionBar renders primary buttons and Radix DropdownMenu overflow with confirm gating", async () => {
+  const env = installBrowserEnv("http://localhost:5173/runs/r1");
+  try {
+    const called: string[] = [];
+    const html = renderToStaticMarkup(
+      <LifecycleActionBar
+        leading={<span>Status pill</span>}
+        primaryActions={[
+          { id: "stop", label: "Request stop", variant: "danger", onSelect: () => called.push("stop") },
+          { id: "resume", label: "Resume", onSelect: () => called.push("resume") },
+        ]}
+        overflowActions={[
+          { id: "retry", label: "Retry", confirm: "Retry this run?", onSelect: () => called.push("retry") },
+        ]}
+      />,
+    );
+    assert.ok(html.includes("Status pill"));
+    assert.ok(html.includes("Request stop"));
+    assert.ok(html.includes("Resume"));
+    assert.ok(html.includes("More actions"));
+    assert.ok(html.includes('data-slot="dropdown-menu-trigger"'));
+    assert.ok(!html.includes("<details"));
+
+    // Confirm returning false suppresses action; returning true invokes it
+    (globalThis.window as unknown as { confirm: () => boolean }).confirm = () => false;
+    const mounted = await mountWithQuery(
+      <LifecycleActionBar
+        primaryActions={[
+          { id: "stop", label: "Request stop", confirm: "Stop now?", onSelect: () => called.push("stop") },
+        ]}
+      />,
+    );
+    const findButtons = (node: typeof mounted.container): Array<typeof mounted.container> => {
+      const out: Array<typeof mounted.container> = [];
+      if (node.tagName === "BUTTON") out.push(node);
+      for (const child of node.childNodes) out.push(...findButtons(child));
+      return out;
+    };
+    const clickButton = async (btn: typeof mounted.container) => {
+      const propKey = Object.keys(btn).find((k) => k.startsWith("__reactProps$"));
+      const props = propKey ? (btn as unknown as Record<string, Record<string, unknown>>)[propKey] : null;
+      const onClick = props?.onClick as (() => void) | undefined;
+      await act(async () => {
+        onClick?.();
+      });
+    };
+    const [stopBtn] = findButtons(mounted.container);
+    await clickButton(stopBtn);
+    assert.deepEqual(called, []);
+    (globalThis.window as unknown as { confirm: () => boolean }).confirm = () => true;
+    await clickButton(stopBtn);
+    assert.deepEqual(called, ["stop"]);
+    await mounted.unmount();
+  } finally {
+    env.restore();
+  }
+});
+
+test("DownloadActionButton shows loading state, catches errors inline with Retry, and recovers on retry", async () => {
+  const env = installBrowserEnv("http://localhost:5173/runs/r1");
+  try {
+    let attempts = 0;
+    let resolvePending: (() => void) | null = null;
+    const onDownload = () => {
+      attempts += 1;
+      if (attempts === 1) {
+        return Promise.reject(new Error("Download timed out"));
+      }
+      return new Promise<void>((resolve) => {
+        resolvePending = resolve;
+      });
+    };
+    const mounted = await mountWithQuery(<DownloadActionButton onDownload={onDownload} />);
+    const findButtons = (node: typeof mounted.container): Array<typeof mounted.container> => {
+      const out: Array<typeof mounted.container> = [];
+      if (node.tagName === "BUTTON") out.push(node);
+      for (const child of node.childNodes) out.push(...findButtons(child));
+      return out;
+    };
+    const clickButton = async (btn: typeof mounted.container) => {
+      const propKey = Object.keys(btn).find((k) => k.startsWith("__reactProps$"));
+      const props = propKey ? (btn as unknown as Record<string, Record<string, unknown>>)[propKey] : null;
+      const onClick = props?.onClick as (() => void) | undefined;
+      await act(async () => {
+        onClick?.();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+    };
+
+    // First click fails -> inline alert with Retry
+    await clickButton(findButtons(mounted.container)[0]);
+    assert.ok(mounted.container.textContent.includes("Download timed out"));
+    assert.ok(mounted.container.textContent.includes("Retry"));
+
+    // Second click enters loading state ("Downloading…"), then resolves cleanly
+    const retryBtn = findButtons(mounted.container).find((b) => b.textContent.includes("Retry"))!;
+    await clickButton(retryBtn);
+    assert.ok(mounted.container.textContent.includes("Downloading…"));
+    assert.ok(!mounted.container.textContent.includes("Download timed out"));
+    await act(async () => {
+      resolvePending?.();
+      await Promise.resolve();
+    });
+    assert.ok(mounted.container.textContent.includes("Download"));
+    assert.ok(!mounted.container.textContent.includes("Downloading…"));
+    await mounted.unmount();
+  } finally {
+    env.restore();
+  }
+});
+
+test("RunsScreen and RunsRail support cursor-backed Load more pagination without losing page 1", async () => {
+  const env = installBrowserEnv("http://localhost:5173/runs");
+  const project: Project = {
+    id: "p1",
+    slug: "p1",
+    name: "P1",
+    description: null,
+    created_by: "dev",
+    created_at: "2026-01-01T00:00:00Z",
+    role: "operator",
+  };
+  const page1Run = {
+    ...makePollingFixtures("COMPLETED", "COMPLETED", "complete").runDetail,
+    id: "r-page-1",
+    name: "Page One Run",
+  };
+  const page2Run = {
+    ...makePollingFixtures("FAILED", "FAILED", "failed").runDetail,
+    id: "r-page-2",
+    name: "Page Two Run",
+  };
+
+  let failCursor = false;
+  const fetchStub = stubFetch((input) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    if (url.includes("cursor=cur-2")) {
+      if (failCursor) return new Response(JSON.stringify({ detail: "Cursor expired" }), { status: 500 });
+      return jsonResponse({ runs: [page2Run], total: 2, next_cursor: null });
+    }
+    if (url.includes("/runs")) {
+      return jsonResponse({ runs: [page1Run], total: 2, next_cursor: "cur-2" });
+    }
+    if (url.includes("/projects")) return jsonResponse({ projects: [project] });
+    return jsonResponse({});
+  });
+
+  try {
+    const qc = makeQueryClient();
+    qc.setQueryData(["projects", "dev"], { projects: [project] });
+    qc.setQueryData(["runs", "p1", "", ""], { runs: [page1Run], total: 2, next_cursor: "cur-2" });
+    const mounted = await mountWithQuery(
+      <ProjectProvider>
+        <RunsScreen />
+      </ProjectProvider>,
+      qc,
+    );
+    assert.ok(mounted.container.textContent.includes("Page One Run"));
+    assert.ok(mounted.container.textContent.includes("Load more"));
+
+    const findButtons = (node: typeof mounted.container): Array<typeof mounted.container> => {
+      const out: Array<typeof mounted.container> = [];
+      if (node.tagName === "BUTTON") out.push(node);
+      for (const child of node.childNodes) out.push(...findButtons(child));
+      return out;
+    };
+    const clickButton = async (btn: typeof mounted.container) => {
+      const propKey = Object.keys(btn).find((k) => k.startsWith("__reactProps$"));
+      const props = propKey ? (btn as unknown as Record<string, Record<string, unknown>>)[propKey] : null;
+      const onClick = props?.onClick as (() => void) | undefined;
+      await act(async () => {
+        onClick?.();
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+    };
+
+    // Error on Load more surfaces inline error while keeping page 1 intact
+    failCursor = true;
+    const loadMoreBtn = findButtons(mounted.container).find((b) => b.textContent.includes("Load more"))!;
+    await clickButton(loadMoreBtn);
+    assert.ok(mounted.container.textContent.includes("Page One Run"));
+    assert.ok(mounted.container.textContent.includes("Load more"));
+
+    // Retry succeeds -> appends page 2 and hides Load more
+    failCursor = false;
+    const retryLoadMore = findButtons(mounted.container).find((b) => b.textContent.includes("Load more"))!;
+    await clickButton(retryLoadMore);
+    assert.ok(mounted.container.textContent.includes("Page One Run"));
+    assert.ok(mounted.container.textContent.includes("Page Two Run"));
+    assert.ok(!mounted.container.textContent.includes("Load more"));
+    await mounted.unmount();
+
+    // RunsRail also renders Load more when next_cursor is present
+    const railQc = makeQueryClient();
+    railQc.setQueryData(["projects", "dev"], { projects: [project] });
+    railQc.setQueryData(["runs", "p1", "", ""], { runs: [page1Run], total: 2, next_cursor: "cur-2" });
+    const railHtml = renderWithQuery(
+      <ProjectProvider>
+        <RunsRail currentId="r-page-1" />
+      </ProjectProvider>,
+      railQc,
+    );
+    assert.ok(railHtml.includes("Page One Run"));
+    assert.ok(railHtml.includes("Load more"));
+  } finally {
+    fetchStub.restore();
+    env.restore();
+  }
+});
+
+test("RunScreen opens Logs immediately on RUNNING job without outer details and uses flat ActivityInspector", () => {
+  const env = installBrowserEnv("http://localhost:5173/runs/r-live");
+  const project: Project = {
+    id: "p1",
+    slug: "p1",
+    name: "P1",
+    description: null,
+    created_by: "dev",
+    created_at: "2026-01-01T00:00:00Z",
+    role: "operator",
+  };
+  const { runDetail, monitoring } = makePollingFixtures("RUNNING", "RUNNING", "running");
+  const qc = makeQueryClient();
+  qc.setQueryData(["projects", "dev"], { projects: [project] });
+  qc.setQueryData(["run", "p1", "r-live"], { ...runDetail, id: "r-live", allowed_actions: ["stop", "cancel"] });
+  qc.setQueryData(["run-state", "p1", "r-live"], {
+    state: "RUNNING",
+    execution_state: "RUNNING",
+    numerical_state: "UNMEASURED",
+    publication_state: "UNPUBLISHED",
+    physical_review: "UNREVIEWED",
+    revision: 1,
+    allowed_actions: ["stop", "cancel"],
+  });
+  qc.setQueryData(["run-logs", "p1", "r-live", "both", ""], {
+    stream: "both",
+    data: "",
+    offset: 0,
+    next_offset: 0,
+    updated_at: 1_700_000_000,
+  });
+  qc.setQueryData(["run-monitoring", "p1", "r-live", ""], monitoring);
+  try {
+    const html = renderWithQuery(
+      <ProjectProvider>
+        <RunScreen runId="r-live" />
+      </ProjectProvider>,
+      qc,
+    );
+    assert.ok(html.includes('role="tablist"'));
+    assert.ok(html.includes('role="tabpanel"'));
+    assert.ok(html.includes('aria-selected="true"'));
+    assert.ok(html.includes("Logs"));
+    assert.ok(html.includes("Events"));
+    assert.ok(html.includes("More actions"));
+    assert.ok(!html.includes("Activity ·"));
+  } finally {
+    env.restore();
+  }
+});
+
+test("NativeRunMonitor exposes Resume and Verify gated by role and metadata, sending Idempotency-Key headers", async () => {
+  const env = installBrowserEnv("http://localhost:5173/mesh-extractor");
+  const project: Project = {
+    id: "p1",
+    slug: "p1",
+    name: "P1",
+    description: null,
+    created_by: "dev",
+    created_at: "2026-01-01T00:00:00Z",
+    role: "operator",
+  };
+  const fetchStub = stubFetch((input) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    if (url.includes("/report")) {
+      return jsonResponse({ terminal: true, elapsed_s: 30, stages: ["field"], warnings: [], errors: [] });
+    }
+    if (url.includes("/events")) {
+      return jsonResponse({ terminal: true, events: [] });
+    }
+    if (url.includes("/attempts")) {
+      return jsonResponse({ attempts: [], next_cursor: null });
+    }
+    if (url.includes("/r1")) {
+      return jsonResponse({
+        run_id: "r1",
+        attempt_id: "a2",
+        operation: "run",
+        command: "run",
+        status: "PAUSED",
+        binary_sha256: "b".repeat(64),
+        manifest_sha256: "m".repeat(64),
+        products: {},
+      });
+    }
+    return jsonResponse({});
+  });
+
+  try {
+    const qc = makeQueryClient();
+    qc.setQueryData(["projects", "dev"], { projects: [project] });
+    qc.setQueryData(["engine", "p1", "r1"], {
+      run_id: "r1",
+      attempt_id: "a1",
+      operation: "run",
+      command: "run",
+      status: "PAUSED",
+      binary_sha256: "b".repeat(64),
+      manifest_sha256: "m".repeat(64),
+      products: {},
+    });
+    qc.setQueryData(["engine-runtime"], {
+      operations: [{ invocation: "run", resume: true, verify: true }],
+    });
+    qc.setQueryData(["engine-report", "p1", "r1", "a1"], {
+      terminal: false,
+      elapsed_s: 30,
+      stages: ["field"],
+      warnings: [],
+      errors: [],
+    });
+    qc.setQueryData(["engine-events-monitor", "p1", "r1", "a1", 0], { terminal: false, events: [] });
+
+    const mounted = await mountWithQuery(
+      <ProjectProvider>
+        <NativeRunMonitor projectId="p1" runId="r1" title="Native job" />
+      </ProjectProvider>,
+      qc,
+    );
+    try {
+      assert.ok(mounted.container.textContent.includes("Resume"));
+      assert.ok(mounted.container.textContent.includes("Verify"));
+
+      const findButtons = (node: typeof mounted.container): Array<typeof mounted.container> => {
+        const out: Array<typeof mounted.container> = [];
+        if (node.tagName === "BUTTON") out.push(node);
+        for (const child of node.childNodes) out.push(...findButtons(child));
+        return out;
+      };
+      const clickButton = async (btn: typeof mounted.container) => {
+        const propKey = Object.keys(btn).find((k) => k.startsWith("__reactProps$"));
+        const props = propKey ? (btn as unknown as Record<string, Record<string, unknown>>)[propKey] : null;
+        const onClick = props?.onClick as (() => void) | undefined;
+        await act(async () => {
+          onClick?.();
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+      };
+
+      const resumeBtn = findButtons(mounted.container).find((b) => b.textContent.includes("Resume"))!;
+      await clickButton(resumeBtn);
+      const verifyBtn = findButtons(mounted.container).find((b) => b.textContent.includes("Verify"))!;
+      await clickButton(verifyBtn);
+
+      const postCalls = fetchStub.calls.filter((c) => c.init?.method === "POST");
+      const resumeCall = postCalls.find((c) => String(c.init?.body ?? "").includes('"resume"'));
+      const verifyCall = postCalls.find((c) => String(c.init?.body ?? "").includes('"verify"'));
+      assert.ok(resumeCall);
+      assert.ok(verifyCall);
+      assert.ok(new Headers(resumeCall.init?.headers).get("Idempotency-Key"));
+      assert.ok(new Headers(verifyCall.init?.headers).get("Idempotency-Key"));
+    } finally {
+      await mounted.unmount();
+    }
+
+    // Viewer role hides Resume and Verify
+    const viewerQc = makeQueryClient();
+    viewerQc.setQueryData(["projects", "dev"], { projects: [{ ...project, role: "viewer" }] });
+    viewerQc.setQueryData(["engine", "p1", "r1"], {
+      run_id: "r1",
+      attempt_id: "a1",
+      operation: "run",
+      command: "run",
+      status: "PAUSED",
+      binary_sha256: "b".repeat(64),
+      manifest_sha256: "m".repeat(64),
+      products: {},
+    });
+    viewerQc.setQueryData(["engine-runtime"], {
+      operations: [{ invocation: "run", resume: true, verify: true }],
+    });
+    const viewerHtml = renderWithQuery(
+      <ProjectProvider>
+        <NativeRunMonitor projectId="p1" runId="r1" title="Native job" />
+      </ProjectProvider>,
+      viewerQc,
+    );
+    assert.ok(!viewerHtml.includes(">Resume<"));
+    assert.ok(!viewerHtml.includes(">Verify<"));
+  } finally {
+    fetchStub.restore();
+    env.restore();
+  }
+});
+
+test("MeshFlattenerScreen maps FAILED and STOPPED recent C++ runs via nativeStatusTone", () => {
+  const env = installBrowserEnv("http://localhost:5173/mesh-flattener");
+  const project: Project = {
+    id: "p1",
+    slug: "p1",
+    name: "P1",
+    description: null,
+    created_by: "dev",
+    created_at: "2026-01-01T00:00:00Z",
+    role: "operator",
+  };
+  const qc = makeQueryClient();
+  qc.setQueryData(["projects", "dev"], { projects: [project] });
+  qc.setQueryData(["mesh-flattener-engine-runs", "p1"], {
+    runs: [
+      {
+        run_id: "eng-failed-1",
+        attempt_id: "a1",
+        operation: "flatten",
+        command: "flatten",
+        status: "FAILED",
+        binary_sha256: "b".repeat(64),
+        products: {},
+      },
+      {
+        run_id: "eng-stopped-2",
+        attempt_id: "a2",
+        operation: "flatten",
+        command: "flatten",
+        status: "STOPPED",
+        binary_sha256: "b".repeat(64),
+        products: {},
+      },
+    ],
+    next_cursor: null,
+  });
+  qc.setQueryData(["mesh-flattener-resources", "p1"], { resources: [] });
+  qc.setQueryData(["engine-capabilities"], { engine: { cudss_authorized: true } });
+
+  try {
+    const html = renderWithQuery(
+      <ProjectProvider>
+        <MeshFlattenerScreen />
+      </ProjectProvider>,
+      qc,
+    );
+    assert.ok(html.includes("eng-failed-1"));
+    assert.ok(html.includes("eng-stopped-2"));
+    // FAILED uses bad (rose) tone, STOPPED uses warn (amber) tone rather than neutral
+    assert.match(html, /rose[^>]*>FAILED</);
+    assert.match(html, /amber[^>]*>STOPPED</);
   } finally {
     env.restore();
   }

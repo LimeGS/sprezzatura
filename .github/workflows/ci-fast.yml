@@ -81,8 +81,13 @@ jobs:
         if: steps.plan.outputs.native == 'true'
         run: |
           cmake -S . -B "$RUNNER_TEMP/fast" -DCMAKE_BUILD_TYPE=Release -DWF_WERROR=ON -DWF_WORKFLOW=OFF -DWF_CT=ON -DWF_NN=ON
-          cmake --build "$RUNNER_TEMP/fast" --parallel 4 > "$RUNNER_TEMP/build.log" 2>&1 || { tail -n 80 "$RUNNER_TEMP/build.log"; echo "::error::$(grep -E 'error:|undefined reference|Error ' "$RUNNER_TEMP/build.log" | head -n 10 | tr '\n' ' ')"; exit 2; }
+          cmake --build "$RUNNER_TEMP/fast" --parallel 4
           ctest --test-dir "$RUNNER_TEMP/fast" --parallel 4 --output-on-failure --no-tests=error
       - name: Compare the native solver with the rational oracle
         if: steps.plan.outputs.native == 'true'
-        run: make verify-pilot PYTHON=python BINARY="$RUNNER_TEMP/fast/sprezzatura-native" -j4
+        run: |
+          make verify-pilot PYTHON=python BINARY="$RUNNER_TEMP/fast/sprezzatura-native" -j4 > "$RUNNER_TEMP/vp.log" 2>&1 || {
+            cat "$RUNNER_TEMP/vp.log"
+            python -c 'import json,pathlib,sys; t=pathlib.Path(sys.argv[1]).read_text(); i=t.find("{\"candidate\""); d=json.loads(t[i:]) if i>=0 else {}; f=[str(r.get("check"))+"(rc="+str(r.get("exit"))+"): "+str(r.get("errors") or r.get("output") or "")[-200:] for r in d.get("results",[]) if r.get("status")!="PASS"]; print("::error::"+(" | ".join(f) if f else t[-400:]).replace("\n"," "))' "$RUNNER_TEMP/vp.log"
+            exit 2
+          }

@@ -2,6 +2,7 @@
 #include "wf/mesh.hpp"
 #include "../src/workflow/chart_detail.hpp"
 #include "../src/workflow/slim_report.hpp"
+#include "../backends/cuda/slim/fibre_anderson.hpp"
 #include "../backends/cuda/slim/fibre_stop.hpp"
 
 #include <algorithm>
@@ -50,6 +51,213 @@ void fibre_stopping() {
     check(!outlier.accepted(20, 1e8, 1e8 - 1, 1e-5), "streak did not reset");
     check(!outlier.accepted(21, 1e8 - 1, 1e8 - 2, 1e-5), "short streak");
     check(outlier.accepted(22, 1e8 - 2, 1e8 - 3, 1e-5), "persistent small changes");
+}
+
+void fibre_anderson() {
+    using wf::slim_probe::FibreAnderson;
+    using wf::slim_probe::kAaM;
+    using wf::slim_probe::solve_small_spd;
+
+    // Direct linear solver checks: SPD, pivoting, singular, non-finite, and bounds.
+    {
+        const double A[4] = {4.0, 1.0, 1.0, 3.0};
+        const double b[2] = {1.0, 2.0};
+        double x[2]{};
+        check(solve_small_spd(2, A, b, x), "2x2 SPD solve failed");
+        near(x[0], 1.0 / 11.0, 1e-12);
+        near(x[1], 7.0 / 11.0, 1e-12);
+
+        const double pivot_A[4] = {0.0, 2.0, 1.0, 1.0};
+        const double pivot_b[2] = {4.0, 3.0};
+        check(solve_small_spd(2, pivot_A, pivot_b, x), "pivoted 2x2 solve failed");
+        near(x[0], 1.0, 1e-12);
+        near(x[1], 2.0, 1e-12);
+
+        const double singular[4] = {1.0, 2.0, 2.0, 4.0};
+        check(!solve_small_spd(2, singular, b, x), "singular system should fail");
+
+        const double nan_A[4] = {1.0, std::numeric_limits<double>::quiet_NaN(), 0.0, 1.0};
+        check(!solve_small_spd(2, nan_A, b, x), "non-finite matrix should fail");
+        const double inf_b[2] = {std::numeric_limits<double>::infinity(), 1.0};
+        check(!solve_small_spd(2, A, inf_b, x), "non-finite rhs should fail");
+        check(!solve_small_spd(0, A, b, x), "zero size should fail");
+        check(!solve_small_spd(kAaM + 1, A, b, x), "oversized system should fail");
+    }
+
+    struct HostAaOps {
+        std::vector<double> uv, cand, g_cur, g_prev, t_prev;
+        std::vector<std::vector<double>> dg, dt;
+        std::vector<double> target;
+        double flip_step = 1.0;
+        double sv = 1.0;
+        bool override_energy = false;
+        double forced_energy = 0.0;
+        int begin_calls = 0;
+        int energy_calls = 0;
+
+        explicit HostAaOps(std::size_t dim)
+            : uv(dim, 0.0), cand(dim, 0.0), g_cur(dim, 0.0), g_prev(dim, 0.0), t_prev(dim, 0.0),
+              dg(static_cast<std::size_t>(kAaM), std::vector<double>(dim, 0.0)),
+              dt(static_cast<std::size_t>(kAaM), std::vector<double>(dim, 0.0)),
+              target(dim, 0.0) {}
+
+        static double vec_dot(const std::vector<double>& a, const std::vector<double>& b) {
+            return std::inner_product(a.begin(), a.end(), b.begin(), 0.0);
+        }
+        double quad_energy(const std::vector<double>& x) const {
+            double e = 0.0;
+            for (std::size_t i = 0; i < x.size(); ++i) {
+                const double d = x[i] - target[i];
+                e += 0.5 * d * d;
+            }
+            return e;
+        }
+        void record_diff(int slot) {
+            const auto s = static_cast<std::size_t>(slot);
+            for (std::size_t i = 0; i < uv.size(); ++i) {
+                dg[s][i] = g_cur[i] - g_prev[i];
+                dt[s][i] = uv[i] - t_prev[i];
+            }
+        }
+        void save_prev() {
+            g_prev = g_cur;
+            t_prev = uv;
+        }
+        double dot_dg_g(int si) const { return vec_dot(dg[static_cast<std::size_t>(si)], g_cur); }
+        double dot_dg_dg(int si, int sj) const {
+            return vec_dot(dg[static_cast<std::size_t>(si)], dg[static_cast<std::size_t>(sj)]);
+        }
+        void begin_candidate() {
+            ++begin_calls;
+            cand = uv;
+        }
+        void axpy_sub_dt(int si, double gamma) {
+            const auto& v = dt[static_cast<std::size_t>(si)];
+            for (std::size_t i = 0; i < cand.size(); ++i) cand[i] -= gamma * v[i];
+        }
+        double candidate_flip_step() const { return flip_step; }
+        double candidate_energy(double& min_sv) {
+            ++energy_calls;
+            min_sv = sv;
+            return override_energy ? forced_energy : quad_energy(cand);
+        }
+        void accept_candidate() { std::swap(uv, cand); }
+    };
+
+    // Normal AA(5) steps, uncontaminated t_prev, and circular wraparound past kAaM.
+    {
+        HostAaOps ops(8);
+        ops.uv = {10.0, -9.0, 8.0, -7.0, 6.0, -5.0, 4.0, -3.0};
+        const std::vector<double> rates = {0.45, 0.50, 0.55, 0.60, 0.65, 0.70, 0.75, 0.80};
+        FibreAnderson aa;
+        int accepted_count = 0;
+        for (int iter = 0; iter < 8; ++iter) {
+            std::vector<double> x_prev = ops.uv;
+            for (std::size_t i = 0; i < ops.uv.size(); ++i) {
+                ops.uv[i] = x_prev[i] - rates[i] * x_prev[i];
+                ops.g_cur[i] = ops.uv[i] - x_prev[i];
+            }
+            const std::vector<double> g_of_xk = ops.uv;
+            double e_next = ops.quad_energy(ops.uv);
+            const double e_before_aa = e_next;
+            const bool acc = aa.step(e_next, ops);
+            check(ops.t_prev == g_of_xk, "AA contaminated t_prev with extrapolated iterate");
+            if (iter == 0) {
+                check(!acc && aa.has_prev() && aa.history_size() == 0, "first AA step must only seed history");
+            } else {
+                check(aa.history_size() == std::min(iter, kAaM), "unexpected AA history size");
+                check(aa.head() == iter % kAaM, "unexpected AA circular head");
+                if (acc) {
+                    ++accepted_count;
+                    check(e_next < e_before_aa && aa.rejects() == 0, "accepted AA step must lower energy");
+                }
+            }
+        }
+        check(accepted_count >= 5, "normal AA(5) steps should accept acceleration across wraparound");
+    }
+
+    // Singular (zero-trace) and non-finite Gram systems.
+    {
+        HostAaOps ops(2);
+        FibreAnderson aa;
+        ops.uv = {1.0, 2.0};
+        ops.g_cur = {0.5, -0.5};
+        double e = 10.0;
+        check(!aa.step(e, ops), "seed step should not accelerate");
+
+        // Identical g_cur -> dg == 0 -> tr == 0.
+        const auto uv_before = ops.uv;
+        check(!aa.step(e, ops), "zero-trace Gram system should reject");
+        check(ops.begin_calls == 0 && ops.uv == uv_before && e == 10.0 && aa.rejects() == 1,
+              "zero-trace rejection state");
+
+        // Non-finite dot product.
+        ops.g_cur = {std::numeric_limits<double>::quiet_NaN(), 0.0};
+        check(!aa.step(e, ops), "non-finite Gram dot product should reject");
+        check(ops.begin_calls == 0 && aa.rejects() == 2, "non-finite rejection state");
+    }
+
+    // L1 norm safeguard (l1 > 20.0).
+    {
+        HostAaOps ops(2);
+        FibreAnderson aa;
+        ops.uv = {2.0, 0.0};
+        ops.g_cur = {1.0, 0.0};
+        double e = 10.0;
+        aa.step(e, ops);
+
+        // dg = {0.04, 0}, g_cur = {1.04, 0} => gamma = 26.0 > 20.0.
+        ops.uv = {1.9, 0.0};
+        ops.g_cur = {1.04, 0.0};
+        check(!aa.step(e, ops), "l1 > 20 safeguard should reject");
+        check(ops.begin_calls == 0 && aa.rejects() == 1, "l1 safeguard must skip candidate");
+    }
+
+    // Flip rejection, singular-value rejection, non-decreasing energy rejection, and 3-rejection reset.
+    {
+        HostAaOps ops(2);
+        FibreAnderson aa;
+        ops.uv = {4.0, 0.0};
+        ops.g_cur = {-1.0, 0.0};
+        double e = 8.0;
+        aa.step(e, ops);
+
+        // Rejection 1: flip step < 1.0 (must not evaluate energy).
+        ops.uv = {3.0, 0.0};
+        ops.g_cur = {-0.75, 0.0};
+        ops.flip_step = 0.5;
+        e = ops.quad_energy(ops.uv);
+        check(!aa.step(e, ops), "flip-bound violation should reject");
+        check(ops.energy_calls == 0 && aa.rejects() == 1 && aa.has_prev(), "flip rejection state");
+
+        // Rejection 2: non-positive singular value even with lower energy.
+        ops.flip_step = 1.0;
+        ops.sv = 0.0;
+        ops.override_energy = true;
+        ops.forced_energy = 0.01;
+        ops.uv = {2.25, 0.0};
+        ops.g_cur = {-0.5625, 0.0};
+        e = ops.quad_energy(ops.uv);
+        check(!aa.step(e, ops), "non-positive min singular value should reject");
+        check(ops.energy_calls == 1 && aa.rejects() == 2 && aa.has_prev(), "sv rejection state");
+
+        // Rejection 3: energy does not decrease -> triggers 3-rejection history reset.
+        ops.sv = 1.0;
+        ops.forced_energy = e;
+        ops.uv = {1.6875, 0.0};
+        ops.g_cur = {-0.421875, 0.0};
+        check(!aa.step(e, ops), "non-decreasing energy should reject");
+        check(!aa.has_prev() && aa.history_size() == 0 && aa.head() == 0 && aa.rejects() == 0,
+              "three consecutive rejections must reset AA history");
+
+        // Next step reseeds cleanly without extrapolating.
+        ops.override_energy = false;
+        ops.uv = {1.2, 0.0};
+        ops.g_cur = {-0.3, 0.0};
+        e = ops.quad_energy(ops.uv);
+        check(!aa.step(e, ops) && aa.has_prev() && aa.history_size() == 0,
+              "post-reset step should reseed history");
+    }
 }
 
 void oracle() {
@@ -384,6 +592,7 @@ int main(int argc, char** argv) {
         }
         check(argc == 1,"unexpected arguments");
         fibre_stopping();
+        fibre_anderson();
         resident_report();
         comparison_checks();
         oracle();

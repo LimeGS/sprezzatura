@@ -4,6 +4,7 @@
 //   - wf_cuda_fibre_slim_v1    (GPU Real Poisson seed + GPU Fibre-Aligned SLIM w/ cuDSS or cuSOLVER + FP32/FP64 IR)
 //   - wf_cuda_slim_v2          (GPU Symmetric Dirichlet SLIM w/ FP32-factor / FP64-IR or FP64)
 #include "gpu_sparse_solver.cuh"
+#include "../slim/fibre_anderson.hpp"
 #include "../slim/fibre_stop.hpp"
 #include "wf/surface_cuda.h"
 
@@ -53,37 +54,6 @@ __global__ void k_aa_sub(int n, const double* a, const double* b, double* out) {
 __global__ void k_aa_axpy_sub(int n, double alpha, const double* b, double* out) {
     int i = blockDim.x * blockIdx.x + threadIdx.x;
     if (i < n) out[i] -= alpha * b[i];
-}
-
-static bool solve_small_spd_host(int p, double* A, double* b, double* x) {
-    double M[5][6]{};
-    for (int i = 0; i < p; ++i) {
-        for (int j = 0; j < p; ++j) M[i][j] = A[i * p + j];
-        M[i][p] = b[i];
-    }
-    for (int col = 0; col < p; ++col) {
-        int piv = col;
-        double best = std::abs(M[col][col]);
-        for (int r = col + 1; r < p; ++r) {
-            if (std::abs(M[r][col]) > best) { best = std::abs(M[r][col]); piv = r; }
-        }
-        if (!(best > 1e-30 && std::isfinite(best))) return false;
-        if (piv != col) {
-            for (int c = col; c <= p; ++c) std::swap(M[col][c], M[piv][c]);
-        }
-        const double inv = 1.0 / M[col][col];
-        for (int r = col + 1; r < p; ++r) {
-            const double fac = M[r][col] * inv;
-            for (int c = col; c <= p; ++c) M[r][c] -= fac * M[col][c];
-        }
-    }
-    for (int i = p - 1; i >= 0; --i) {
-        double sum = M[i][p];
-        for (int c = i + 1; c < p; ++c) sum -= M[i][c] * x[c];
-        x[i] = sum / M[i][i];
-        if (!std::isfinite(x[i])) return false;
-    }
-    return true;
 }
 
 __device__ inline double dev_sd_weight(double s) {
@@ -353,6 +323,39 @@ Full2x2Topology build_full_2x2_topology(int n, int nf, const int32_t* faces) {
     t.offsets.push_back(static_cast<int>(t.refs.size()));
     return t;
 }
+
+struct Slim2x2Workspace {
+    int nnz = 0;
+    unsigned grid_f = 0, grid_2n = 0, grid_nnz = 0;
+    GpuBuf<int32_t> d_faces;
+    GpuBuf<int> d_off, d_refs, d_rows, d_cols, d_vfoff, d_vfrefs;
+    GpuBuf<double> d_grad, d_area2, d_uv, d_cand, d_terms, d_vals, d_rhs, d_sol,
+                   d_ef, d_sv, d_steps, d_r0, d_r1;
+
+    Slim2x2Workspace(int n, int nf, const Full2x2Topology& topo,
+                     const int32_t* faces, const double* grad,
+                     const double* area2, const double* uv, bool alloc_sv = false)
+        : nnz(topo.csr.back()),
+          grid_f(static_cast<unsigned>((nf + 255) / 256)),
+          grid_2n(static_cast<unsigned>((2 * n + 255) / 256)),
+          grid_nnz(static_cast<unsigned>((nnz + 255) / 256)),
+          d_cand(static_cast<size_t>(2 * n)), d_terms(static_cast<size_t>(7 * nf)),
+          d_vals(static_cast<size_t>(nnz)), d_rhs(static_cast<size_t>(2 * n)),
+          d_sol(static_cast<size_t>(2 * n)), d_ef(static_cast<size_t>(nf)),
+          d_sv(alloc_sv ? static_cast<size_t>(nf) : 0), d_steps(static_cast<size_t>(nf)),
+          d_r0(static_cast<size_t>(grid_f)), d_r1(static_cast<size_t>(grid_f)) {
+        d_faces.upload(faces, static_cast<size_t>(3 * nf));
+        d_off.upload(topo.offsets.data(), topo.offsets.size());
+        d_refs.upload(topo.refs.data(), topo.refs.size());
+        d_rows.upload(topo.rows.data(), topo.rows.size());
+        d_cols.upload(topo.cols.data(), topo.cols.size());
+        d_vfoff.upload(topo.vf_off.data(), topo.vf_off.size());
+        d_vfrefs.upload(topo.vf_refs.data(), topo.vf_refs.size());
+        d_grad.upload(grad, static_cast<size_t>(6 * nf));
+        d_area2.upload(area2, static_cast<size_t>(nf));
+        d_uv.upload(uv, static_cast<size_t>(2 * n));
+    }
+};
 
 }  // namespace
 }  // namespace wf::surface_cuda
@@ -652,35 +655,12 @@ extern "C" int wf_cuda_fibre_slim_v1(const wf_cuda_fibre_slim_in_v1* in,
         }
 
         // Step 2: Resident GPU Fibre-Aligned SLIM loop!
-        const int nnz = topo.csr.back();
-        GpuBuf<int32_t> d_faces; d_faces.upload(in->faces, static_cast<size_t>(3 * nf));
-        GpuBuf<int> d_off, d_refs, d_rows, d_cols, d_vfoff, d_vfrefs;
-        d_off.upload(topo.offsets.data(), topo.offsets.size());
-        d_refs.upload(topo.refs.data(), topo.refs.size());
-        d_rows.upload(topo.rows.data(), topo.rows.size());
-        d_cols.upload(topo.cols.data(), topo.cols.size());
-        d_vfoff.upload(topo.vf_off.data(), topo.vf_off.size());
-        d_vfrefs.upload(topo.vf_refs.data(), topo.vf_refs.size());
+        Slim2x2Workspace ws(n, nf, topo, in->faces, in->grad, in->area2, h_uv.data(), true);
 
-        GpuBuf<double> d_grad, d_area2, d_uv, d_cand(static_cast<size_t>(2 * n)),
-                       d_terms(static_cast<size_t>(7 * nf)), d_vals(static_cast<size_t>(nnz)),
-                       d_rhs(static_cast<size_t>(2 * n)), d_du(static_cast<size_t>(2 * n)),
-                       d_ef(static_cast<size_t>(nf)), d_sv(static_cast<size_t>(nf)),
-                       d_steps(static_cast<size_t>(nf)),
-                       d_r0(static_cast<size_t>((nf + 255) / 256)),
-                       d_r1(static_cast<size_t>((nf + 255) / 256));
-        d_grad.upload(in->grad, static_cast<size_t>(6 * nf));
-        d_area2.upload(in->area2, static_cast<size_t>(nf));
-        d_uv.upload(h_uv.data(), static_cast<size_t>(2 * n));
-
-        const unsigned grid_f = static_cast<unsigned>((nf + 255) / 256);
-        const unsigned grid_2n = static_cast<unsigned>((2 * n + 255) / 256);
-        const unsigned grid_nnz = static_cast<unsigned>((nnz + 255) / 256);
-
-        k_fa_energy<<<grid_f, 256>>>(nf, d_faces.ptr, d_grad.ptr, d_area2.ptr, d_uv.ptr,
-                                     in->align_weight, d_ef.ptr, d_sv.ptr);
-        const double min_sv = run_reduce(nf, d_sv.ptr, d_r0, d_r1, 1);
-        double e_cur = run_reduce(nf, d_ef.ptr, d_r0, d_r1, 0);
+        k_fa_energy<<<ws.grid_f, 256>>>(nf, ws.d_faces.ptr, ws.d_grad.ptr, ws.d_area2.ptr, ws.d_uv.ptr,
+                                        in->align_weight, ws.d_ef.ptr, ws.d_sv.ptr);
+        const double min_sv = run_reduce(nf, ws.d_sv.ptr, ws.d_r0, ws.d_r1, 1);
+        double e_cur = run_reduce(nf, ws.d_ef.ptr, ws.d_r0, ws.d_r1, 0);
         const double sv_floor = in->seed_uv ? 0.0 : 1e-6;
         if (!std::isfinite(e_cur) || !(min_sv > sv_floor))
             throw std::runtime_error("GPU fibre-slim seed contains flipped or singular faces");
@@ -689,7 +669,7 @@ extern "C" int wf_cuda_fibre_slim_v1(const wf_cuda_fibre_slim_in_v1* in,
 
         GpuRealSpdSolver s_solver(2 * n, topo.csr, topo.cols, in->precision_mode, true, true, true);
         GpuBuf<double> d_grad_n2(1);
-        constexpr int kAaM = 5;
+        constexpr int kAaM = wf::slim_probe::kAaM;
         bool use_aa = false;
         std::vector<GpuBuf<double>> d_dg(kAaM), d_dt(kAaM);
         GpuBuf<double> d_g_prev, d_t_prev, d_g_cur;
@@ -719,17 +699,50 @@ extern "C" int wf_cuda_fibre_slim_v1(const wf_cuda_fibre_slim_in_v1* in,
                 }
             }
         }
-        bool aa_has_prev = false;
-        int aa_p = 0;
-        int aa_head = 0;
-        int aa_rejects = 0;
+        wf::slim_probe::FibreAnderson aa;
         auto gpu_dot_2n = [&](const double* a, const double* b) -> double {
             d_grad_n2.zero(1);
-            k_dot_real<<<grid_2n, 256>>>(2 * n, a, b, d_grad_n2.ptr);
+            k_dot_real<<<ws.grid_2n, 256>>>(2 * n, a, b, d_grad_n2.ptr);
             double v = 0.0;
             d_grad_n2.download(&v, 1);
             return v;
         };
+        const size_t n2_bytes = static_cast<size_t>(2 * n) * sizeof(double);
+        struct NvccAaOps {
+            int n, nf;
+            double align_weight;
+            size_t n2_bytes;
+            Slim2x2Workspace& ws;
+            std::vector<GpuBuf<double>>& dg; std::vector<GpuBuf<double>>& dt;
+            GpuBuf<double>& g_prev; GpuBuf<double>& t_prev; GpuBuf<double>& g_cur;
+            decltype(gpu_dot_2n)& dot;
+
+            void record_diff(int slot) {
+                const size_t s = static_cast<size_t>(slot);
+                k_aa_sub<<<ws.grid_2n, 256>>>(2 * n, g_cur.ptr, g_prev.ptr, dg[s].ptr);
+                k_aa_sub<<<ws.grid_2n, 256>>>(2 * n, ws.d_uv.ptr, t_prev.ptr, dt[s].ptr);
+            }
+            void save_prev() {
+                cuda_chk(cudaMemcpy(g_prev.ptr, g_cur.ptr, n2_bytes, cudaMemcpyDeviceToDevice), "AA save g");
+                cuda_chk(cudaMemcpy(t_prev.ptr, ws.d_uv.ptr, n2_bytes, cudaMemcpyDeviceToDevice), "AA save t");
+            }
+            double dot_dg_g(int si) { return dot(dg[static_cast<size_t>(si)].ptr, g_cur.ptr); }
+            double dot_dg_dg(int si, int sj) { return dot(dg[static_cast<size_t>(si)].ptr, dg[static_cast<size_t>(sj)].ptr); }
+            void begin_candidate() { cuda_chk(cudaMemcpy(ws.d_cand.ptr, ws.d_uv.ptr, n2_bytes, cudaMemcpyDeviceToDevice), "AA D2D"); }
+            void axpy_sub_dt(int si, double gamma) { k_aa_axpy_sub<<<ws.grid_2n, 256>>>(2 * n, gamma, dt[static_cast<size_t>(si)].ptr, ws.d_cand.ptr); }
+            double candidate_flip_step() {
+                k_aa_sub<<<ws.grid_2n, 256>>>(2 * n, ws.d_cand.ptr, ws.d_uv.ptr, ws.d_sol.ptr);
+                k_flip_bound_du<<<ws.grid_f, 256>>>(nf, ws.d_faces.ptr, ws.d_uv.ptr, ws.d_sol.ptr, 0, ws.d_steps.ptr);
+                return run_reduce(nf, ws.d_steps.ptr, ws.d_r0, ws.d_r1, 1);
+            }
+            double candidate_energy(double& min_sv) {
+                k_fa_energy<<<ws.grid_f, 256>>>(nf, ws.d_faces.ptr, ws.d_grad.ptr, ws.d_area2.ptr, ws.d_cand.ptr,
+                                                align_weight, ws.d_ef.ptr, ws.d_sv.ptr);
+                min_sv = run_reduce(nf, ws.d_sv.ptr, ws.d_r0, ws.d_r1, 1);
+                return run_reduce(nf, ws.d_ef.ptr, ws.d_r0, ws.d_r1, 0);
+            }
+            void accept_candidate() { std::swap(ws.d_uv.ptr, ws.d_cand.ptr); }
+        } aa_ops{n, nf, in->align_weight, n2_bytes, ws, d_dg, d_dt, d_g_prev, d_t_prev, d_g_cur, gpu_dot_2n};
         constexpr double kProx = 1e-5;
         const double ideal_e = 4.0 * std::max(std::accumulate(in->area2, in->area2 + nf, 0.0), 1e-12);
         wf::slim_probe::FibreStop stop(in->area2, nf);
@@ -738,14 +751,14 @@ extern "C" int wf_cuda_fibre_slim_v1(const wf_cuda_fibre_slim_in_v1* in,
         bool converged = false;
 
         for (uint32_t iter = 0; iter < in->max_iterations; ++iter) {
-            k_fa_local<<<grid_f, 256>>>(nf, d_faces.ptr, d_grad.ptr, d_uv.ptr, in->align_weight, d_terms.ptr);
-            k_assemble_rhs_2x2<<<grid_2n, 256>>>(n, d_vfoff.ptr, d_vfrefs.ptr, d_grad.ptr, d_area2.ptr,
-                                                 d_terms.ptr, nullptr, 0.0, d_rhs.ptr);
+            k_fa_local<<<ws.grid_f, 256>>>(nf, ws.d_faces.ptr, ws.d_grad.ptr, ws.d_uv.ptr, in->align_weight, ws.d_terms.ptr);
+            k_assemble_rhs_2x2<<<ws.grid_2n, 256>>>(n, ws.d_vfoff.ptr, ws.d_vfrefs.ptr, ws.d_grad.ptr, ws.d_area2.ptr,
+                                                    ws.d_terms.ptr, nullptr, 0.0, ws.d_rhs.ptr);
             bool solved = false;
             for (double mult : {1e-8, 1e-6, 1e-4, 1e-2}) {
-                k_assemble_full_2x2<<<grid_nnz, 256>>>(nnz, d_off.ptr, d_refs.ptr, d_rows.ptr, d_cols.ptr,
-                                                       d_grad.ptr, d_area2.ptr, d_terms.ptr, kProx, mult, d_vals.ptr);
-                if (s_solver.factor_and_solve(d_vals.ptr, d_rhs.ptr, d_du.ptr, 1e-10)) {
+                k_assemble_full_2x2<<<ws.grid_nnz, 256>>>(ws.nnz, ws.d_off.ptr, ws.d_refs.ptr, ws.d_rows.ptr, ws.d_cols.ptr,
+                                                          ws.d_grad.ptr, ws.d_area2.ptr, ws.d_terms.ptr, kProx, mult, ws.d_vals.ptr);
+                if (s_solver.factor_and_solve(ws.d_vals.ptr, ws.d_rhs.ptr, ws.d_sol.ptr, 1e-10)) {
                     any_cudss = any_cudss || s_solver.used_cudss();
                     any_mixed = any_mixed || s_solver.used_mixed();
                     solved = true;
@@ -754,23 +767,23 @@ extern "C" int wf_cuda_fibre_slim_v1(const wf_cuda_fibre_slim_in_v1* in,
             }
             if (!solved) throw std::runtime_error("GPU fibre-slim factorization failed");
 
-            k_flip_bound_du<<<grid_f, 256>>>(nf, d_faces.ptr, d_uv.ptr, d_du.ptr, 0, d_steps.ptr);
-            double step = run_reduce(nf, d_steps.ptr, d_r0, d_r1, 1);
+            k_flip_bound_du<<<ws.grid_f, 256>>>(nf, ws.d_faces.ptr, ws.d_uv.ptr, ws.d_sol.ptr, 0, ws.d_steps.ptr);
+            double step = run_reduce(nf, ws.d_steps.ptr, ws.d_r0, ws.d_r1, 1);
             if (!(step > 0.0 && step <= 1.0)) step = 1.0;
 
             double e_next = e_cur;
             double accepted_step = 0.0;
             bool accepted = false;
             for (int bt = 0; bt < 24 && step > 1e-12; ++bt) {
-                k_trial_uv<<<grid_2n, 256>>>(n, d_uv.ptr, d_du.ptr, step, 0, d_cand.ptr);
-                k_fa_energy<<<grid_f, 256>>>(nf, d_faces.ptr, d_grad.ptr, d_area2.ptr, d_cand.ptr,
-                                             in->align_weight, d_ef.ptr, nullptr);
-                e_next = run_reduce(nf, d_ef.ptr, d_r0, d_r1, 0);
+                k_trial_uv<<<ws.grid_2n, 256>>>(n, ws.d_uv.ptr, ws.d_sol.ptr, step, 0, ws.d_cand.ptr);
+                k_fa_energy<<<ws.grid_f, 256>>>(nf, ws.d_faces.ptr, ws.d_grad.ptr, ws.d_area2.ptr, ws.d_cand.ptr,
+                                                in->align_weight, ws.d_ef.ptr, nullptr);
+                e_next = run_reduce(nf, ws.d_ef.ptr, ws.d_r0, ws.d_r1, 0);
                 if (std::isfinite(e_next) && e_next < e_cur) {
                     if (use_aa) {
-                        k_aa_sub<<<grid_2n, 256>>>(2 * n, d_cand.ptr, d_uv.ptr, d_g_cur.ptr);
+                        k_aa_sub<<<ws.grid_2n, 256>>>(2 * n, ws.d_cand.ptr, ws.d_uv.ptr, d_g_cur.ptr);
                     }
-                    std::swap(d_uv.ptr, d_cand.ptr);
+                    std::swap(ws.d_uv.ptr, ws.d_cand.ptr);
                     accepted_step = step;
                     accepted = true;
                     break;
@@ -780,84 +793,13 @@ extern "C" int wf_cuda_fibre_slim_v1(const wf_cuda_fibre_slim_in_v1* in,
             iters_done = iter + 1;
             if (!accepted) {
                 d_grad_n2.zero(1);
-                k_dot_real<<<grid_2n, 256>>>(2 * n, d_rhs.ptr, d_rhs.ptr, d_grad_n2.ptr);
+                k_dot_real<<<ws.grid_2n, 256>>>(2 * n, ws.d_rhs.ptr, ws.d_rhs.ptr, d_grad_n2.ptr);
                 double g2 = 0.0;
                 d_grad_n2.download(&g2, 1);
                 converged = stop.stationary(g2, e_cur);
                 break;
             }
-            if (use_aa) {
-                const size_t n2_bytes = static_cast<size_t>(2 * n) * sizeof(double);
-                const bool had_prev = aa_has_prev;
-                if (had_prev) {
-                    const int slot = aa_head;
-                    k_aa_sub<<<grid_2n, 256>>>(2 * n, d_g_cur.ptr, d_g_prev.ptr, d_dg[slot].ptr);
-                    k_aa_sub<<<grid_2n, 256>>>(2 * n, d_uv.ptr, d_t_prev.ptr, d_dt[slot].ptr);
-                    aa_head = (aa_head + 1) % kAaM;
-                    if (aa_p < kAaM) ++aa_p;
-                }
-                // Save G(x_k) BEFORE any AA swap so d_t_prev is never contaminated with x_AA.
-                cuda_chk(cudaMemcpy(d_g_prev.ptr, d_g_cur.ptr, n2_bytes, cudaMemcpyDeviceToDevice), "AA save g");
-                cuda_chk(cudaMemcpy(d_t_prev.ptr, d_uv.ptr, n2_bytes, cudaMemcpyDeviceToDevice), "AA save t");
-                aa_has_prev = true;
-                if (had_prev && aa_p >= 1) {
-                    double G[kAaM * kAaM]{};
-                    double rhs_aa[kAaM]{};
-                    double gamma[kAaM]{};
-                    double tr = 0.0;
-                    bool dots_ok = true;
-                    for (int i = 0; i < aa_p && dots_ok; ++i) {
-                        const int si = (aa_head - aa_p + i + kAaM) % kAaM;
-                        rhs_aa[i] = gpu_dot_2n(d_dg[si].ptr, d_g_cur.ptr);
-                        if (!std::isfinite(rhs_aa[i])) dots_ok = false;
-                        for (int j = i; j < aa_p && dots_ok; ++j) {
-                            const int sj = (aa_head - aa_p + j + kAaM) % kAaM;
-                            const double d = gpu_dot_2n(d_dg[si].ptr, d_dg[sj].ptr);
-                            if (!std::isfinite(d)) { dots_ok = false; break; }
-                            G[i * aa_p + j] = d;
-                            G[j * aa_p + i] = d;
-                        }
-                        tr += G[i * aa_p + i];
-                    }
-                    bool aa_accepted = false;
-                    if (dots_ok && tr > 0.0 && std::isfinite(tr)) {
-                        const double reg = 1e-10 * (tr / aa_p) + 1e-14;
-                        for (int i = 0; i < aa_p; ++i) G[i * aa_p + i] += reg;
-                        if (solve_small_spd_host(aa_p, G, rhs_aa, gamma)) {
-                            double l1 = 0.0;
-                            for (int i = 0; i < aa_p; ++i) l1 += std::abs(gamma[i]);
-                            if (std::isfinite(l1) && l1 <= 20.0) {
-                                cuda_chk(cudaMemcpy(d_cand.ptr, d_uv.ptr, n2_bytes, cudaMemcpyDeviceToDevice), "AA D2D");
-                                for (int i = 0; i < aa_p; ++i) {
-                                    const int si = (aa_head - aa_p + i + kAaM) % kAaM;
-                                    k_aa_axpy_sub<<<grid_2n, 256>>>(2 * n, gamma[i], d_dt[si].ptr, d_cand.ptr);
-                                }
-                                k_aa_sub<<<grid_2n, 256>>>(2 * n, d_cand.ptr, d_uv.ptr, d_du.ptr);
-                                k_flip_bound_du<<<grid_f, 256>>>(nf, d_faces.ptr, d_uv.ptr, d_du.ptr, 0, d_steps.ptr);
-                                const double aa_flip = run_reduce(nf, d_steps.ptr, d_r0, d_r1, 1);
-                                if (aa_flip >= 1.0) {
-                                    k_fa_energy<<<grid_f, 256>>>(nf, d_faces.ptr, d_grad.ptr, d_area2.ptr, d_cand.ptr,
-                                                                 in->align_weight, d_ef.ptr, d_sv.ptr);
-                                    const double aa_sv = run_reduce(nf, d_sv.ptr, d_r0, d_r1, 1);
-                                    const double e_aa = run_reduce(nf, d_ef.ptr, d_r0, d_r1, 0);
-                                    if (aa_sv > 0.0 && std::isfinite(e_aa) && e_aa < e_next) {
-                                        std::swap(d_uv.ptr, d_cand.ptr);
-                                        e_next = e_aa;
-                                        aa_rejects = 0;
-                                        aa_accepted = true;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if (!aa_accepted && ++aa_rejects >= 3) {
-                        aa_p = 0;
-                        aa_head = 0;
-                        aa_has_prev = false;
-                        aa_rejects = 0;
-                    }
-                }
-            }
+            if (use_aa) aa.step(e_next, aa_ops);
             const double rel = (e_cur - e_next) / std::max(e_cur, 1.0);
             if (rel <= in->rtol) ++small_rel_streak;
             else small_rel_streak = 0;
@@ -867,7 +809,7 @@ extern "C" int wf_cuda_fibre_slim_v1(const wf_cuda_fibre_slim_in_v1* in,
             if (converged) break;
         }
 
-        d_uv.download(out->out_uv, static_cast<size_t>(2 * n));
+        ws.d_uv.download(out->out_uv, static_cast<size_t>(2 * n));
         out->iterations = iters_done;
         out->converged = converged ? 1 : 0;
         out->used_cudss = any_cudss ? 1 : 0;
@@ -924,39 +866,17 @@ extern "C" int wf_cuda_slim_v2(const wf_cuda_slim_in_v2* in,
         }
 
         const auto topo = build_full_2x2_topology(n, nf, in->faces);
-        const int nnz = topo.csr.back();
-        GpuBuf<int32_t> d_faces; d_faces.upload(in->faces, static_cast<size_t>(3 * nf));
-        GpuBuf<int> d_off, d_refs, d_rows, d_cols, d_vfoff, d_vfrefs;
-        d_off.upload(topo.offsets.data(), topo.offsets.size());
-        d_refs.upload(topo.refs.data(), topo.refs.size());
-        d_rows.upload(topo.rows.data(), topo.rows.size());
-        d_cols.upload(topo.cols.data(), topo.cols.size());
-        d_vfoff.upload(topo.vf_off.data(), topo.vf_off.size());
-        d_vfrefs.upload(topo.vf_refs.data(), topo.vf_refs.size());
+        Slim2x2Workspace ws(n, nf, topo, in->faces, grad.data(), area2.data(), in->seed, false);
 
-        GpuBuf<double> d_grad, d_area2, d_uv, d_cand(static_cast<size_t>(2 * n)),
-                       d_terms(static_cast<size_t>(7 * nf)), d_vals(static_cast<size_t>(nnz)),
-                       d_rhs(static_cast<size_t>(2 * n)), d_sol(static_cast<size_t>(2 * n)),
-                       d_ef(static_cast<size_t>(nf)), d_steps(static_cast<size_t>(nf)),
-                       d_r0(static_cast<size_t>((nf + 255) / 256)),
-                       d_r1(static_cast<size_t>((nf + 255) / 256));
-        d_grad.upload(grad.data(), grad.size());
-        d_area2.upload(area2.data(), area2.size());
-        d_uv.upload(in->seed, static_cast<size_t>(2 * n));
-
-        const unsigned grid_f = static_cast<unsigned>((nf + 255) / 256);
-        const unsigned grid_2n = static_cast<unsigned>((2 * n + 255) / 256);
-        const unsigned grid_nnz = static_cast<unsigned>((nnz + 255) / 256);
-
-        k_sd_energy<<<grid_f, 256>>>(nf, d_faces.ptr, d_grad.ptr, d_area2.ptr, d_uv.ptr, d_ef.ptr);
-        const double init_e = run_reduce(nf, d_ef.ptr, d_r0, d_r1, 0) / total_area;
+        k_sd_energy<<<ws.grid_f, 256>>>(nf, ws.d_faces.ptr, ws.d_grad.ptr, ws.d_area2.ptr, ws.d_uv.ptr, ws.d_ef.ptr);
+        const double init_e = run_reduce(nf, ws.d_ef.ptr, ws.d_r0, ws.d_r1, 0) / total_area;
         if (!(init_e > 0.0 && std::isfinite(init_e))) throw std::runtime_error("invalid slim_v2 initial energy");
         out->history[0] = init_e;
 
         GpuRealSpdSolver solver(2 * n, topo.csr, topo.cols, in->precision_mode, true, true, false);
         out->iterations = 0;
         out->converged = 0;
-        out->nnz = nnz;
+        out->nnz = ws.nnz;
         out->accepted = 0;
         out->clipped = 0;
         out->backtracks = 0;
@@ -964,27 +884,27 @@ extern "C" int wf_cuda_slim_v2(const wf_cuda_slim_in_v2* in,
 
         for (int iter = 0; iter < in->max_iterations; ++iter) {
             const double before = out->history[iter];
-            k_sd_local<<<grid_f, 256>>>(nf, d_faces.ptr, d_grad.ptr, d_uv.ptr, d_terms.ptr);
-            k_assemble_full_2x2<<<grid_nnz, 256>>>(nnz, d_off.ptr, d_refs.ptr, d_rows.ptr, d_cols.ptr,
-                                                   d_grad.ptr, d_area2.ptr, d_terms.ptr, 1e-4, 0.0, d_vals.ptr);
-            k_assemble_rhs_2x2<<<grid_2n, 256>>>(n, d_vfoff.ptr, d_vfrefs.ptr, d_grad.ptr, d_area2.ptr,
-                                                 d_terms.ptr, d_uv.ptr, 1e-4, d_rhs.ptr);
-            if (!solver.factor_and_solve(d_vals.ptr, d_rhs.ptr, d_sol.ptr, 1e-11))
+            k_sd_local<<<ws.grid_f, 256>>>(nf, ws.d_faces.ptr, ws.d_grad.ptr, ws.d_uv.ptr, ws.d_terms.ptr);
+            k_assemble_full_2x2<<<ws.grid_nnz, 256>>>(ws.nnz, ws.d_off.ptr, ws.d_refs.ptr, ws.d_rows.ptr, ws.d_cols.ptr,
+                                                      ws.d_grad.ptr, ws.d_area2.ptr, ws.d_terms.ptr, 1e-4, 0.0, ws.d_vals.ptr);
+            k_assemble_rhs_2x2<<<ws.grid_2n, 256>>>(n, ws.d_vfoff.ptr, ws.d_vfrefs.ptr, ws.d_grad.ptr, ws.d_area2.ptr,
+                                                    ws.d_terms.ptr, ws.d_uv.ptr, 1e-4, ws.d_rhs.ptr);
+            if (!solver.factor_and_solve(ws.d_vals.ptr, ws.d_rhs.ptr, ws.d_sol.ptr, 1e-11))
                 throw std::runtime_error("GPU slim_v2 factorization failed");
             any_mixed = any_mixed || solver.used_mixed();
 
-            k_flip_bound_du<<<grid_f, 256>>>(nf, d_faces.ptr, d_uv.ptr, d_sol.ptr, 1, d_steps.ptr);
-            double step = run_reduce(nf, d_steps.ptr, d_r0, d_r1, 1);
+            k_flip_bound_du<<<ws.grid_f, 256>>>(nf, ws.d_faces.ptr, ws.d_uv.ptr, ws.d_sol.ptr, 1, ws.d_steps.ptr);
+            double step = run_reduce(nf, ws.d_steps.ptr, ws.d_r0, ws.d_r1, 1);
             if (!(step > 0.0 && step <= 1.0)) throw std::runtime_error("invalid GPU slim_v2 flip bound");
             if (step < 1.0) ++out->clipped;
 
             double after = before;
             for (int att = 0; att < 12; ++att) {
-                k_trial_uv<<<grid_2n, 256>>>(n, d_uv.ptr, d_sol.ptr, step, 1, d_cand.ptr);
-                k_sd_energy<<<grid_f, 256>>>(nf, d_faces.ptr, d_grad.ptr, d_area2.ptr, d_cand.ptr, d_ef.ptr);
-                const double cand_e = run_reduce(nf, d_ef.ptr, d_r0, d_r1, 0) / total_area;
+                k_trial_uv<<<ws.grid_2n, 256>>>(n, ws.d_uv.ptr, ws.d_sol.ptr, step, 1, ws.d_cand.ptr);
+                k_sd_energy<<<ws.grid_f, 256>>>(nf, ws.d_faces.ptr, ws.d_grad.ptr, ws.d_area2.ptr, ws.d_cand.ptr, ws.d_ef.ptr);
+                const double cand_e = run_reduce(nf, ws.d_ef.ptr, ws.d_r0, ws.d_r1, 0) / total_area;
                 if (cand_e > 0.0 && cand_e < before) {
-                    std::swap(d_uv.ptr, d_cand.ptr);
+                    std::swap(ws.d_uv.ptr, ws.d_cand.ptr);
                     ++out->accepted;
                     after = cand_e;
                     break;
@@ -999,7 +919,7 @@ extern "C" int wf_cuda_slim_v2(const wf_cuda_slim_in_v2* in,
             }
         }
 
-        d_uv.download(out->uv, static_cast<size_t>(2 * n));
+        ws.d_uv.download(out->uv, static_cast<size_t>(2 * n));
         for (int axis = 0; axis < 2; ++axis) {
             double mn = out->uv[axis];
             for (int i = 1; i < n; ++i) mn = std::min(mn, out->uv[2 * i + axis]);

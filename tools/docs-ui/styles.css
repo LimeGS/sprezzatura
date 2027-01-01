@@ -6,10 +6,11 @@ html {
   --sub: #f8fafb;
   --ink: #161b26;
   --text: #444e60;
-  --muted: #647083;
+  --muted: #556072;
   --border: #e5e8ed;
-  --line: #dce1e7;
+  --line: #7d8899;
   --accent: #007b71;
+  --focus: #007b71;
   --soft: #e3f6f2;
   --head: 65px;
   --left: clamp(238px, 20vw, 287px);
@@ -26,8 +27,9 @@ html[data-theme='dark'] {
   --text: #c6d0e1;
   --muted: #9dabc0;
   --border: #2a3340;
-  --line: #384455;
+  --line: #66758a;
   --accent: #5ad5bf;
+  --focus: #5ad5bf;
   --soft: #143b3b;
   color-scheme: dark;
 }
@@ -64,8 +66,10 @@ button svg {
 button:focus-visible,
 a:focus-visible,
 input:focus-visible,
+summary:focus-visible,
+select:focus-visible,
 canvas:focus-visible {
-  outline: 3px solid #39cbbb;
+  outline: 3px solid var(--focus);
   outline-offset: 2px;
 }
 a {
@@ -166,7 +170,7 @@ header {
 }
 .find {
   margin-left: auto;
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   box-shadow: 0 1px 2px #131a2705;
   background: var(--sub);
   width: clamp(195px, 20.5vw, 300px);
@@ -355,6 +359,7 @@ p {
     0 1px 3px #16293905;
 }
 .viewport {
+  --focus: #5ad5bf;
   height: clamp(310px, 26.4vw, 422px);
   position: relative;
   isolation: isolate;
@@ -427,7 +432,6 @@ p {
   position: absolute;
   right: 14px;
   gap: 0;
-  overflow: hidden;
   color: #e4eeff;
   backdrop-filter: blur(8px);
 }
@@ -443,6 +447,23 @@ p {
   border-radius: 0;
   width: 33px;
   height: 32px;
+}
+.tools .icon:first-child {
+  border-radius: 7px 0 0 7px;
+}
+.tools .icon:last-child {
+  border-radius: 0 7px 7px 0;
+}
+.zoom .icon:first-child {
+  border-radius: 7px 7px 0 0;
+}
+.zoom .icon:last-child {
+  border-radius: 0 0 7px 7px;
+}
+.tools .icon:focus-visible,
+.zoom .icon:focus-visible {
+  position: relative;
+  z-index: 1;
 }
 .tools button + button {
   border-left: 1px solid #ffffff21;
@@ -660,7 +681,6 @@ dialog::backdrop,
 .finder input {
   flex: 1;
   font-size: 16px;
-  outline: none;
   min-width: 0;
 }
 .finder > div {

@@ -115,7 +115,7 @@ def test_mounts_are_derived_from_the_attempt(tmp_path):
     assert mounts[str(tmp_path / "bulk")] == "rw"
 
 
-def test_non_native_container_defaults_to_isolated_network_and_scoped_mounts(tmp_path):
+def test_non_native_container_defaults_to_isolated_network(tmp_path):
     data_root = tmp_path / "data"
     workspace = data_root / "workspaces" / "run-1"
     output_path = workspace / "cli-output"
@@ -125,8 +125,7 @@ def test_non_native_container_defaults_to_isolated_network_and_scoped_mounts(tmp
 
     docker_argv = containerize(argv, env, workspace, output_path=str(output_path))
     assert docker_argv[docker_argv.index("--network") + 1] == "none"
-    assert f"{data_root}:{data_root}:ro" not in docker_argv
-    assert f"{workspace}:{workspace}" in docker_argv
+    assert f"{workspace.resolve()}:{workspace.resolve()}" in docker_argv
 
     override = containerize(
         argv,
@@ -137,17 +136,107 @@ def test_non_native_container_defaults_to_isolated_network_and_scoped_mounts(tmp
     assert override[override.index("--network") + 1] == "bridge"
 
 
-def test_argument_inputs_outside_known_roots_are_read_only(tmp_path):
-    external = tmp_path / "external" / "field.npy"
-    external.parent.mkdir()
-    external.write_bytes(b"x")
-    mounts = dict(container_mounts(["prepared", "mesh", "--config", str(external)], ENV, tmp_path / "work"))
-    assert mounts[str(external.parent)] == "ro"
+def test_argument_inputs_outside_known_roots_are_not_mounted(tmp_path):
+    data_root = tmp_path / "data"
+    workspace = data_root / "workspaces" / "run-1"
+    workspace.mkdir(parents=True)
+    outside = tmp_path / "outside-host-dir"
+    outside.mkdir()
+    marker = outside / "marker.dat"
+    marker.write_bytes(b"secret")
+    escape_link = data_root / "escape-link"
+    escape_link.symlink_to(outside)
+
+    env = {**ENV, "STUDIO_DATA_ROOT": str(data_root)}
+    tail = [
+        "demo",
+        "--output",
+        str(workspace / "cli-output"),
+        "--device",
+        str(marker),
+        f"--config={outside / 'field.npy'}",
+        "--input",
+        str(escape_link / "marker.dat"),
+    ]
+    mounts = container_mounts(tail, env, workspace, str(workspace / "cli-output"))
+    resolved_mounts = {Path(path).resolve() for path, _ in mounts}
+    assert outside.resolve() not in resolved_mounts
+    assert all(not path.is_relative_to(outside.resolve()) for path in resolved_mounts)
+
+    docker_argv = containerize(["winding-field", *tail], env, workspace, output_path=str(workspace / "cli-output"))
+    volume_specs = [docker_argv[i + 1] for i, item in enumerate(docker_argv) if item == "-v"]
+    assert not any(str(outside) in spec for spec in volume_specs)
 
 
-def test_root_mount_is_refused(tmp_path):
+def test_legitimate_inputs_within_allowlisted_roots_mount_as_expected(tmp_path):
+    data_root = tmp_path / "data"
+    workspace = tmp_path / "work"
+    ct_root = tmp_path / "ct"
+    extra_root = tmp_path / "extra"
+    for folder in (data_root, workspace, ct_root, extra_root):
+        folder.mkdir(parents=True)
+    data_file = data_root / "config.json"
+    ct_file = ct_root / "volume.zarr"
+    extra_file = extra_root / "weights.npy"
+    for file_path in (data_file, ct_file, extra_file):
+        file_path.write_bytes(b"ok")
+
+    env = {
+        **ENV,
+        "STUDIO_DATA_ROOT": str(data_root),
+        "WINDING_CT_ROOTS": str(ct_root),
+        "STUDIO_WORKER_CONTAINER_MOUNTS": f"{extra_root}:ro",
+    }
+    tail = ["prepared", "mesh", "--config", str(data_file), "--ct", str(ct_file), "--weights", str(extra_file)]
+    mounts = dict(container_mounts(tail, env, workspace))
+    assert mounts == {
+        str(workspace.resolve()): "rw",
+        str(data_root.resolve()): "ro",
+        str(ct_root.resolve()): "ro",
+        str(extra_root.resolve()): "ro",
+    }
+
+
+def test_root_mount_symlink_to_root_and_colon_mount_paths_are_refused(tmp_path):
     with pytest.raises(ValueError):
         container_mounts(["status"], {**ENV, "STUDIO_WORKER_CONTAINER_MOUNTS": "/:rw"}, tmp_path)
+
+    root_link = tmp_path / "root-link"
+    root_link.symlink_to("/")
+    with pytest.raises(ValueError):
+        container_mounts(["status"], {**ENV, "STUDIO_WORKER_CONTAINER_MOUNTS": f"{root_link}:ro"}, tmp_path)
+
+    colon_dir = tmp_path / "bad:dir"
+    colon_dir.mkdir()
+    with pytest.raises(ValueError):
+        container_mounts(["status"], {**ENV, "STUDIO_DATA_ROOT": str(colon_dir)}, tmp_path)
+    with pytest.raises(ValueError):
+        container_mounts(["status"], ENV, colon_dir)
+
+
+def test_launch_does_not_mount_outside_device_argument(tmp_path, monkeypatch):
+    captured = _capture(monkeypatch)
+    data_root = tmp_path / "data"
+    workspace = data_root / "workspaces" / "run-1"
+    outside = tmp_path / "outside-host-dir"
+    workspace.mkdir(parents=True)
+    outside.mkdir()
+    marker_file = outside / "marker.dat"
+    marker_file.write_bytes(b"secret")
+
+    for key, value in {**ENV, "STUDIO_DATA_ROOT": str(data_root)}.items():
+        monkeypatch.setenv(key, value)
+
+    launcher.launch(
+        argv=["winding-field", "demo", "--output", str(workspace / "cli-output"), "--device", str(marker_file)],
+        env={"STUDIO_OPERATION_ID": "ct.demo.classical", "STUDIO_ATTEMPT_ID": "attempt-10"},
+        cwd=workspace,
+        logs=tmp_path / "logs",
+        output_path=str(workspace / "cli-output"),
+    )
+    docker_argv = captured["argv"]
+    volume_specs = [docker_argv[i + 1] for i, item in enumerate(docker_argv) if item == "-v"]
+    assert not any(str(outside) in spec for spec in volume_specs)
 
 
 def test_gpus_and_forwarded_environment():

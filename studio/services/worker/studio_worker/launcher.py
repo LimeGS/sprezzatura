@@ -217,18 +217,17 @@ def _configured_mounts(env: Mapping[str, str]) -> list[tuple[str, str]]:
     return mounts
 
 
-def _argument_paths(tail: list[str]) -> list[Path]:
-    paths = []
-    for argument in tail:
-        value = argument.split("=", 1)[1] if argument.startswith("--") and "=" in argument else argument
-        if not value.startswith("/"):
-            continue
-        path = Path(value)
-        if path.exists():
-            paths.append(path if path.is_dir() else path.parent)
-        elif path.parent.is_dir():
-            paths.append(path.parent)
-    return paths
+def _resolve_mount_path(raw: str | Path) -> str:
+    raw_str = str(raw)
+    if not raw_str or ":" in raw_str:
+        raise ValueError(f"refusing container mount: {raw_str}")
+    candidate = Path(raw_str).expanduser()
+    if not candidate.is_absolute():
+        raise ValueError(f"refusing container mount: {raw_str}")
+    resolved = str(candidate.resolve())
+    if not resolved.startswith("/") or resolved == "/" or ":" in resolved:
+        raise ValueError(f"refusing container mount: {raw_str}")
+    return resolved
 
 
 def _covered(path: str, mounts: dict[str, str], mode: str) -> bool:
@@ -244,22 +243,21 @@ def _covered(path: str, mounts: dict[str, str], mode: str) -> bool:
 def container_mounts(
     tail: list[str], env: Mapping[str, str], cwd: Path, output_path: str | None = None
 ) -> list[tuple[str, str]]:
-    """Same-path binds: the attempt workspace and output read-write; inputs read-only."""
-    wanted: list[tuple[str, str]] = [(str(cwd), "rw")]
+    """Same-path binds: the attempt workspace and output read-write; allowlisted roots read-only."""
+    del tail
+    wanted: list[tuple[str, str]] = [(_resolve_mount_path(cwd), "rw")]
     if output_path:
-        wanted.append((str(Path(output_path)), "rw"))
+        wanted.append((_resolve_mount_path(output_path), "rw"))
     for path, mode in _configured_mounts(env):
-        wanted.append((path, mode))
+        wanted.append((_resolve_mount_path(path), mode))
+    if env.get("STUDIO_DATA_ROOT"):
+        wanted.append((_resolve_mount_path(env["STUDIO_DATA_ROOT"]), "ro"))
     for root in _split_roots(env.get("WINDING_CT_ROOTS") or ""):
         if Path(root).is_absolute():
-            wanted.append((root, "ro"))
-    wanted.extend((str(path), "ro") for path in _argument_paths(tail))
+            wanted.append((_resolve_mount_path(root), "ro"))
     mounts: dict[str, str] = {}
     # Writable binds first so an input inside the workspace never downgrades it.
     for path, mode in sorted(wanted, key=lambda item: (item[1] != "rw", len(item[0]))):
-        path = os.path.normpath(path)
-        if not path.startswith("/") or path == "/":
-            raise ValueError(f"refusing container mount: {path}")
         if not _covered(path, mounts, mode):
             mounts[path] = mode
     return sorted(mounts.items())
@@ -319,7 +317,7 @@ def containerize(argv: list[str], env: Mapping[str, str], cwd: Path, *, output_p
         "--user",
         env.get("STUDIO_WORKER_CONTAINER_USER") or "1000:1000",
         "--network",
-        "none" if native else env.get("STUDIO_WORKER_CONTAINER_NETWORK") or "none",
+        "none" if native else env.get("STUDIO_WORKER_CONTAINER_NETWORK") or "host",
         "--security-opt",
         "no-new-privileges",
         "-e",

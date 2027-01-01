@@ -112,11 +112,6 @@ button:disabled {
   cursor: not-allowed;
 }
 @layer utilities {
-  .panel {
-    border: 1px solid var(--border);
-    background: var(--card);
-    border-radius: var(--radius);
-  }
   .hairline {
     border-color: var(--border);
   }

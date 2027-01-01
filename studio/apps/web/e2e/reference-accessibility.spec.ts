@@ -179,3 +179,145 @@ test("contrast: controls expose native focus outlines, high-contrast borders, an
   expect(forcedFocus.outlineStyle).toBe("solid");
   expect(forcedFocus.outlineWidth).toBe("2px");
 });
+
+test("semantics: Field bindings, multi-control fieldsets, and TableHead scope='col' hold across screens", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1586, height: 992 });
+  await page.addInitScript(() => localStorage.setItem("studio.view", "expert"));
+  await installReferenceApi(page, "full");
+
+  // 1. Resources: upload file input binding, remote fieldset without nested labels, and TableHead scope="col"
+  await page.goto("/resources");
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(page.locator("label label")).toHaveCount(0);
+
+  // Switch to Import assets -> Upload a file
+  const importTab = page.getByRole("button", { name: "Import assets", exact: true });
+  if ((await importTab.count()) > 0) await importTab.click();
+  await page.getByLabel("Mode", { exact: true }).selectOption("upload");
+  const fileInput = page.getByLabel("File", { exact: true });
+  await expect(fileInput).toHaveAttribute("type", "file");
+  const fileDescribedBy = await fileInput.getAttribute("aria-describedby");
+  expect(fileDescribedBy).toBeTruthy();
+  await expect(page.locator(`[id="${fileDescribedBy}"]`)).toContainText("chunked at 8 MiB");
+
+  // Switch to Remote URL mode -> verify fieldset, legend, Source URL binding, and no nested <label>
+  await page.getByLabel("Mode", { exact: true }).selectOption("remote");
+  const remoteGroup = page.getByRole("group", { name: "Remote source" });
+  await expect(remoteGroup).toBeVisible();
+  const sourceUrl = remoteGroup.getByLabel("Source URL", { exact: true });
+  await expect(sourceUrl).toBeVisible();
+  const urlDescribedBy = await sourceUrl.getAttribute("aria-describedby");
+  expect(urlDescribedBy).toBeTruthy();
+  await expect(page.locator(`[id="${urlDescribedBy}"]`)).toContainText("remote imports are disabled");
+  await expect(remoteGroup.getByLabel(/Register metadata only/)).toBeVisible();
+  await expect(page.locator("label label")).toHaveCount(0);
+
+  // 2. Plan screen with run reference having both producer select and secondary path input
+  const recipe = {
+    id: "mesh.from_run",
+    operation_id: "wf.mesh_extract",
+    title: "Mesh from run",
+    category: "module",
+    runtime_requirements: {},
+    defaults: {},
+    notes: [],
+    run_references: {
+      field_run: ["wf.prepared_mesh"],
+    },
+    parameters: {
+      type: "object",
+      properties: {
+        field_run: { type: "string" },
+      },
+      required: ["field_run"],
+    },
+  };
+  const operation = {
+    operation_id: "wf.mesh_extract",
+    parameters: {
+      field_run: { value_kind: "run_ref", producers: ["wf.prepared_mesh"] },
+    },
+  };
+  await page.route("**/recipes", (route) => route.fulfill({ json: { recipes: [recipe] } }));
+  await page.route("**/operations", (route) => route.fulfill({ json: { operations: [operation] } }));
+  await page.goto("/plan?recipe=mesh.from_run");
+  const refGroup = page.getByRole("group", { name: "field_run *" });
+  await expect(refGroup).toBeVisible();
+  await expect(refGroup.getByLabel("Producer run", { exact: true })).toBeVisible();
+  await expect(refGroup.getByLabel("Level folder", { exact: true })).toBeVisible();
+  await expect(page.locator("label label")).toHaveCount(0);
+
+  // 3. Verify every TableHead renders scope="col" on Catalog, Runs, and Resources
+  for (const routePath of ["/", "/runs", "/resources"]) {
+    await page.goto(routePath);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    const tableHeads = page.locator('th[data-slot="table-head"]');
+    const count = await tableHeads.count();
+    if (count > 0) {
+      for (let i = 0; i < count; i += 1) {
+        await expect(tableHeads.nth(i)).toHaveAttribute("scope", "col");
+      }
+    }
+  }
+});
+
+test("shell a11y: skip link, dynamic titles, sidebar disclosure ARIA, focus transfer, and fallback landmarks", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await installReferenceApi(page, "full");
+  await page.addInitScript(() => {
+    localStorage.setItem("studio.view", "expert");
+  });
+
+  await page.goto("/");
+  await expect(page).toHaveTitle("Catalog - Winding Field Studio");
+
+  // First Tab reveals the skip link and activating it focuses <main id="main-content">
+  await page.keyboard.press("Tab");
+  const skipLink = page.getByRole("link", { name: "Skip to main content" });
+  await expect(skipLink).toBeFocused();
+  await expect(skipLink).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("main#main-content")).toBeFocused();
+
+  // Desktop sidebar toggle exposes aria-expanded and aria-controls="studio-sidebar"
+  const toggle = page.getByRole("button", { name: "Toggle sidebar" });
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(toggle).toHaveAttribute("aria-controls", "studio-sidebar");
+  await expect(page.locator("aside#studio-sidebar")).toBeVisible();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator("aside#studio-sidebar")).toHaveCount(0);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator("aside#studio-sidebar")).toBeVisible();
+
+  // Navigating to a different pathname updates document.title and moves focus to <main>
+  await page
+    .getByRole("navigation", { name: "Workspace" })
+    .getByRole("link", { name: "Resources", exact: true })
+    .click();
+  await expect(page).toHaveURL(/\/resources$/);
+  await expect(page).toHaveTitle("Resources - Winding Field Studio");
+  await expect(page.locator("main#main-content")).toBeFocused();
+
+  // Browser Back moves focus to <main> and restores document.title
+  await page.goBack();
+  await expect(page).toHaveURL(/\/(#main-content)?$/);
+  await expect(page).toHaveTitle("Catalog - Winding Field Studio");
+  await expect(page.locator("main#main-content")).toBeFocused();
+
+  // Unknown 404 route renders h1 inside <main> and sets "Page not found - Winding Field Studio"
+  await page.goto("/unknown-route-404");
+  await expect(page).toHaveTitle("Page not found - Winding Field Studio");
+  await expect(page.locator("main#main-content h1")).toHaveText("This screen does not exist");
+
+  // Empty projects fallback renders <main> and <h1> with descriptive document.title
+  await page.route("**/v1/projects", (route) => route.fulfill({ json: { projects: [] } }));
+  await page.goto("/");
+  await expect(page).toHaveTitle("Create your first project - Winding Field Studio");
+  await expect(page.locator("main#main-content h1")).toHaveText("Create your first project");
+});

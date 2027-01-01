@@ -122,7 +122,16 @@ async function transpileAll() {
   fs.symlinkSync(path.join(webDir, "node_modules"), path.join(tmpDir, "node_modules"));
   fs.writeFileSync(
     path.join(tmpDir, "setup-env.mjs"),
-    "globalThis.__STUDIO_TEST_ENV__ = globalThis.__STUDIO_TEST_ENV__ ?? {};\n",
+    [
+      "globalThis.__STUDIO_TEST_ENV__ = globalThis.__STUDIO_TEST_ENV__ ?? {};",
+      'const hadWindow = "window" in globalThis;',
+      "const prevWindow = globalThis.window;",
+      "globalThis.window = { document: { createElement() {} } };",
+      'await import("radix-ui");',
+      "if (hadWindow) globalThis.window = prevWindow;",
+      "else delete globalThis.window;",
+      "",
+    ].join("\n"),
     "utf8",
   );
 

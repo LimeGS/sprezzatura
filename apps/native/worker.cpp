@@ -1239,7 +1239,6 @@ std::pair<std::string,int> workflow_worker(const Path& root,const Path& assignme
     // One attempt of a working job appends to the log beside its output.
     struct Record {
         bool open=false;
-        std::string result;
         Record(const Record&) = delete;
         Record& operator=(const Record&) = delete;
         Record(bool wanted,const std::string& command,const RunOptions& options,const Path& attempt_log) {

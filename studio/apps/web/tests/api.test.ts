@@ -316,14 +316,22 @@ test("downloadBoundFile validates status, binding, etag, size, and SHA-256 befor
     });
   const mock = stubFetch(() => responseFactory());
   try {
-    await downloadBoundFile("/download", "mesh.obj", expectedSha, true, payload.length);
+    const stages: Array<{ phase: string; loaded: number; total: number | null }> = [];
+    await downloadBoundFile("/download", "mesh.obj", expectedSha, true, payload.length, (stage) => stages.push(stage));
     assert.equal(env.createdAnchors.length, 1);
     assert.equal(env.createdAnchors[0].download, "mesh.obj");
+    assert.ok(stages.some((s) => s.phase === "downloading"));
+    assert.ok(stages.some((s) => s.phase === "verifying"));
+    assert.equal(stages.at(-1)?.phase, "verifying");
+    assert.equal(stages.at(-1)?.loaded, payload.length);
 
     // Non-native ignores etag and digest when size matches.
+    const nonNativeStages: Array<{ phase: string }> = [];
     responseFactory = () => new Response("other", { status: 200, headers: { "X-Studio-Mesh-Binding": "bind-1" } });
-    await downloadBoundFile("/download", "out.obj", "bind-1", false, 5);
+    await downloadBoundFile("/download", "out.obj", "bind-1", false, 5, (stage) => nonNativeStages.push(stage));
     assert.equal(env.createdAnchors.length, 2);
+    assert.ok(nonNativeStages.some((s) => s.phase === "downloading"));
+    assert.ok(!nonNativeStages.some((s) => s.phase === "verifying"));
 
     // Non-200 status fails.
     responseFactory = () =>

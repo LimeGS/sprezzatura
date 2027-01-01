@@ -65,6 +65,26 @@ test("readBounded reads multi-chunk responses and enforces Content-Length and st
   });
   const overflowRes = new Response(overflowStream);
   await assert.rejects(() => readBounded(overflowRes, 10), /encoded byte budget/);
+
+  // Progress callback reports throttled intermediate updates and final byte count.
+  const updates: Array<{ loaded: number; total: number | null }> = [];
+  const multiChunk = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new Uint8Array([1, 2]));
+      controller.enqueue(new Uint8Array([3, 4]));
+      controller.enqueue(new Uint8Array([5, 6]));
+      controller.close();
+    },
+  });
+  const tracked = new Response(multiChunk, { headers: { "Content-Length": "6" } });
+  const trackedBuf = await readBounded(tracked, 10, (p) => updates.push(p), 10_000);
+  assert.equal(trackedBuf.byteLength, 6);
+  // With a huge throttle window, intermediate chunks are throttled; initial (0) and final (6) are always emitted.
+  assert.equal(updates[0].loaded, 0);
+  assert.equal(updates[0].total, 6);
+  assert.equal(updates.at(-1)!.loaded, 6);
+  assert.equal(updates.at(-1)!.total, 6);
+  assert.ok(updates.length <= 3, `expected throttled updates, got ${updates.length}`);
 });
 
 test("admitTexture accepts small meshes and rejects textures exceeding 512 MiB combined budget", () => {
@@ -368,7 +388,11 @@ test("mesh.worker handles OBJ and packed loads, binding checks, HTTP errors, and
     assert.ok(typeof fakeSelf.onmessage === "function");
 
     // 1. OBJ success
+    const beforeObj = posted.length;
     await fakeSelf.onmessage!({ data: { url: "/mesh.obj", headers: {}, model: baseModel } } as MessageEvent);
+    const objMessages = posted.slice(beforeObj).map((entry) => entry.message as { type?: string; phase?: string });
+    assert.ok(objMessages.some((m) => m.type === "progress" && m.phase === "downloading"));
+    assert.ok(objMessages.some((m) => m.type === "progress" && m.phase === "parsing"));
     const first = posted.at(-1)!;
     assert.ok((first.message as { geometry: MeshGeometry }).geometry.indices.length === 3);
     assert.ok(Array.isArray((first.options as { transfer: ArrayBuffer[] }).transfer));

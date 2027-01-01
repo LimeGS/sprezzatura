@@ -1,20 +1,23 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type InputHTMLAttributes } from "react";
 import { Tabs } from "radix-ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, isAbortError } from "../api/client";
 import { resumeUpload, type UploadProgress } from "../api/uploads";
 import { UploadStatusCard, type DuplicateConfirmState } from "../components/UploadStatusCard";
 import { listResources } from "../api/resources";
-import { isNativeEngine, Link } from "../router";
+import { ASSET_KIND_LABELS, IMPORT_MODE_LABELS, assetKindLabel } from "../copy";
+import { isNativeEngine, Link, replaceRoute, useSearchParam } from "../router";
 import { PUBLIC_SCANS, publicScanKey } from "../publicScans";
 import { componentKind } from "./screenHelpers";
 import type { ImportJob, Resource, ResourceDetail } from "../api/types";
 import {
   Badge,
   Button,
+  Disclosure,
   Empty,
   ErrorNotice,
   Field,
+  InlineNotice,
   Input,
   KeyValue,
   Loading,
@@ -27,10 +30,11 @@ import {
   formatDate,
   pretty,
   stateTone,
+  useConfirm,
+  useFieldControl,
   useProject,
   useStudioView,
 } from "../ui";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../components/ui/collapsible";
 import { Table, TableHeader, TableHead, TableBody, TableRow, TableCell } from "../components/ui/table";
 import {
   Box,
@@ -42,11 +46,15 @@ import {
   Database,
   Upload,
   Clock,
-  ChevronDown,
   RefreshCw,
   Search,
   Loader2,
 } from "lucide-react";
+
+function FieldFileInput(props: InputHTMLAttributes<HTMLInputElement>) {
+  const fieldProps = useFieldControl(props);
+  return <input type="file" {...props} {...fieldProps} />;
+}
 
 function fileCacheKey(file: File): string {
   return `${file.name}:${file.size}:${file.lastModified}`;
@@ -77,24 +85,7 @@ const KINDS = [
   "receipt",
   "directory_bundle",
 ];
-const KIND_LABELS: Record<string, string> = {
-  ct: "CT",
-  image_volume: "Image volumes",
-  fibres_afv: "AFV files",
-  afv_descriptor: "AFV descriptors",
-  field_array: "Winding Fields",
-  field_blocks_checkpoint: "Field checkpoints",
-  mesh: "Meshes",
-  render: "Renders",
-  image_tiff: "TIFF images",
-  tifxyz_tiff: "Flattened sheets",
-  lasagna: "Lasagna",
-  other: "Other",
-  receipt: "Receipts (including Lasagna)",
-  bundle_manifest: "Bundle manifests (including Lasagna)",
-  directory_bundle: "Directory bundles (including Lasagna)",
-  run_bundle: "Run bundles",
-};
+const KIND_LABELS = ASSET_KIND_LABELS;
 const ASSET_TABS = [
   ["fibres_afv", "Fibers"],
   ["lasagna", "Lasagna"],
@@ -106,8 +97,22 @@ const ASSET_TABS = [
   ["other", "Other"],
 ];
 
+export const UPLOAD_PROGRESS_ANNOUNCE_MS = 1500;
+
+export function shouldAnnounceUploadProgress(
+  nextMessage: string,
+  now: number,
+  lastAnnouncedAt: number,
+  minIntervalMs = UPLOAD_PROGRESS_ANNOUNCE_MS,
+): boolean {
+  if (!nextMessage.startsWith("Uploading ")) return true;
+  if (lastAnnouncedAt === 0) return true;
+  return now - lastAnnouncedAt >= minIntervalMs;
+}
+
 export function ResourcesScreen() {
   const { project, role } = useProject();
+  const confirm = useConfirm();
   const simple = useStudioView() === "simple";
   const native = isNativeEngine();
   const client = useQueryClient();
@@ -117,7 +122,8 @@ export function ResourcesScreen() {
     queryFn: () => api<{ engine?: { queue: string } }>("capabilities_v1_capabilities_get"),
   });
 
-  const [selected, setSelected] = useState<string | null>(null);
+  const resourceParam = useSearchParam("resource");
+  const [selected, setSelected] = useState<string | null>(() => resourceParam);
   const [detailError, setDetailError] = useState<unknown>(null);
   const [verifyResult, setVerifyResult] = useState<Record<string, unknown> | null>(null);
   const [name, setName] = useState("");
@@ -147,6 +153,16 @@ export function ResourcesScreen() {
   const [kindFilter, setKindFilter] = useState("");
   const [search, setSearch] = useState("");
   const [cursor, setCursor] = useState<string | null>(null);
+  const [importOpenOverride, setImportOpenOverride] = useState<boolean | null>(null);
+  const importSectionRef = useRef<HTMLDivElement>(null);
+  const importNameInputRef = useRef<HTMLInputElement>(null);
+  const focusImportForm = () => {
+    setImportOpenOverride(true);
+    requestAnimationFrame(() => {
+      importSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      importNameInputRef.current?.focus();
+    });
+  };
   const needsCtBinding =
     mode === "lasagna_stream" || mode === "prepared_assets" || (mode === "register" && bindLocalCt);
   const folderToAuthorize = folderPath ?? sourcePath.trim().slice(0, sourcePath.trim().lastIndexOf("/"));
@@ -204,9 +220,24 @@ export function ResourcesScreen() {
     enabled: Boolean(selected),
   });
   const registered = resources.data?.resources ?? [];
+  const targetedResource = resourceParam
+    ? (registered.find((item) => item.id === resourceParam) ??
+      (detail.data?.id === resourceParam ? detail.data : undefined))
+    : undefined;
+  useEffect(() => {
+    if (!resourceParam) return;
+    setSelected(resourceParam);
+    setVerifyResult(null);
+    setDetailError(null);
+  }, [resourceParam]);
+  useEffect(() => {
+    if (!targetedResource) return;
+    setKindFilter(componentKind(targetedResource));
+  }, [targetedResource?.id, targetedResource?.kind, targetedResource?.component_kind]);
   const query = search.trim().toLowerCase();
   const activeKind =
     kindFilter ||
+    (targetedResource ? componentKind(targetedResource) : undefined) ||
     ASSET_TABS.find(([value]) => registered.some((item) => componentKind(item) === value))?.[0] ||
     "fibres_afv";
   const visible = registered.filter(
@@ -407,7 +438,7 @@ export function ResourcesScreen() {
   });
 
   const ingest = (
-    <Panel title="Ingest">
+    <Panel title="Import assets">
       {canOperate ? (
         <form
           className="space-y-3"
@@ -420,7 +451,7 @@ export function ResourcesScreen() {
           }}
         >
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Mode">
+            <Field label="Source">
               <Select
                 value={mode}
                 onChange={(event) => {
@@ -431,18 +462,23 @@ export function ResourcesScreen() {
                   setStreamCt("");
                 }}
               >
-                <option value="upload">Upload bytes</option>
-                <option value="register">Server path · no copy</option>
-                <option value="copy">Copy existing path</option>
-                <option value="remote">Remote reference</option>
-                <option value="lasagna_stream">Lasagna URL · stream with vc_reader</option>
+                <option value="upload">{IMPORT_MODE_LABELS.upload}</option>
+                <option value="register">{IMPORT_MODE_LABELS.register}</option>
+                <option value="copy">{IMPORT_MODE_LABELS.copy}</option>
+                <option value="remote">{IMPORT_MODE_LABELS.remote}</option>
+                <option value="lasagna_stream">{IMPORT_MODE_LABELS.lasagna_stream}</option>
                 {capabilities.data && capabilities.data.engine?.queue !== "native" ? (
-                  <option value="prepared_assets">Prepare AFV + Lasagna asset set</option>
+                  <option value="prepared_assets">{IMPORT_MODE_LABELS.prepared_assets}</option>
                 ) : null}
               </Select>
             </Field>
             <Field label="Name" hint="defaults to filename">
-              <Input value={name} onChange={(event) => setName(event.target.value)} placeholder="Volume 04" />
+              <Input
+                ref={importNameInputRef}
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                placeholder="Volume 04"
+              />
             </Field>
           </div>
 
@@ -501,9 +537,8 @@ export function ResourcesScreen() {
             </div>
           ) : null}
           {mode === "upload" ? (
-            <Field label="File" hint="chunked at 8 MiB · SHA-256 verified">
-              <input
-                type="file"
+            <Field label="File" hint="Large files upload in resumable parts and are verified automatically.">
+              <FieldFileInput
                 disabled={createImport.isPending}
                 onChange={(event) => {
                   clearUploadState();
@@ -587,25 +622,30 @@ export function ResourcesScreen() {
             </label>
           ) : null}
           {mode === "remote" || mode === "lasagna_stream" ? (
-            <Field
-              label="Source URL"
-              hint={
-                mode === "lasagna_stream"
-                  ? "public Lasagna Fields .lasagna.json manifest"
-                  : "remote imports are disabled unless an admin allowlists the host"
-              }
-            >
-              <Input
-                value={sourceUrl}
-                onChange={(event) => {
-                  setSourceUrl(event.target.value);
-                  setMetadataOnly(false);
-                  setConfirmBinding(false);
-                }}
-                placeholder="https://example.org/volume.zarr"
-              />
+            <fieldset className="space-y-3">
+              <legend className="text-sm font-medium text-stone-200">
+                {mode === "lasagna_stream" ? "Lasagna stream source" : "Remote source"}
+              </legend>
+              <Field
+                label="Source URL"
+                hint={
+                  mode === "lasagna_stream"
+                    ? "public Lasagna Fields .lasagna.json manifest"
+                    : "remote imports are disabled unless an admin allowlists the host"
+                }
+              >
+                <Input
+                  value={sourceUrl}
+                  onChange={(event) => {
+                    setSourceUrl(event.target.value);
+                    setMetadataOnly(false);
+                    setConfirmBinding(false);
+                  }}
+                  placeholder="https://example.org/volume.zarr"
+                />
+              </Field>
               {mode === "remote" ? (
-                <label>
+                <label className="flex items-start gap-2 text-sm">
                   <input
                     type="checkbox"
                     checked={metadataOnly}
@@ -614,7 +654,7 @@ export function ResourcesScreen() {
                   Register metadata only. Studio will not download or verify the remote bytes.
                 </label>
               ) : null}
-            </Field>
+            </fieldset>
           ) : null}
           {needsCtBinding ? (
             <>
@@ -647,28 +687,27 @@ export function ResourcesScreen() {
                   checked={confirmBinding}
                   onChange={(event) => setConfirmBinding(event.target.checked)}
                 />
-                I confirm this Lasagna uses the selected CT's native base grid; record this as my binding assertion if
-                the producer omitted CT identity.
+                I confirm this Lasagna volume aligns with the selected CT scan&apos;s native grid.
               </label>
               <p className="text-xs text-muted-foreground">
                 {mode === "lasagna_stream"
-                  ? "Only metadata is imported. Channel chunks stream on demand with vc_reader and a bounded shared cache; no TAR download or ZeroGPU call. Channel scaledown and CT level remain separate."
-                  : "Studio preserves the original manifest and channels, saves a separate CT-bound manifest and verifies local dependencies. No channel data is copied. Wait until the download is complete before importing."}
+                  ? "Only volume metadata is imported now. Scan data streams on demand using a shared local cache without downloading the full archive."
+                  : "Studio keeps the original files in place, saves a separate CT-linked manifest, and checks that all linked files remain available. Wait until your download finishes before importing."}
               </p>
             </>
           ) : null}
 
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Kind hint" hint="optional">
+            <Field label="Asset type (optional)">
               <Select value={kind} onChange={(event) => setKind(event.target.value)}>
                 {KINDS.map((item) => (
                   <option key={item} value={item}>
-                    {item || "detect automatically"}
+                    {assetKindLabel(item)}
                   </option>
                 ))}
               </Select>
             </Field>
-            <Field label="Tags" hint="comma separated">
+            <Field label="Tags (optional)" hint="comma separated">
               <Input value={tags} onChange={(event) => setTags(event.target.value)} placeholder="calibration, ct" />
             </Field>
           </div>
@@ -716,12 +755,14 @@ export function ResourcesScreen() {
                 "Register import"
               )}
             </Button>
-            {message ? <span className="text-xs text-teal-200/80">{message}</span> : null}
+            <InlineNotice as="span" tone="status" className={message ? "text-xs text-teal-200/80" : "sr-only"}>
+              {message ?? ""}
+            </InlineNotice>
           </div>
-          {uploadError ? <ErrorNotice error={uploadError} /> : null}
+          {uploadError ? <ErrorNotice error={uploadError} onRetry={() => createImport.mutate()} /> : null}
         </form>
       ) : (
-        <Empty title="Read-only role">Only operators and admins can ingest resources.</Empty>
+        <Empty title="Read-only role">Only operators and admins can import assets.</Empty>
       )}
     </Panel>
   );
@@ -734,12 +775,13 @@ export function ResourcesScreen() {
         setSelected(null);
         setDetailError(null);
         setVerifyResult(null);
+        if (resourceParam) replaceRoute("/resources");
       }}
     >
       <Panel
         title={
           <span className="flex items-center gap-3">
-            {simple ? "Registered assets" : "Resources"}
+            Registered assets
             <span className="rounded-md bg-secondary px-2.5 py-1 text-sm font-medium">{registered.length}</span>
           </span>
         }
@@ -752,7 +794,8 @@ export function ResourcesScreen() {
       >
         <Tabs.List aria-label="Asset kinds" className="mb-4 flex flex-wrap gap-1 border-b border-border pb-3">
           {ASSET_TABS.filter(
-            ([value], index) => index < 5 || registered.some((item) => componentKind(item) === value),
+            ([value], index) =>
+              index < 5 || value === activeKind || registered.some((item) => componentKind(item) === value),
           ).map(([value, label]) => (
             <Tabs.Trigger
               key={value}
@@ -788,7 +831,7 @@ export function ResourcesScreen() {
           {resources.error ? <ErrorNotice error={resources.error} onRetry={() => void resources.refetch()} /> : null}
           {visible.length ? (
             <Table
-              aria-label={simple ? "Assets" : "Resources"}
+              aria-label="Assets"
               stickyHeader={!simple}
               containerClassName={simple ? undefined : "max-h-[28rem] overflow-auto"}
             >
@@ -811,6 +854,9 @@ export function ResourcesScreen() {
                         setSelected(resource.id);
                         setVerifyResult(null);
                         setDetailError(null);
+                        if (resourceParam && resourceParam !== resource.id) {
+                          replaceRoute(`/resources?resource=${encodeURIComponent(resource.id)}`);
+                        }
                       }}
                       className={`cursor-pointer ${selected === resource.id ? "bg-secondary" : ""}`}
                     >
@@ -873,9 +919,21 @@ export function ResourcesScreen() {
               </TableBody>
             </Table>
           ) : registered.length || query ? (
-            <Empty title="No matching assets">Try another kind or search.</Empty>
+            <Empty title="No matching assets">Try another asset type or search term.</Empty>
           ) : !resources.isPending && !resources.error ? (
-            <Empty title="No resources yet">Upload a payload or register one inside an authorized root.</Empty>
+            <Empty
+              title="No assets yet"
+              action={
+                canOperate ? (
+                  <Button variant="primary" size="sm" onClick={focusImportForm}>
+                    <Upload className="size-4" aria-hidden="true" />
+                    Import first asset
+                  </Button>
+                ) : undefined
+              }
+            >
+              Upload a file or link a remote scan volume below to start.
+            </Empty>
           ) : null}
           {cursor && <Button onClick={() => setCursor(null)}>First page</Button>}
           {resources.data?.next_cursor && (
@@ -953,12 +1011,13 @@ export function ResourcesScreen() {
       ) : null}
     </Panel>
   );
+  const importOpen = importOpenOverride ?? Boolean(resources.data && registered.length === 0);
 
   return (
     <div className="space-y-6 pt-3">
       <PageHeader
-        eyebrow={simple ? undefined : "Resources · ingest"}
-        title={simple ? "Assets" : "Measured inputs, with provenance"}
+        eyebrow={simple ? undefined : "Assets · import"}
+        title="Assets"
         description={
           simple ? (
             <>
@@ -967,7 +1026,7 @@ export function ResourcesScreen() {
               AFV files, Lasagna, winding fields, meshes, flattened sheets, and renders.
             </>
           ) : (
-            "Uploads are chunked and hashed. Registered paths stay read-only and are only accepted inside an authorized import root. Corrupt bundles are quarantined, never published."
+            "Uploads are chunked and verified. Registered server paths stay read-only inside an authorized import root. Corrupt bundles are quarantined, never published."
           )
         }
         actions={native ? <StudioViewToggle /> : undefined}
@@ -976,7 +1035,7 @@ export function ResourcesScreen() {
       {!simple ? (
         <div className="grid gap-3 sm:grid-cols-3">
           <Stat
-            label="Resources"
+            label="Assets"
             value={resources.data?.resources.length ?? "—"}
             detail="latest revisions are immutable"
           />
@@ -984,7 +1043,7 @@ export function ResourcesScreen() {
             label="Imports in flight"
             value={imports.data?.imports.filter((job) => !["COMPLETED", "FAILED"].includes(job.state)).length ?? "—"}
           />
-          <Stat label="Role" value={role} detail="viewer can inspect; operator can ingest" />
+          <Stat label="Role" value={role} detail="viewer can inspect; operator can import" />
         </div>
       ) : null}
 
@@ -998,12 +1057,19 @@ export function ResourcesScreen() {
       )}
 
       {selected ? (
-        <div id="resource-detail" role="region" aria-label="Resource detail">
+        <div id="resource-detail" role="region" aria-label="Asset detail">
           <Panel
-            title="Resource detail"
+            title="Asset detail"
             actions={
               <div className="flex gap-2">
-                <Button size="sm" variant="ghost" onClick={() => setSelected(null)}>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setSelected(null);
+                    if (resourceParam) replaceRoute("/resources");
+                  }}
+                >
                   Close
                 </Button>
                 {canOperate && detail.data?.latest_revision ? (
@@ -1021,12 +1087,14 @@ export function ResourcesScreen() {
                     size="sm"
                     variant="danger"
                     disabled={archive.isPending}
-                    onClick={() => {
-                      if (
-                        window.confirm(
-                          `Archive ${detail.data?.name}? The payload remains on disk; the resource stops being available.`,
-                        )
-                      ) {
+                    onClick={async () => {
+                      const ok = await confirm({
+                        title: "Archive resource?",
+                        description: `Archive "${detail.data?.name ?? "this resource"}"? The payload remains on disk, but the resource will no longer be available for new runs.`,
+                        confirmLabel: "Archive",
+                        tone: "danger",
+                      });
+                      if (ok) {
                         archive.mutate(selected);
                       }
                     }}
@@ -1063,24 +1131,37 @@ export function ResourcesScreen() {
 
       {simple ? (
         <>
-          <Collapsible className="panel overflow-hidden">
-            <CollapsibleTrigger className="flex w-full items-center gap-5 px-6 py-5 text-base font-semibold [&[data-state=open]>svg:last-child]:rotate-180">
-              <Upload className="size-6" aria-hidden="true" />
-              Import assets
-              <ChevronDown className="ml-auto size-4" aria-hidden="true" />
-            </CollapsibleTrigger>
-            <CollapsibleContent forceMount className="p-4 pt-0 data-[state=closed]:hidden">
+          <div ref={importSectionRef}>
+            <Disclosure
+              variant="card"
+              open={importOpen}
+              onOpenChange={setImportOpenOverride}
+              forceMount
+              summary={
+                <span className="flex items-center gap-5 text-base font-semibold">
+                  <Upload className="size-6" aria-hidden="true" />
+                  Import assets
+                </span>
+              }
+              triggerClassName="px-6 py-5"
+              contentClassName="border-t-0 p-4 pt-0"
+            >
               {ingest}
-            </CollapsibleContent>
-          </Collapsible>
-          <Collapsible className="panel overflow-hidden">
-            <CollapsibleTrigger className="flex w-full items-center gap-5 px-6 py-5 text-base font-semibold [&[data-state=open]>svg:last-child]:rotate-180">
-              <Clock className="size-6" aria-hidden="true" />
-              Import history
-              <ChevronDown className="ml-auto size-4" aria-hidden="true" />
-            </CollapsibleTrigger>
-            <CollapsibleContent className="p-4 pt-0">{importHistory}</CollapsibleContent>
-          </Collapsible>
+            </Disclosure>
+          </div>
+          <Disclosure
+            variant="card"
+            summary={
+              <span className="flex items-center gap-5 text-base font-semibold">
+                <Clock className="size-6" aria-hidden="true" />
+                Import history
+              </span>
+            }
+            triggerClassName="px-6 py-5"
+            contentClassName="border-t-0 p-4 pt-0"
+          >
+            {importHistory}
+          </Disclosure>
         </>
       ) : (
         importHistory
@@ -1215,12 +1296,11 @@ function ResourceBody({
             </form>
           ) : null}
 
-          <details>
-            <summary className="cursor-pointer text-xs text-muted-foreground">Scientific metadata (raw)</summary>
-            <pre className="mt-2 max-h-64 overflow-auto rounded bg-black/30 p-3 font-mono text-[11px] text-stone-400">
+          <Disclosure summary="Scientific metadata (raw)" variant="subtle">
+            <pre className="max-h-64 overflow-auto rounded bg-black/30 p-3 font-mono text-[11px] text-stone-400">
               {pretty(revision.scientific_metadata)}
             </pre>
-          </details>
+          </Disclosure>
         </>
       )}
     </div>

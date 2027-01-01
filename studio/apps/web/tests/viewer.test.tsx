@@ -5,9 +5,12 @@ import {
   VIEWER_QUERY_STALE_TIME_MS,
   collectModeReasons,
   fetchAllCursorPages,
+  formatDownloadBusyLabel,
+  formatTransferReadout,
   mergeAvailableModels,
   mergeAvailableRuns,
   normalizeLinkedMeshPath,
+  progressPercent,
   refreshViewerQueries,
   resolveActiveModel,
   resolveActiveRunId,
@@ -23,8 +26,8 @@ import { ModelView, ViewerScreen } from "../src/screens/Viewer";
 import { MeshCanvas } from "../src/mesh/MeshCanvas";
 import { ProjectProvider } from "../src/ui";
 import type { Project, Run } from "../src/api/types";
-import type { MeshModel } from "../src/mesh/geometry";
-import { installBrowserEnv, makeQueryClient, renderWithQuery, stubFetch } from "./test_env";
+import type { MeshGeometry, MeshModel } from "../src/mesh/geometry";
+import { installBrowserEnv, makeQueryClient, mountWithQuery, renderWithQuery, stubFetch } from "./test_env";
 
 const PROJECT: Project = {
   id: "proj-1",
@@ -209,6 +212,22 @@ test("ViewerScreen and ModelView render pending, error, empty, legacy sheets, mi
     assert.ok(okHtml.includes("Coarse mesh notice"));
     assert.ok(okHtml.includes("Download original"));
     assert.ok(okHtml.includes("Loading full mesh"));
+    assert.ok(okHtml.includes('data-mesh-stage="true"'));
+    assert.ok(okHtml.includes("h-[60vh] min-h-80"));
+    assert.ok(okHtml.includes('role="progressbar"'));
+
+    assert.equal(progressPercent(50, 100), 50);
+    assert.equal(progressPercent(150, 100), 100);
+    assert.equal(progressPercent(10, null), null);
+    assert.equal(progressPercent(10, 0), null);
+    assert.equal(formatTransferReadout(1024 * 1024, 2 * 1024 * 1024), "1.00 MiB / 2.00 MiB");
+    assert.equal(formatTransferReadout(512, null), "512 B");
+    assert.equal(formatTransferReadout(0, null), "");
+    assert.equal(formatDownloadBusyLabel({ phase: "verifying", loaded: 10, total: 10 }), "Verifying checksum…");
+    assert.equal(formatDownloadBusyLabel({ phase: "downloading", loaded: 0, total: null }), "Downloading…");
+    assert.ok(
+      formatDownloadBusyLabel({ phase: "downloading", loaded: 1024, total: 2048 }).includes("1.00 KiB / 2.00 KiB"),
+    );
 
     // Linked mesh missing from published models
     env.setUrl("http://localhost:5173/viewer?run=r1&mesh=meshes/missing.obj");
@@ -690,5 +709,416 @@ test("ViewerScreen blocks geometry for foreign/unauthorized runs and shows missi
     assert.ok(!missingHtml.includes("Download original"));
   } finally {
     env.restore();
+  }
+});
+
+interface MeshCanvasSpyOptions {
+  failBufferAllocation?: boolean;
+  failTextureUpload?: boolean;
+  initialClientWidth?: number;
+  initialClientHeight?: number;
+  initialDpr?: number;
+}
+
+function createMeshCanvasTestHarness(options: MeshCanvasSpyOptions = {}) {
+  const prevResizeObserver = globalThis.ResizeObserver;
+  const prevDpr = (globalThis as { devicePixelRatio?: number }).devicePixelRatio;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCancelRaf = globalThis.cancelAnimationFrame;
+
+  let clientWidth = options.initialClientWidth ?? 800;
+  let clientHeight = options.initialClientHeight ?? 600;
+  let canvasWidth = 300;
+  let canvasHeight = 150;
+  let dpr = options.initialDpr ?? 1;
+  let pendingError = 0;
+
+  let resizeCallback: (() => void) | null = null;
+  let nextRafId = 1;
+  const rafQueue = new Map<number, FrameRequestCallback>();
+
+  const stats = {
+    contextId: "",
+    contextOptions: null as WebGLContextAttributes | null,
+    widthWrites: 0,
+    heightWrites: 0,
+    viewportCalls: 0,
+    lastViewport: [0, 0, 0, 0] as [number, number, number, number],
+    getUniformLocationCalls: 0,
+    uniformNames: [] as string[],
+    getErrorCalls: 0,
+    clearColorCalls: 0,
+    enableCalls: 0,
+    activeTextureCalls: 0,
+    clearCalls: 0,
+    drawElementsCalls: 0,
+    ctUniformWrites: 0,
+  };
+
+  const NO_ERROR = 0;
+  const OUT_OF_MEMORY = 0x0505;
+  const MAX_TEXTURE_SIZE = 0x0d33;
+  const ELEMENT_ARRAY_BUFFER = 0x8893;
+
+  const gl = {
+    VERTEX_SHADER: 0x8b31,
+    FRAGMENT_SHADER: 0x8b30,
+    COMPILE_STATUS: 0x8b81,
+    LINK_STATUS: 0x8b82,
+    ARRAY_BUFFER: 0x8892,
+    ELEMENT_ARRAY_BUFFER,
+    STATIC_DRAW: 0x88e4,
+    FLOAT: 0x1406,
+    TEXTURE_2D: 0x0de1,
+    TEXTURE_MIN_FILTER: 0x2801,
+    TEXTURE_MAG_FILTER: 0x2800,
+    TEXTURE_WRAP_S: 0x2802,
+    TEXTURE_WRAP_T: 0x2803,
+    NEAREST: 0x2600,
+    CLAMP_TO_EDGE: 0x812f,
+    RGBA: 0x1908,
+    UNSIGNED_BYTE: 0x1401,
+    COLOR_BUFFER_BIT: 0x4000,
+    DEPTH_BUFFER_BIT: 0x0100,
+    DEPTH_TEST: 0x0b71,
+    TEXTURE0: 0x84c0,
+    TRIANGLES: 0x0004,
+    UNSIGNED_INT: 0x1405,
+    NO_ERROR,
+    OUT_OF_MEMORY,
+    MAX_TEXTURE_SIZE,
+    UNPACK_FLIP_Y_WEBGL: 0x9240,
+    isContextLost: () => false,
+    createShader: () => ({}),
+    shaderSource: () => {},
+    compileShader: () => {},
+    getShaderParameter: () => true,
+    deleteShader: () => {},
+    createProgram: () => ({}),
+    attachShader: () => {},
+    linkProgram: () => {},
+    getProgramParameter: () => true,
+    useProgram: () => {},
+    deleteProgram: () => {},
+    createVertexArray: () => ({}),
+    bindVertexArray: () => {},
+    deleteVertexArray: () => {},
+    createBuffer: () => ({}),
+    bindBuffer: () => {},
+    bufferData: (target: number) => {
+      if (options.failBufferAllocation && target === ELEMENT_ARRAY_BUFFER) {
+        pendingError = OUT_OF_MEMORY;
+      }
+    },
+    deleteBuffer: () => {},
+    disableVertexAttribArray: () => {},
+    vertexAttrib2f: () => {},
+    enableVertexAttribArray: () => {},
+    vertexAttribPointer: () => {},
+    createTexture: () => ({}),
+    bindTexture: () => {},
+    texParameteri: () => {},
+    pixelStorei: () => {},
+    texImage2D: (...args: unknown[]) => {
+      if (options.failTextureUpload && args.length === 6) {
+        pendingError = OUT_OF_MEMORY;
+      }
+    },
+    deleteTexture: () => {},
+    getParameter: (pname: number) => (pname === MAX_TEXTURE_SIZE ? 4096 : 0),
+    getUniformLocation: (_program: unknown, name: string) => {
+      stats.getUniformLocationCalls += 1;
+      stats.uniformNames.push(name);
+      return { name };
+    },
+    viewport: (x: number, y: number, w: number, h: number) => {
+      stats.viewportCalls += 1;
+      stats.lastViewport = [x, y, w, h];
+    },
+    clearColor: () => {
+      stats.clearColorCalls += 1;
+    },
+    clear: () => {
+      stats.clearCalls += 1;
+    },
+    enable: () => {
+      stats.enableCalls += 1;
+    },
+    activeTexture: () => {
+      stats.activeTextureCalls += 1;
+    },
+    uniform1i: (loc: { name?: string } | null) => {
+      if (loc?.name === "ct") stats.ctUniformWrites += 1;
+    },
+    uniform1f: () => {},
+    uniform2f: () => {},
+    drawElements: () => {
+      stats.drawElementsCalls += 1;
+    },
+    getError: () => {
+      stats.getErrorCalls += 1;
+      const err = pendingError;
+      pendingError = NO_ERROR;
+      return err;
+    },
+  };
+
+  class FakeResizeObserver {
+    constructor(cb: ResizeObserverCallback) {
+      resizeCallback = () => cb([], this as unknown as ResizeObserver);
+    }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+
+  Object.defineProperty(globalThis, "ResizeObserver", {
+    value: FakeResizeObserver,
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(globalThis, "devicePixelRatio", {
+    get: () => dpr,
+    configurable: true,
+  });
+  Object.defineProperty(globalThis, "requestAnimationFrame", {
+    value: (cb: FrameRequestCallback) => {
+      const id = nextRafId++;
+      rafQueue.set(id, cb);
+      return id;
+    },
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(globalThis, "cancelAnimationFrame", {
+    value: (id: number) => {
+      rafQueue.delete(id);
+    },
+    configurable: true,
+    writable: true,
+  });
+
+  let canvasNode: (Record<string, unknown> & { dispatchEvent: (event: Event) => boolean }) | null = null;
+
+  const instrumentDocument = () => {
+    const doc = globalThis.document as unknown as {
+      createElement: (tag: string) => Record<string, unknown>;
+    };
+    const origCreateElement = doc.createElement.bind(doc);
+    doc.createElement = (tag: string) => {
+      const el = origCreateElement(tag);
+      if (tag.toLowerCase() === "canvas") {
+        Object.defineProperty(el, "clientWidth", { get: () => clientWidth, configurable: true });
+        Object.defineProperty(el, "clientHeight", { get: () => clientHeight, configurable: true });
+        Object.defineProperty(el, "width", {
+          get: () => canvasWidth,
+          set: (val: number) => {
+            stats.widthWrites += 1;
+            canvasWidth = val;
+          },
+          configurable: true,
+        });
+        Object.defineProperty(el, "height", {
+          get: () => canvasHeight,
+          set: (val: number) => {
+            stats.heightWrites += 1;
+            canvasHeight = val;
+          },
+          configurable: true,
+        });
+        el.setPointerCapture = () => {};
+        el.getContext = (contextId: string, opts?: WebGLContextAttributes) => {
+          stats.contextId = contextId;
+          stats.contextOptions = opts ?? null;
+          return gl;
+        };
+        canvasNode = el as Record<string, unknown> & { dispatchEvent: (event: Event) => boolean };
+      }
+      return el;
+    };
+  };
+
+  const flushFrame = () => {
+    const pending = Array.from(rafQueue.entries());
+    rafQueue.clear();
+    for (const [, cb] of pending) cb(Date.now());
+  };
+
+  const restore = () => {
+    Object.defineProperty(globalThis, "ResizeObserver", {
+      value: prevResizeObserver,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, "devicePixelRatio", {
+      value: prevDpr,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, "requestAnimationFrame", {
+      value: prevRaf,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, "cancelAnimationFrame", {
+      value: prevCancelRaf,
+      configurable: true,
+      writable: true,
+    });
+  };
+
+  return {
+    stats,
+    instrumentDocument,
+    flushFrame,
+    getCanvas: () => canvasNode!,
+    setSize(w: number, h: number) {
+      clientWidth = w;
+      clientHeight = h;
+      resizeCallback?.();
+    },
+    setDpr(nextDpr: number) {
+      dpr = nextDpr;
+      resizeCallback?.();
+    },
+    restore,
+  };
+}
+
+const SAMPLE_GEOMETRY: MeshGeometry = {
+  positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+  indices: new Uint32Array([0, 1, 2]),
+  normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+  center: [0, 0, 0],
+};
+
+test("MeshCanvas caches uniform locations, skips redundant canvas resizes, disables preserveDrawingBuffer, and avoids per-frame getError during 100-frame drag", async () => {
+  const env = installBrowserEnv("http://localhost:5173/viewer");
+  const harness = createMeshCanvasTestHarness({ initialClientWidth: 800, initialClientHeight: 600, initialDpr: 1 });
+  const errors: Error[] = [];
+  const mounted = await mountWithQuery(<div />);
+  try {
+    harness.instrumentDocument();
+    await mounted.rerender(<MeshCanvas geometry={SAMPLE_GEOMETRY} mode="3d" onError={(err) => errors.push(err)} />);
+
+    assert.equal(harness.stats.contextId, "webgl2");
+    assert.deepEqual(harness.stats.contextOptions, {
+      antialias: true,
+      alpha: false,
+      preserveDrawingBuffer: false,
+    });
+
+    // Flush the initial scheduled frame.
+    harness.flushFrame();
+    const getErrorAfterSetup = harness.stats.getErrorCalls;
+    assert.equal(getErrorAfterSetup, 1);
+    assert.equal(harness.stats.drawElementsCalls, 1);
+
+    // Simulate pointer drag over 100 consecutive animation frames.
+    const canvas = harness.getCanvas();
+    const pointerDown = Object.assign(new Event("pointerdown"), {
+      clientX: 100,
+      clientY: 100,
+      button: 0,
+      shiftKey: false,
+      pointerId: 1,
+    });
+    canvas.dispatchEvent(pointerDown);
+
+    for (let i = 1; i <= 100; i += 1) {
+      const pointerMove = Object.assign(new Event("pointermove"), {
+        clientX: 100 + i,
+        clientY: 100 + i,
+        pointerId: 1,
+      });
+      canvas.dispatchEvent(pointerMove);
+      harness.flushFrame();
+    }
+    canvas.dispatchEvent(new Event("pointerup"));
+
+    assert.equal(errors.length, 0);
+    assert.equal(harness.stats.drawElementsCalls, 101);
+    assert.equal(harness.stats.clearCalls, 101);
+    assert.equal(harness.stats.widthWrites, 1, "element.width must be assigned only once when dimensions are constant");
+    assert.equal(
+      harness.stats.heightWrites,
+      1,
+      "element.height must be assigned only once when dimensions are constant",
+    );
+    assert.equal(harness.stats.viewportCalls, 1, "gl.viewport must be called only when dimensions change");
+    assert.equal(
+      harness.stats.getUniformLocationCalls,
+      8,
+      "gl.getUniformLocation must be called once per uniform (8 total)",
+    );
+    assert.equal(
+      harness.stats.getErrorCalls - getErrorAfterSetup,
+      0,
+      "gl.getError must be called 0 times during steady-state draw frames",
+    );
+    assert.equal(harness.stats.clearColorCalls, 1);
+    assert.equal(harness.stats.enableCalls, 1);
+    assert.equal(harness.stats.activeTextureCalls, 1);
+    assert.equal(harness.stats.ctUniformWrites, 1);
+
+    // Changing container size or DPR triggers exactly one resize and viewport update on the next frame.
+    harness.setSize(1024, 768);
+    harness.flushFrame();
+    assert.equal(harness.stats.widthWrites, 2);
+    assert.equal(harness.stats.heightWrites, 2);
+    assert.equal(harness.stats.viewportCalls, 2);
+    assert.deepEqual(harness.stats.lastViewport, [0, 0, 1024, 768]);
+
+    harness.setDpr(2);
+    harness.flushFrame();
+    assert.equal(harness.stats.widthWrites, 3);
+    assert.equal(harness.stats.heightWrites, 3);
+    assert.equal(harness.stats.viewportCalls, 3);
+    assert.deepEqual(harness.stats.lastViewport, [0, 0, 2048, 1536]);
+  } finally {
+    await mounted.unmount();
+    harness.restore();
+    env.restore();
+  }
+});
+
+test("MeshCanvas reports GPU resource error when buffer allocation or CT texture upload sets a GL error", async () => {
+  // 1. Initial buffer allocation error
+  {
+    const env = installBrowserEnv("http://localhost:5173/viewer");
+    const harness = createMeshCanvasTestHarness({ failBufferAllocation: true });
+    const errors: Error[] = [];
+    const mounted = await mountWithQuery(<div />);
+    try {
+      harness.instrumentDocument();
+      await mounted.rerender(<MeshCanvas geometry={SAMPLE_GEOMETRY} mode="3d" onError={(err) => errors.push(err)} />);
+      assert.equal(errors.length, 1);
+      assert.equal(errors[0].message, "Mesh exceeds available GPU resources; no faces were reduced.");
+    } finally {
+      await mounted.unmount();
+      harness.restore();
+      env.restore();
+    }
+  }
+
+  // 2. CT texture upload error
+  {
+    const env = installBrowserEnv("http://localhost:5173/viewer");
+    const harness = createMeshCanvasTestHarness({ failTextureUpload: true });
+    const errors: Error[] = [];
+    const mounted = await mountWithQuery(<div />);
+    try {
+      harness.instrumentDocument();
+      const fakeBitmap = { width: 256, height: 256, close() {} } as unknown as ImageBitmap;
+      await mounted.rerender(
+        <MeshCanvas geometry={SAMPLE_GEOMETRY} mode="3d-ct" texture={fakeBitmap} onError={(err) => errors.push(err)} />,
+      );
+      assert.equal(errors.length, 1);
+      assert.equal(errors[0].message, "Mesh exceeds available GPU resources; no faces were reduced.");
+    } finally {
+      await mounted.unmount();
+      harness.restore();
+      env.restore();
+    }
   }
 });

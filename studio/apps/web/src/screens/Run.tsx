@@ -23,7 +23,7 @@ import {
 import { Link, navigate } from "../router";
 import { Tabs } from "radix-ui";
 import { RunMonitor } from "../components/RunMonitor";
-import { RunsRail } from "./Runs";
+import { RunsRail, isTerminalRunState } from "./Runs";
 import { ParameterField, coerceParameters, type FormValue } from "./Plan";
 import { LasagnaProgress } from "../components/LasagnaProgress";
 import { FibreProgress } from "../components/FibreProgress";
@@ -128,10 +128,7 @@ export function RunScreen({ runId }: { runId: string }) {
       api<RunDetail>("get_run_v1_projects__project_id__runs__run_id__get", {
         path: { project_id: project.id, run_id: runId },
       }),
-    refetchInterval: (query) =>
-      query.state.data && !["COMPLETED", "FAILED", "CANCELLED", "EXITED_NO_RECEIPT"].includes(query.state.data.state)
-        ? 2_500
-        : 30_000,
+    refetchInterval: (query) => (isTerminalRunState(query.state.data?.state) ? false : 2_500),
   });
   const state = useQuery({
     queryKey: ["run-state", project.id, runId],
@@ -139,8 +136,10 @@ export function RunScreen({ runId }: { runId: string }) {
       api<RunState>("run_state_v1_projects__project_id__runs__run_id__state_get", {
         path: { project_id: project.id, run_id: runId },
       }),
-    refetchInterval: 3_000,
+    refetchInterval: (query) => (isTerminalRunState(query.state.data?.state ?? run.data?.state) ? false : 3_000),
   });
+  const current = state.data ?? run.data;
+  const runActive = !isTerminalRunState(current?.state);
   const events = useQuery({
     queryKey: ["run-events", project.id, runId],
     queryFn: () =>
@@ -156,7 +155,7 @@ export function RunScreen({ runId }: { runId: string }) {
         path: { project_id: project.id, run_id: runId },
         query: { stream, limit: 1 << 16, tail: true, attempt_id: attemptId || undefined },
       }),
-    refetchInterval: following ? 2_500 : false,
+    refetchInterval: following && runActive ? 2_500 : false,
   });
   const artifacts = useQuery({
     queryKey: ["run-artifacts", project.id, runId],
@@ -165,10 +164,8 @@ export function RunScreen({ runId }: { runId: string }) {
         path: { project_id: project.id },
         query: { run_id: runId, limit: 200 },
       }),
-    refetchInterval: () => (run.data && run.data.state === "COMPLETED" ? 30_000 : 5_000),
+    refetchInterval: runActive ? 5_000 : false,
   });
-
-  const current = state.data ?? run.data;
   const preparation = monitoring.data?.stages.find((stage) => stage.id === "prepare");
   const fibreStage = monitoring.data?.stages.find((stage) => stage.id === "fibres");
   const fieldStage = monitoring.data?.stages.find((stage) => stage.id === "field");
@@ -218,6 +215,7 @@ export function RunScreen({ runId }: { runId: string }) {
         setTerminal(finalState);
         void client.invalidateQueries({ queryKey: ["run", project.id, runId] });
         void client.invalidateQueries({ queryKey: ["run-state", project.id, runId] });
+        void client.invalidateQueries({ queryKey: ["run-logs", project.id, runId] });
         void client.invalidateQueries({ queryKey: ["run-artifacts", project.id, runId] });
       },
       onError: (error) => setStreamError(error.message),
@@ -449,6 +447,7 @@ export function RunScreen({ runId }: { runId: string }) {
           attempts={detail.attempts}
           attemptId={attemptId}
           onAttempt={setAttemptId}
+          active={runActive}
         />
         {showContinue && fieldResult ? (
           <Panel title="Continue from the saved field checkpoint">
@@ -685,7 +684,7 @@ export function RunScreen({ runId }: { runId: string }) {
                       {logs.data?.data && logs.data.updated_at
                         ? formatDate(new Date(logs.data.updated_at * 1000).toISOString())
                         : "not reported"}{" "}
-                      · {following ? "Following every 2.5s" : "Paused"}
+                      · {!runActive ? "Run finished" : following ? "Following every 2.5s" : "Paused"}
                     </span>
                     <span
                       title={`Bounded tail · offset ${logs.data?.offset ?? 0} → ${logs.data?.next_offset ?? 0} bytes`}

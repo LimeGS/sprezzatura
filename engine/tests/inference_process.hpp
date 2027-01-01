@@ -1,6 +1,7 @@
 #pragma once
 
-#include <openssl/sha.h>
+#include <openssl/evp.h>
+#include <array>
 #include <bit>
 #include <cerrno>
 #include <csignal>
@@ -64,10 +65,13 @@ inline Bytes read_file(const Path& file) {
 
 inline std::string digest(const Path& file) {
     const auto data = read_file(file);
-    unsigned char hash[SHA256_DIGEST_LENGTH];
-    require(SHA256(reinterpret_cast<const unsigned char*>(data.data()), data.size(), hash), "SHA-256");
+    std::array<unsigned char, 32> hash{};
+    unsigned count = 0;
+    require(EVP_Digest(data.data(), data.size(), hash.data(), &count, EVP_sha256(), nullptr) == 1 &&
+            count == hash.size(), "SHA-256");
     constexpr char hex[] = "0123456789abcdef";
     std::string result;
+    result.reserve(64);
     for (auto b : hash) {
         result += hex[b >> 4];
         result += hex[b & 15];

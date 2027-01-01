@@ -69,8 +69,18 @@ class ReferenceChecks(unittest.TestCase):
         catalogue = {flag for row in rows for flag in row["options"]}
         parser = (root / "apps/native/workflow.cpp").read_text()
         flags = set(re.findall(r'"--([a-z][a-z0-9-]+)"', parser))
-        for flag in ("--help", "--version", "--engine", "--native-iterations"):
-            self.assertIn(flag, (DOCS / "ref/commands.md").read_text())
+        for match in re.finditer(
+            r'for\s*\(\s*std::string\s+\w+\s*:\s*\{([^}]+)\}\s*\)\s*if\s*\(\s*args\.has\("--"\+',
+            parser,
+            re.DOTALL,
+        ):
+            flags.update(re.findall(r'"([a-z][a-z0-9-]+)"', match.group(1)))
+        non_catalogue = {"help", "version", "engine", "native-iterations"}
+        self.assertTrue(non_catalogue <= flags)
+        self.assertEqual(catalogue, flags - non_catalogue)
+        commands_doc = (DOCS / "ref/commands.md").read_text()
+        for flag in sorted(non_catalogue):
+            self.assertIn(f"--{flag}", commands_doc)
 
         variables = set()
         for directory in (
@@ -118,6 +128,21 @@ class ReferenceChecks(unittest.TestCase):
                 del row["options"]["config"]
         with self.assertRaisesRegex(ValueError, "Unexpected native recipe readers"):
             portal.command_pages(self.root, self.data)
+
+    def test_inline_option_parity(self) -> None:
+        added = json.loads(portal.CATALOGUE.read_text())
+        for row in added["commands"]:
+            if row["command"] == ["plan"]:
+                row["options"]["unexpected-inline"] = {"type": "string", "required": False}
+        with self.assertRaisesRegex(ValueError, "Unexpected inline controls on plan"):
+            portal.command_pages(self.root, added)
+
+        removed = json.loads(portal.CATALOGUE.read_text())
+        for row in removed["commands"]:
+            if row["command"] == ["plan"]:
+                del row["options"]["slab-cells"]
+        with self.assertRaisesRegex(ValueError, "Unexpected inline controls on plan"):
+            portal.command_pages(self.root, removed)
 
     def test_missing_guide(self) -> None:
         self.data["commands"][0]["guide"] = "docs/absent.md"

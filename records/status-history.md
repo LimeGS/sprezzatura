@@ -4,11 +4,11 @@ Archived verbatim from [docs/migration/STATUS.md](../docs/migration/STATUS.md) d
 
 ## Fibre presence and tracing in one stream · 14 December 2026
 
-`sprezzatura fibres` predicts Qual V2 presence and traces sheet-locked fibres in one run. The [guide](../guides/field/native-fibres.md) describes the recipe, the worker protocol and the output.
+`sprezzatura fibres` predicts Qual V2 presence and traces sheet-locked fibres in one run. The [guide](../docs/guides/field/native-fibres.md) describes the recipe, the worker protocol and the output.
 The coordinator decodes CT by window layers, skips air windows and sends batches to one PyTorch worker per device over a private socket. Windows and pooled maps do not reach the disk.
 Each window keeps a core of 96 samples from 128. The tiled route keeps 48. The worker runs the segmentation head only, with optional BF16 autocast, and returns pooled uint8 probabilities.
 Tracer threads trace blocks of the pooled lattice while the workers predict later layers. `qual_lattice_curves` traces one block. `ArrayReader::bytes` reads uint8 crops without the FP64 copy.
-[Contract C-SDK-019](../specs/sdk.md#c-sdk-019-streamed-fibre-presence-and-tracing) adds twelve requirements. The pinned Qual kernels and the model adapter in `components/cli` did not change.
+[Contract C-SDK-019](../docs/specs/sdk.md#c-sdk-019-streamed-fibre-presence-and-tracing) adds twelve requirements. The pinned Qual kernels and the model adapter in `components/cli` did not change.
 
 A Linux x86-64 Release build passed 82 CTest cases. A ThreadSanitizer build of the stream test reported no race. The two Qual cases of the provider smoke suite passed on CPU.
 The native command ran end to end on CPU with the PyTorch worker and a narrow synthetic network, in FP32 and under BF16 autocast.
@@ -28,7 +28,7 @@ The packing ratio was 2.2 to 2.8 on noisy synthetic maps. The seven synthetic cr
 With the lock, the facade estimates a sheet normal from the vertical and horizontal fibre evidence alone, removes path stretches that leave the sheet plane or lack a normal, and cuts a curve where its neighbours of the same family shift along the normal. It reads no field, surface or Lasagna input.
 The workers prepare the lattices in parallel, trace the two families at the same time and trace seed windows ahead of an ordered commit. The curves and rows do not depend on the worker count.
 The pinned Qual kernels in `components/cli` did not change. The rules live in `engine/src/workflow/qual_sheet.hpp`.
-[Contract C-SDK-015](../specs/sdk.md#c-sdk-015-qual-fibre-tracing-and-field-transfer) adds eight requirements. The [Qual guide](../guides/field/native-qual-workflow.md#lock-traces-to-a-sheet) describes the options.
+[Contract C-SDK-015](../docs/specs/sdk.md#c-sdk-015-qual-fibre-tracing-and-field-transfer) adds eight requirements. The [Qual guide](../docs/guides/field/native-qual-workflow.md#lock-traces-to-a-sheet) describes the options.
 
 A Linux x86-64 Release build passed 81 CTest cases. `make check-fast` and `make verify-pilot` passed. A ThreadSanitizer build of the Qual test reported no race.
 On seven synthetic crops with known layers (outside this repository), the unlocked native trace gave 5.0 to 60.2 sheet changes per metre and the locked trace gave none, keeping 72 to 93 percent of the traced length.
@@ -36,7 +36,7 @@ With four workers on a shared cloud host, a locked run of one crop took 1.1 to 1
 The lock and the workers support resident grids only. No real scan, paged grid or GPU exercised them, and the lock has no command line entry or curve file writer.
 ## Paged reference penalties · 15 December 2026
 
-The [CPU session test](../guides/field/native-stream-verify.md) reproduced an allocation
+The [CPU session test](../docs/guides/field/native-stream-verify.md) reproduced an allocation
 failure on resume when a reference weight was positive only at the last
 node. The updated code resumed and verified that case, a scalar penalty,
 a hard anchor and an implicit gauge at 44 MiB per process. Each case
@@ -48,7 +48,7 @@ product campaign and deployed services remain open.
 
 ## Paged hard anchors · 15 December 2026
 
-The [capacity regression](../guides/field/native-stream-verify.md) reproduced an
+The [capacity regression](../docs/guides/field/native-stream-verify.md) reproduced an
 allocation failure during resume with one hard anchor. The updated
 CPU session resumed and verified both 228,004-node fields at 44 MiB
 per process with exact values, zero residual and zero anchor error.
@@ -58,54 +58,54 @@ constraint layouts, AMG and the full scientific campaign remain open.
 
 ## Restored mesh binding · 15 December 2026
 
-The [local recovery run](../../records/evidence/restore-mesh.json) matched 37 tables,
+The [local recovery run](evidence/restore-mesh.json) matched 37 tables,
 49 rows and 146 files. The isolated CLI reader checked the one API entry
 marked `unknown_receipt`, the mesh database binding at `meshes/RUN.json`,
 against the SQLite database and manifest before backup and after restore.
 A separate reader check rejected changes to each of the three files.
-The API still verified ten of eleven entries. This [rehearsal](studio-loopback.md)
+The API still verified ten of eleven entries. This [rehearsal](../docs/migration/studio-loopback.md)
 used a local issuer and host CLI. Docker execution, deployed PostgreSQL,
 OIDC, remote workers and scientific acceptance remain open.
 
 ## Restored artifact identity · 15 December 2026
 
-The [local PostgreSQL rehearsal](../../records/evidence/restore-index.json) matched
+The [local PostgreSQL rehearsal](evidence/restore-index.json) matched
 eleven unique artifact paths, IDs, kinds, sizes, hashes and verification
 flags before backup and after the HTTPS API restart. The API marked ten
 as verified, including the field receipt. One `unknown_receipt` remains
 unverified. A matching digest proves preservation of its bytes only.
-The [test](studio-loopback.md) rejected duplicate and aliased paths in
+The [test](../docs/migration/studio-loopback.md) rejected duplicate and aliased paths in
 unit cases. Deployed service and scientific checks remain open.
 
 ## CPU evidence for PR 43 · 15 December 2026
 
-**Software work remains open.** The [state record](../../records/state.json) identifies
+**Software work remains open.** The [state record](state.json) identifies
 the tested code. Earlier reports describe prior revisions.
 
 - All 82 native tests, six installed geometry tests, 69 symmetric and 52
   ordinary fold windows passed. Six helical and five parallel fibre cases
   passed. The pinned affine fit still fails at 58 chains. The two bounds
-  conflict at 714 nodes. The [isolated proposal](../guides/field/native-correction.md)
+  conflict at 714 nodes. The [isolated proposal](../docs/guides/field/native-correction.md)
   preserves both bounds. It has no effect on the pinned comparison.
-- [Session recovery](../guides/field/native-stream-verify.md) reproduced 228,004 exact
+- [Session recovery](../docs/guides/field/native-stream-verify.md) reproduced 228,004 exact
   values with 44 MiB per resume and verification process. Initial preparation
   ran outside the limit. The capacity and disk exhaustion and process kill
   tests passed. AMG, constrained sessions and preparation retain resident data.
-- The [selected product run](../../records/evidence/selected-products-43.json) exercised
+- The [selected product run](evidence/selected-products-43.json) exercised
   the twelve previously missing operations in an isolated Linux guest with
   a memory limit and zero swap. It used the C++ SLIM test adapter for surface
   export and the pinned historical binary for flattening. The other 47 did
   not run in that receipt. A broader CPU attempt had missing modules and
   no final receipt. A single 59-operation campaign remains open.
-- The [local recovery check](../../records/evidence/local-recovery-43.json) restored
+- The [local recovery check](evidence/local-recovery-43.json) restored
   37 PostgreSQL tables and 146 files. The check matched 11 restored files
   to the API sizes and hashes and checked the field verification flag. The worker refused a missing image. Deployed Docker,
   PostgreSQL, OIDC and remote worker acceptance remain open.
 
 ## Scientific checks and paging · 14 December 2026
 
-**Software work remains open.** The [source inventory](science-inventory.md)
-covers 3,429 definitions. The [helper map](../../records/inventory/science-helpers.csv) now traces
+**Software work remains open.** The [source inventory](https://github.com/LimeGS/sprezzatura/blob/96e138a5f56aa31302bd81628b1c676ce1371262/docs/migration/science-inventory.md)
+covers 3,429 definitions. The [helper map](inventory/science-helpers.csv) now traces
 the 1,713 previously unclassified sites. Of 1,369 public sites, 302 have
 candidate counterparts and 373 have alternatives. Classification alone
 does not establish equivalence. Earlier entries below describe prior cuts.
@@ -113,7 +113,7 @@ does not establish equivalence. Earlier entries below describe prior cuts.
 ### Evidence from this Linux CPU integration
 
 The following checks used code from [PR 41](https://github.com/LimeGS/sprezzatura/pull/41).
-The [state record](../../records/state.json) identifies the tested tree. Counts from
+The [state record](state.json) identifies the tested tree. Counts from
 different campaigns can overlap.
 
 - The clean standalone source archive passed 81 tests. The installed
@@ -132,15 +132,15 @@ different campaigns can overlap.
   field and SDK suites, 40 Qual and geometry adapter checks, 12 AMG cases
   and the five steps of the CT campaign passed. The installed Python
   payloads matched this checkout. The local dependency versions differ
-  from the release lock. The [state record](../../records/state.json) lists the versions.
-- [Fibre assembly](../guides/field/native-afv.md) matched the reference on 319 AFV pairs
+  from the release lock. The [state record](state.json) lists the versions.
+- [Fibre assembly](../docs/guides/field/native-afv.md) matched the reference on 319 AFV pairs
   and 1,090 stacked rows. The maximum field difference was `2.22e-16`.
   Checks include original slots, replacement targets, spline sampling and
   a CLI catalog built from SQLite.
-- The [ordinary fold comparison](../guides/surfaces/native-spiral.md) passed 52 windows.
+- The [ordinary fold comparison](../docs/guides/surfaces/native-spiral.md) passed 52 windows.
   A separate strict test failed at 6 of 13 symmetric widths. A different
   selected sheet displaced a node by up to 70 µm. All six helical
-  [correction cases](../guides/field/native-correction.md) passed. Parallel fibres
+  [correction cases](../docs/guides/field/native-correction.md) passed. Parallel fibres
   failed one affine case with a maximum difference of `1.716e-8` sheets
   against a `1e-8` limit. Both diagnostics retain their original bounds.
 - The real PHerc0139 w035 CPU crop converged. The maximum projection
@@ -150,7 +150,7 @@ different campaigns can overlap.
 
 ### Scope of memory and deployment checks
 
-The [paged solver](../guides/field/native-sweeps.md) and [streamed audit](../guides/field/native-stream-verify.md)
+The [paged solver](../docs/guides/field/native-sweeps.md) and [streamed audit](../docs/guides/field/native-stream-verify.md)
 handled 524,288 pairs under a 128 MiB address-space limit. This excludes
 disk and the OS page cache. The iterative case used 216 windows and
 7,077,888 observed nodes. The maximum absolute error was `5.08e-13`.
@@ -159,12 +159,12 @@ under the same limit. Both checks replayed identically.
 
 The solver streams grouped rows. It keeps a window and group metadata
 in memory. AMG also retains the sparse matrix and hierarchy.
-The FP64 [CUDA replay](../ref/field-cuda.md#paged-schwarz-rows) uses Jacobi
+The FP64 [CUDA replay](../docs/ref/field-cuda.md#paged-schwarz-rows) uses Jacobi
 and host row projections. NVCC 13.0.88 built the sm_75 library. Execution
 on a device is pending. Persistent sessions and checks outside the
 quadratic, aligned-grid audit can still load the full problem.
 
-All 59 [host routes](operation-replay.md) passed contract checks.
+All 59 [host routes](https://github.com/LimeGS/sprezzatura/blob/96e138a5f56aa31302bd81628b1c676ce1371262/docs/migration/operation-replay.md) passed contract checks.
 The installed CLI product campaign on synthetic data reached 45 passes
 on its first run. A retry exited with code 137. The final run used a
 larger scratch volume and the verified Qual V2 checkpoint. Atlas
@@ -179,7 +179,7 @@ still failed with the following results.
 | Blocked | 3 | Two operations with historical AppRun and enforced cgroup limits, original Helena tools and pins |
 
 The portable CPU matrix also failed memory admission. Resource guards
-remain active. The [local service rehearsal](studio-loopback.md) exercised
+remain active. The [local service rehearsal](../docs/migration/studio-loopback.md) exercised
 PostgreSQL 17.12, SQLite, HTTPS, competing claims and publication of
 11 CPU demo artifacts. A separate local OIDC provider completed the
 authorization code flow with PKCE. Container and remote worker acceptance,
@@ -189,7 +189,7 @@ production-scale performance and macOS ARM64 remain open.
 
 The fixed resident limit of 67,108,864 values per array stopped a resident
 grid at 22,369,621 nodes with an XYZ target. The limit now
-[follows the usable memory](../ref/native-arrays.md): one array may use a quarter
+[follows the usable memory](../docs/ref/native-arrays.md): one array may use a quarter
 of it, between 67,108,864 and 4,294,967,296 values. The upper bound admits an
 XYZ target for 1,431,655,765 nodes. `WF_MAX_ARRAY_VALUES` sets an explicit
 count inside the same bounds. NPZ members, streamed sweep windows, tile
@@ -205,9 +205,9 @@ paths remains unreviewed.
 A profile of preparation on a 175A coarse slab of 7.79 million nodes with
 3.96 million fibre rows took 111.6 s on one thread. SHA-256 took about 40 %
 of it, because the run hashed the 2.4 GB AFV four times. The workflow now
-[hashes the AFV at admission and at confirmation only](../guides/field/native-afv.md),
+[hashes the AFV at admission and at confirmation only](../docs/guides/field/native-afv.md),
 hashes files on up to eight threads, and
-[reuses the rows of preparation](../tutorials/native-workflow.md#recover-a-workflow) in
+[reuses the rows of preparation](../docs/tutorials/native-workflow.md#recover-a-workflow) in
 the field stage of the same invocation. Fields are equal with and without
 the reuse. The gain on that slab and on a production grid is unmeasured.
 The importer builds segment rows on up to eight threads in file order.
@@ -215,7 +215,7 @@ AFV reading and long pairs still run on one thread.
 
 ## Same-fibre pairs · 15 December 2026
 
-The field can read the [same-fibre pairs](../guides/field/native-fibre-pairs.md) of the
+The field can read the [same-fibre pairs](../docs/guides/field/native-fibre-pairs.md) of the
 fibre stream. The recipe key `fibres.fibre_pairs` names a `pairs.bin` file.
 Each kept pair gives one row with weight 250 times the pair weight. The
 route needs a resident run. The weights have no calibration, and no run has
@@ -223,7 +223,7 @@ used the pairs of a real scan.
 
 ## CUDA cell rows · 14 December 2026
 
-The CUDA library gained [cell row entry points](../ref/field-cuda.md#cell-rows) for
+The CUDA library gained [cell row entry points](../docs/ref/field-cuda.md#cell-rows) for
 resident solves. A fibre row is described as the difference of two cell
 stencils. Array sizes give 44 bytes per point and 16 bytes per row in FP32.
 The CSR form needs 24 bytes per row and 32 bytes per nonzero entry.
@@ -250,19 +250,19 @@ The absence of an explicit gap row cannot establish functional parity.
 The integrated CPU build passed 81 native tests. A separate local comparison
 matched the decoded values in 48 sets of Lasagna channels. An AFV test
 preserved 300 points and an integer ID above 2^53 across two blocks.
-See [product export](../guides/surfaces/native-product-export.md) and the
-[scientific library guide](../tutorials/native-workflow.md#c-interface).
+See [product export](../docs/guides/surfaces/native-product-export.md) and the
+[scientific library guide](../docs/tutorials/native-workflow.md#c-interface).
 
 The 59 host operation checks verify contracts and routing. The 71 empty
 project plans report missing inputs or invalid plans by design. These checks
-do not populate the deployed acceptance matrix. Run the [release campaign](qualification.md)
+do not populate the deployed acceptance matrix. Run the [release campaign](../docs/migration/qualification.md)
 on the final revision. Keep field recovery, scientific parity, physical
 review and hardware evidence separate.
 
 ## Native coverage and limits · 14 December 2026
 
-The [inventory](science-inventory.md) now classifies every public name in the
-selected modules. Review the [documented differences](../../records/inventory/science-map.csv) before choosing
+The [inventory](https://github.com/LimeGS/sprezzatura/blob/96e138a5f56aa31302bd81628b1c676ce1371262/docs/migration/science-inventory.md) now classifies every public name in the
+selected modules. Review the [documented differences](inventory/science-map.csv) before choosing
 a migration path. The later helper map covers private and nested definitions.
 A native alternative can change file formats, numerics or memory limits.
 
@@ -271,12 +271,12 @@ replayed a historical field and 25 groups of eight competing recoveries.
 The experimental independent-row CPU path handled 524,288 pairs in one
 window with a 128 MiB address-space limit. This excludes the operating
 system page cache and scratch storage. That test covered only independent CPU rows.
-See [coherence](../guides/field/native-coherence.md), [predicates](../ref/native-predicates.md) and
-[patch assembly](../guides/surfaces/native-patches.md) for the native library interfaces.
+See [coherence](../docs/guides/field/native-coherence.md), [predicates](../docs/ref/native-predicates.md) and
+[patch assembly](../docs/guides/surfaces/native-patches.md) for the native library interfaces.
 
 ## Native data and geometry routes · 14 December 2026
 
-The [command table](../tutorials/native-workflow.md) includes physical AFV tiles,
+The [command table](../docs/tutorials/native-workflow.md) includes physical AFV tiles,
 arrival fields, evaluation splits, UVW queries, atlas replay and mesh reduction.
 CPU comparisons covered 80 fibre and 70 spatial split manifests, 25 arrival
 fields, 128 Huber examples and 125 Deep Zoom cases. One real PHerc0139
@@ -286,14 +286,14 @@ These observations do not establish physical acceptance or deployed parity.
 
 ## Scientific migration and local interface checks · 14 December 2026
 
-The [definition inventory](science-inventory.md) identifies possible replacements
+The [definition inventory](https://github.com/LimeGS/sprezzatura/blob/96e138a5f56aa31302bd81628b1c676ce1371262/docs/migration/science-inventory.md) identifies possible replacements
 and missing cases. A matching symbol cannot establish numerical equivalence.
-The [operation replay](operation-replay.md) checks the installed CLI, plans
-and argument routing. The [local browser run](studio-loopback.md) checks
+The [operation replay](https://github.com/LimeGS/sprezzatura/blob/96e138a5f56aa31302bd81628b1c676ce1371262/docs/migration/operation-replay.md) checks the installed CLI, plans
+and argument routing. The [local browser run](../docs/migration/studio-loopback.md) checks
 sessions, worker claims and the same operation catalog over HTTPS.
 
 CPU checks covered interrupted historical restarts, bounded Qual pooling,
-[disk parameterization](../guides/surfaces/native-disk.md) and [turn splicing](../guides/surfaces/native-splice.md).
+[disk parameterization](../docs/guides/surfaces/native-disk.md) and [turn splicing](../docs/guides/surfaces/native-splice.md).
 On the local mesh comparison, Python used a fixed 64 MiB memory report.
 All 12 MVC and nine valid ARAP maps agreed within 2e-9. Three historical
 ARAP maps had boundary crossings. Native validation rejected all three.
@@ -302,12 +302,12 @@ physical review and release receipts on the same revision.
 
 ## Failure handling · 14 December 2026
 
-Failures now carry a class (`resource`, `io`, `input` or `failure`) in the [event log](../guides/operations/native-events.md) and on standard error. System call errors carry errno text and, at file, sync and publication calls, the path.
+Failures now carry a class (`resource`, `io`, `input` or `failure`) in the [event log](../docs/guides/operations/native-events.md) and on standard error. System call errors carry errno text and, at file, sync and publication calls, the path.
 `scroll solve` checks free space and reserves each new field before a sweep, removes stale staging copies, and accepts `--keep-sweeps K`.
 A second interrupt ends a command at once. Commands without checkpoints keep the default signal action.
 An unusable queue entry moves to `rejected/` instead of stopping the consumer.
 The Studio worker no longer kills a job when the API is unreachable. It pauses after 900 s, and the API reattaches the original process by its fencing token. Failed attempts record the engine error from the event log or stderr.
-[Contract C-OPS-018](../specs/operations.md#c-ops-018-failure-handling-in-the-standalone-command) adds six requirements. The Studio tree pin in `provenance/import.json` records the reviewed changes.
+[Contract C-OPS-018](../docs/specs/operations.md#c-ops-018-failure-handling-in-the-standalone-command) adds six requirements. The Studio tree pin in `provenance/import.json` records the reviewed changes.
 
 A Linux x86-64 Release build passed 54 CTest cases. `make check-fast` and `make verify-pilot` passed.
 Studio's new and lifecycle tests passed. The full Studio suite showed the same 113 environment failures on this branch and on main (no `winding_field` in the container).
@@ -315,9 +315,9 @@ No real scan, GPU, full disk or Studio redeploy exercised these paths.
 
 ## Tiered CI · 14 December 2026
 
-Pull requests and pushes to `main` run the [fast checks](../../.github/workflows/ci-fast.yml) on `self-hosted Linux runner`.
+Pull requests and pushes to `main` run the [fast checks](../.github/workflows/ci-fast.yml) on `self-hosted Linux runner`.
 Core and CLI suites run only when their sources change. The heavy Linux suites run nightly.
-Lean runs on its own paths. See [incremental CI](qualification.md#incremental-ci).
+Lean runs on its own paths. See [incremental CI](../docs/migration/qualification.md#incremental-ci).
 Hosted runners are unavailable for this account. The fast checks have not run on `self-hosted Linux runner` yet.
 
 ## Extended two-card replay · 14 December 2026
@@ -345,7 +345,7 @@ previously gave an empty message and now returns the original text.
 ## Concurrent recovery and event logs · 14 December 2026
 
 Eight simultaneous recovery commands could reuse an attempt number in
-the same log. The [writer](../guides/operations/native-events.md) now locks the log until
+the same log. The [writer](../docs/guides/operations/native-events.md) now locks the log until
 it publishes the start record. A test with 25 groups of eight processes
 produced 200 distinct attempts across 25 logs. Each group published one
 field. All fields matched the reference. Holding an external lock
@@ -354,14 +354,14 @@ failed on the previous writer and passed with the lock.
 
 ## Scientific workflows and device replay · 14 December 2026
 
-* P04. Use [spiral-quality](../guides/surfaces/native-spiral-quality.md) to check turn continuity.
+* P04. Use [spiral-quality](../docs/guides/surfaces/native-spiral-quality.md) to check turn continuity.
   The native diagnostic matched 25 historical test cases.
-  [Range extraction](../guides/surfaces/native-range.md) matched roots and coordinates
+  [Range extraction](../docs/guides/surfaces/native-range.md) matched roots and coordinates
   in 36 comparisons with the historical implementation.
-* P05. [recover-field](../guides/field/native-recovery.md) restored a stopped historical
+* P05. [recover-field](../docs/guides/field/native-recovery.md) restored a stopped historical
   field and observation mask exactly. A fresh native solve converged in 24
   sweeps. Recovery does not reproduce an interrupted inner iteration.
-* P07. The [Qual probe](../guides/field/native-sweeps.md#optional-capacity-probes)
+* P07. The [Qual probe](../docs/guides/field/native-sweeps.md#optional-capacity-probes)
   checked 16,842,752 observed nodes and 12,166 generated rows across 576
   windows under 128 MiB. This stationary case exercises acquisition and
   residual evaluation. The separate 192³ case exercises an update.
@@ -369,9 +369,9 @@ failed on the previous writer and passed with the lock.
   passed on two GTX 1660 cards at `a863975`. The one-card and two-card
   hashes matched across three repeats in each precision. The three-sweep
   check tested replay without convergence. Repeat the
-  [extended profile](ci-runner.md#extended-gpu-checks) for the new code.
-* P09. The [PHerc0139 crop](../tutorials/native-real-crop.md) converged on CPU.
-  [audit-surface](../guides/surfaces/native-surface-audit.md) checked 4,800 vertices and
+  [extended profile](../docs/migration/ci-runner.md#extended-gpu-checks) for the new code.
+* P09. The [PHerc0139 crop](../docs/tutorials/native-real-crop.md) converged on CPU.
+  [audit-surface](../docs/guides/surfaces/native-surface-audit.md) checked 4,800 vertices and
   9,188 triangle centers. One center lacked full observed support. The
   crop permits one exception. The default permits none. All 2,730
   nonlocal candidate pairs were disjoint.
@@ -381,10 +381,10 @@ Review physical sheet identity on the original scan. The release remains open.
 
 ## Local event log · 14 December 2026
 
-The standalone command and the worker write a [local event log](../guides/operations/native-events.md) beside each output path.
+The standalone command and the worker write a [local event log](../docs/guides/operations/native-events.md) beside each output path.
 A watchdog thread records heartbeats and warnings for stalls, residuals, disk, memory and idle GPUs.
 The `monitor` and `report` commands read that log alone. `wf_last_error_v1` returns complete solver error text.
-Contracts C-OPS-015 to C-OPS-017 in the [operations register](../specs/operations.md) add 24 requirements.
+Contracts C-OPS-015 to C-OPS-017 in the [operations register](../docs/specs/operations.md) add 24 requirements.
 
 A clean Linux x86-64 Release build passed 50 CTest cases, including five new cases.
 The event test also passed under ASan, UBSan and TSan in a separate single-test build.
@@ -395,12 +395,12 @@ The imported Python command and Studio do not use this format. Their sources are
 
 ## Field workflows and recovery · 14 December 2026
 
-The [native CLI and SDK](../tutorials/native-workflow.md#work-with-an-existing-field)
+The [native CLI and SDK](../docs/tutorials/native-workflow.md#work-with-an-existing-field)
 provide calibration, field correction, spiral crossings and UVW export.
-The [prepared interface](../ref/native.md) can restart a pinned generation
-with a new solve. The [global solver](../guides/field/native-sweeps.md) pages NPZ
+The [prepared interface](../docs/ref/native.md) can restart a pinned generation
+with a new solve. The [global solver](../docs/guides/field/native-sweeps.md) pages NPZ
 stencils and schedules independent windows across CPU or CUDA lanes.
-The [renderer](../ref/native-render.md) samples one layer at a time in batches.
+The [renderer](../docs/ref/native-render.md) samples one layer at a time in batches.
 
 CPU fixtures covered historical prepared formats, concurrent writers,
 two complete synthetic grids under 128 MiB and a 245-layer stack under
@@ -411,7 +411,7 @@ historical application imports and full release qualification remain open.
 
 ## Native device replay · 14 December 2026
 
-The optional [native profile](ci-runner.md#native-field-replay) checks the field solver
+The optional [native profile](../docs/migration/ci-runner.md#native-field-replay) checks the field solver
 on one or two idle GTX 1660 cards. It does not certify a production sweep or the installed stack.
 The package and image checks refresh import caches before inspecting the installed modules.
 This covers a stale directory listing observed in [the pilot](https://github.com/LimeGS/sprezzatura/actions/runs/49302578032/job/151722204468).
@@ -421,20 +421,20 @@ This covers a stale directory listing observed in [the pilot](https://github.com
 The [preflight](https://github.com/LimeGS/sprezzatura/actions/runs/49292033234) passed on `self-hosted Linux runner`.
 The [first Linux run](https://github.com/LimeGS/sprezzatura/actions/runs/49292737330/job/151664123838)
 matched all nine products across the three trees. Three Haswell UV hashes differed from the SkylakeX recording.
-The independent portable check passed. The [CI profile check](golden-cpu.md#private-linux-ci) keeps nine exact comparisons.
+The independent portable check passed. The [CI profile check](https://github.com/LimeGS/sprezzatura/blob/96e138a5f56aa31302bd81628b1c676ce1371262/docs/migration/golden-cpu.md#private-linux-ci) keeps nine exact comparisons.
 The separate historical replay still requires all original hashes. Release qualification remains open.
 
 ## Private CI runner · 14 December 2026
 
-The [setup guide](ci-runner.md) describes the Debian service, preflight and activation.
+The [setup guide](../docs/migration/ci-runner.md) describes the Debian service, preflight and activation.
 The Linux and Lean jobs require an explicit readiness variable. GPU and Apple Silicon runs are manual.
 A skipped job supplies no evidence. Live service, Docker, numerical replay and hardware checks remain open.
-The [routing tests](../../tests/ci_workflows.py), [host tests](../../tests/ci_runner_test.py)
-and [device tests](../../tests/gpu_launcher_test.py) cover configuration and simulated failures.
+The [routing tests](https://github.com/LimeGS/sprezzatura/blob/c5ec3d119280508e00774d982c7fabbbadad0b45/tests/integration/ci_workflows.py), [host tests](https://github.com/LimeGS/sprezzatura/blob/c5ec3d119280508e00774d982c7fabbbadad0b45/tests/unit/ci_runner_test.py)
+and [device tests](https://github.com/LimeGS/sprezzatura/blob/c5ec3d119280508e00774d982c7fabbbadad0b45/tests/unit/gpu_launcher_test.py) cover configuration and simulated failures.
 
 ## README verification · 14 December 2026
 
-The [quick start](../../README.md#quick-start) uses the standalone CPU executable.
+The [quick start](../README.md#quick-start) uses the standalone CPU executable.
 A clean Linux x86-64 build from [a163495](https://github.com/LimeGS/sprezzatura/commit/a1634952c60286c4e749bb408f80328902929dae)
 passed 41 CTest cases. The demo, TIFXYZ check, recipe replay and both prepared examples passed.
 The root pilot passed 169 tests. Package builds passed. The release plan remained `NOT_RUN`.
@@ -442,14 +442,14 @@ The README changes the repository digest. Use the preceding revision to replay t
 
 ## Specification review · PR 22 · 14 December 2026
 
-[PR 22](https://github.com/LimeGS/sprezzatura/pull/22) adds the [contract register](../specification.md),
-[controlled terms](../glossary.md) and [review findings](../spec-audit.md).
+[PR 22](https://github.com/LimeGS/sprezzatura/pull/22) adds the [contract register](../docs/specification.md),
+[controlled terms](../docs/glossary.md) and [review findings](../docs/spec-audit.md).
 The [tested revision](https://github.com/LimeGS/sprezzatura/commit/1151ff0fc63c8576d523715e158312c493ce3da4)
 has tree `3036fe9a99339e94c64bf378150c30d32cbfcbd2`.
 The subsequent handoff adds the audit and scoped evidence. It preserves the checked inputs.
 
 The register links 324 requirements to 78 contracts. Use `make spec-check` and `make spec-trace`.
-The [evidence index](../../records/spec-reports/2026-12-14-cpu/index.json) covers 21 passing checks and one blocked cuDSS check.
+The [evidence index](spec-reports/2026-12-14-cpu/index.json) covers 21 passing checks and one blocked cuDSS check.
 The local CPU run passed all 41 CTest cases. The final pilot passed 169 root tests including 17 specification tests.
 The SDK CPU profile recorded 37 tests. Do not add counts from overlapping suites.
 
@@ -460,12 +460,12 @@ No runner diagnosis follows from these records. Remote validation remains outsta
 
 The historical release matrix returned exit 2 with 245 outstanding entries.
 The plan ran without launching qualification. Keep deployment and release blocked.
-See [qualification](qualification.md) for the separate hardware, service and real-data requirements.
+See [qualification](../docs/migration/qualification.md) for the separate hardware, service and real-data requirements.
 
 ## Native CT-to-sheet pipeline · PR 21
 
 [PR 21](https://github.com/LimeGS/sprezzatura/pull/21) integrates the
-[scientific workflow](../tutorials/native-volume.md) from
+[scientific workflow](../docs/tutorials/native-volume.md) from
 [81e8241](https://github.com/LimeGS/sprezzatura/commit/81e8241e9541f99b9e731c7594393de0215c73fd).
 The optional provider formatting change at
 [db5a2a6](https://github.com/LimeGS/sprezzatura/commit/db5a2a6a051da20626fe7bb48032a2125a86f7a9)
@@ -489,12 +489,12 @@ tests/native-gpu.sh --build build --output /tmp/native-smoke --cpu-only
 
 | Path | Available in this revision | Remaining boundary |
 | --- | --- | --- |
-| [Preparation](../guides/field/native-prepare-grid.md) and [global solve](../guides/field/native-sweeps.md) | CT, presence and winding maps or manifests, hard values, initial field, references, nonlocal pairs, grouped rows and Qual | CPU Schwarz for the quadratic objective. Budget for the pooled Qual grid, seed order and the local matrix in each active window |
-| [Calibrated maps](../guides/models/native-resample.md) | Mixed Lasagna scales, physical map-to-grid interpolation and source-lattice Qual tracing | Axis-aligned inputs in one reference frame. Qual supports up to 16,777,216 input nodes |
-| [Volume](../tutorials/native-volume.md) and [slabs](../guides/surfaces/native-slabs.md) | Restart, residual verification, direct slab extraction, single and multiple levels, cut recovery, stitching and TIFXYZ | Final mesh, raster and depth stack still use RAM. Real scroll topology needs review |
-| [Tiled inference](../guides/models/native-infer-tiles.md) | Reusable external AI provider for SD2, Qual and Winding. Frozen inputs use the C++ executable alone | Validate trained checkpoints, edges and preprocessing on real scans |
-| [Worker](../ref/native-worker.md) | Pinned local CPU attempts, durable claims, STOP, cancellation and recovery | Remote Web UI claims, fencing, heartbeat and publication remain on the existing services |
-| [GPU smoke](../tutorials/native-gpu.md) | Single-device native field comparison and optional cuDSS check | Hardware, multi-GPU qualification and physical review remain open |
+| [Preparation](../docs/guides/field/native-prepare-grid.md) and [global solve](../docs/guides/field/native-sweeps.md) | CT, presence and winding maps or manifests, hard values, initial field, references, nonlocal pairs, grouped rows and Qual | CPU Schwarz for the quadratic objective. Budget for the pooled Qual grid, seed order and the local matrix in each active window |
+| [Calibrated maps](../docs/guides/models/native-resample.md) | Mixed Lasagna scales, physical map-to-grid interpolation and source-lattice Qual tracing | Axis-aligned inputs in one reference frame. Qual supports up to 16,777,216 input nodes |
+| [Volume](../docs/tutorials/native-volume.md) and [slabs](../docs/guides/surfaces/native-slabs.md) | Restart, residual verification, direct slab extraction, single and multiple levels, cut recovery, stitching and TIFXYZ | Final mesh, raster and depth stack still use RAM. Real scroll topology needs review |
+| [Tiled inference](../docs/guides/models/native-infer-tiles.md) | Reusable external AI provider for SD2, Qual and Winding. Frozen inputs use the C++ executable alone | Validate trained checkpoints, edges and preprocessing on real scans |
+| [Worker](../docs/ref/native-worker.md) | Pinned local CPU attempts, durable claims, STOP, cancellation and recovery | Remote Web UI claims, fencing, heartbeat and publication remain on the existing services |
+| [GPU smoke](../docs/tutorials/native-gpu.md) | Single-device native field comparison and optional cuDSS check | Hardware, multi-GPU qualification and physical review remain open |
 
 ### Evidence for this cut
 
@@ -537,7 +537,7 @@ tests/native-gpu.sh --build build --output /tmp/native-smoke --cpu-only
 ## Scientific workflow and optional inference · PR 20
 
 [PR 20](https://github.com/LimeGS/sprezzatura/pull/20) extends the
-[standalone C++20 workflow](../tutorials/native-workflow.md). Local tests used
+[standalone C++20 workflow](../docs/tutorials/native-workflow.md). Local tests used
 the exact tree of [7c7a6ef](https://github.com/LimeGS/sprezzatura/commit/7c7a6ef39726eaf60d1d902d515d14537444c644).
 The [private source export](https://github.com/LimeGS/sprezzatura/tree/09ab5044d95c1f3fe3c20642b3a97d0aaccc6ffc)
 matches the source archive at all 188 paths including file modes.
@@ -557,12 +557,12 @@ bash tests/native-capacity.sh build
 
 | Path | Delivered | Remaining scope |
 | --- | --- | --- |
-| [Winding Surface](../guides/field/native-winding-import.md) | Aligned NPZ, signs, coverage, hashes and sampled FP16 embeddings for AFV | Arbitrary input registration and full production archives |
-| [Frozen maps](../guides/models/native-prediction.md) and [inference](../guides/models/native-infer.md) | Native Lasagna, presence and Qual adapters. Explicit one-window PyTorch provider for SD2, Qual V2 and Winding Surface | Trained checkpoints and parity for all inference and resampling modes |
-| [Scroll execution](../guides/field/native-scroll.md) | Planning, strided CT, overlapping tiles and restart. Shared-grid refinement handles cross-tile pairs, anchors and references | Refinement requires resident preparation and merge |
-| [Global residuals](../guides/field/native-stream-verify.md) and [sweeps](../guides/field/native-sweeps.md) | Reopen sealed fields, audit the global objective and resume disk-backed CPU Schwarz | Disk sweeps accept prepared observations without external constraints. No complete out-of-core CT-to-sheet claim |
-| [Turns](../guides/surfaces/native-turn.md) and [stitching](../guides/surfaces/native-stitch.md) | Signed cut recovery and continuous supported raster mesh and TIFXYZ | Real topology, physical continuity and original slab mesh equivalence |
-| [Isolation](../guides/operations/native-package.md) | Standalone CLI, SDK and local MCP. Only explicit infer launches a provider | Legacy application, service paths, notebooks and historical qualification tooling still use Python |
+| [Winding Surface](../docs/guides/field/native-winding-import.md) | Aligned NPZ, signs, coverage, hashes and sampled FP16 embeddings for AFV | Arbitrary input registration and full production archives |
+| [Frozen maps](../docs/guides/models/native-prediction.md) and [inference](../docs/guides/models/native-infer.md) | Native Lasagna, presence and Qual adapters. Explicit one-window PyTorch provider for SD2, Qual V2 and Winding Surface | Trained checkpoints and parity for all inference and resampling modes |
+| [Scroll execution](../docs/guides/field/native-scroll.md) | Planning, strided CT, overlapping tiles and restart. Shared-grid refinement handles cross-tile pairs, anchors and references | Refinement requires resident preparation and merge |
+| [Global residuals](../docs/guides/field/native-stream-verify.md) and [sweeps](../docs/guides/field/native-sweeps.md) | Reopen sealed fields, audit the global objective and resume disk-backed CPU Schwarz | Disk sweeps accept prepared observations without external constraints. No complete out-of-core CT-to-sheet claim |
+| [Turns](../docs/guides/surfaces/native-turn.md) and [stitching](../docs/guides/surfaces/native-stitch.md) | Signed cut recovery and continuous supported raster mesh and TIFXYZ | Real topology, physical continuity and original slab mesh equivalence |
+| [Isolation](../docs/guides/operations/native-package.md) | Standalone CLI, SDK and local MCP. Only explicit infer launches a provider | Legacy application, service paths, notebooks and historical qualification tooling still use Python |
 
 ### Evidence and limits
 
@@ -585,7 +585,7 @@ bash tests/native-capacity.sh build
   at 2.1.1. Maximum absolute field error was 4.80e-7. All nine masks
   and 3,609 of 3,610 valid intensity samples matched when resampling
   the native XYZ coordinates. One differed by one FP32 ULP. The mesh
-  triangulations differ. Four [provider checks](../../providers/pytorch/README.md)
+  triangulations differ. Four [provider checks](../providers/pytorch/README.md)
   used synthetic weights. No trained-model accuracy or UV parity claim.
 * `make check-fast` passed 152 tests. `make verify-pilot`,
   `make test-packages`, isolated installation and `make test-profiles`
@@ -597,17 +597,17 @@ bash tests/native-capacity.sh build
   and [Lean](https://github.com/LimeGS/sprezzatura/actions/runs/49203915562)
   reported failure. All nine jobs had runner ID zero and zero steps.
   Local results cannot establish a hosted CI pass. Digests and scope
-  are recorded in [state.json](../../records/state.json) under `scientific_native`.
+  are recorded in [state.json](state.json) under `scientific_native`.
 
 ## Standalone C++20 workflow · 2026-12-13
 
 [PR 19](https://github.com/LimeGS/sprezzatura/pull/19) adds a
-[native product](../tutorials/native-workflow.md) at
+[native product](../docs/tutorials/native-workflow.md) at
 [5266bd8](https://github.com/LimeGS/sprezzatura/commit/5266bd89eb85b07353873875a8ec6dcf194a26df).
 The [private source snapshot](https://github.com/LimeGS/sprezzatura/tree/2d543e16dad0be62333044ce6800929af7c2623f)
 contains 152 files, zero Python files and zero notebooks. Its Git tree is
 `388b87a07df4793e9a6ebc9a8a0f00f068ce3b78`. All file IDs and modes matched
-the [source archive](../guides/operations/native-package.md). A shallow checkout retrieves
+the [source archive](../docs/guides/operations/native-package.md). A shallow checkout retrieves
 only that snapshot. Never merge the export branch back into main.
 
 ```sh
@@ -641,9 +641,9 @@ build/sprezzatura verify --output scan/run
   nodes fixed in a checkerboard pattern paused at zero iterations, resumed
   from paged rows and produced the exact linear field with zero residual.
   This case checks serialization and grounding. It is not a performance
-  benchmark. The [TIFXYZ](../ref/native-render.md), [AFV](../guides/field/native-afv.md),
-  [tile](../ref/native-tile-merge.md), [observation](../ref/native-observations.md)
-  and [Qual](../guides/field/native-qual-workflow.md) notes describe module boundaries.
+  benchmark. The [TIFXYZ](../docs/ref/native-render.md), [AFV](../docs/guides/field/native-afv.md),
+  [tile](../docs/ref/native-tile-merge.md), [observation](../docs/ref/native-observations.md)
+  and [Qual](../docs/guides/field/native-qual-workflow.md) notes describe module boundaries.
 * `make check-fast` (152 unit tests), `make verify-pilot`,
   `make test-packages`, isolated product installs and `make test-profiles`
   passed. Both CPU and CUDA image contexts were staged. The separate
@@ -671,7 +671,7 @@ No previous acceptance gate is closed by this development evidence.
 [the previous merge](https://github.com/LimeGS/sprezzatura/commit/cb3afa6112cf8ceda05dd1a1e5cda881fa013178).
 The [code revision](https://github.com/LimeGS/sprezzatura/commit/e896b4ce032d81ef4ca728137dfbafed1b049329)
 has tree `6461732abbaf1fdb4a0ec90af6b67badf2198f9c`. The handoff records
-the active trees and installed payload digests in [state.json](../../records/state.json).
+the active trees and installed payload digests in [state.json](state.json).
 The evidence below is for development. Release qualification remains open.
 
 The Linux checks used cached scientific dependencies, including Matplotlib
@@ -680,25 +680,25 @@ versions, including Matplotlib 3.11.2.
 
 ### What changed
 
-* The [integrated scroll notebook](../ref/sdk.md) uses the installed SDK, checks
+* The [integrated scroll notebook](../docs/ref/sdk.md) uses the installed SDK, checks
   the checkout and replays local predictions. The published profile still
   uses the released pins. Each has a separate CUDA export check.
-* The [block coordinator](../ref/field-dispatch.md) separates planning, crop
+* The [block coordinator](../docs/ref/field-dispatch.md) separates planning, crop
   loading, workspace retention, coarse reduction, local guards, ordered
   commits and recovery. The identity covers each phase. Verification can
   measure the owned equations with known exterior values and independently
   check custom providers that declare their original stencil. A subdomain
   result cannot certify global convergence. An opaque objective remains
   unverifiable. Worker errors now unwind the CUDA stream before the device.
-* [Checkpoint migration](../guides/field/checkpoint-migration.md) imports complete stopped
+* [Checkpoint migration](../docs/guides/field/checkpoint-migration.md) imports complete stopped
   CPU sweeps into a new native session. It compares decoded values and
   residuals and preserves a rollback generation. Restarting a partial sweep
   still requires its original matching runtime.
-* [Qual](../../components/cli/docs/NATIVE_QUAL.md) adds bounded C++20 tensor
+* [Qual](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/docs/NATIVE_QUAL.md) adds bounded C++20 tensor
   preparation and retains the reference LAPACK eigensolve. The optional
-  [geometry library](../../components/cli/docs/NATIVE_GEOMETRY.md) handles
+  [geometry library](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/docs/NATIVE_GEOMETRY.md) handles
   surface lattice recovery and spiral rasterization. The [iterative cuDSS
-  comparison](slim-direct.md) leaves the resident CuPy production path intact.
+  comparison](../docs/migration/slim-direct.md) leaves the resident CuPy production path intact.
   Python remains in the SDK, orchestration, data adapters and reference paths.
   The standalone executable consumes prepared inputs.
 
@@ -716,7 +716,7 @@ versions, including Matplotlib 3.11.2.
   and two publication and restart checks. Both `make test-ct` and
   `make test-resume` passed all five checks. The installed notebook produced
   the same X, Y, Z and mask TIFF bytes as the command.
-* The [certificate preflight](../explanation/certificate.md) exercised ten sessions,
+* The [certificate preflight](../docs/explanation/certificate.md) exercised ten sessions,
   21 committed states, five exact-model translations and 32 malformed inputs.
   Lean and Lake were unavailable. The 280 declarations were counted statically.
   The formal build and axiom audit still require execution.
@@ -747,27 +747,27 @@ captures. We traced 203 rejections to memory accounting, 22 to CPU slots and thr
 to disk space. Each of the 228 cases passed separately with simulated
 controller or disk telemetry in disposable diagnostic environments. This
 is diagnostic evidence only. Keep these cases open until the real
-[CPU replay and GPU campaigns](gpu-runner.md) run on a suitable host.
+[CPU replay and GPU campaigns](../docs/migration/gpu-runner.md) run on a suitable host.
 
 The initial [migration](https://github.com/LimeGS/sprezzatura/actions/runs/49182117267)
 and [Lean](https://github.com/LimeGS/sprezzatura/actions/runs/49182117296)
 jobs had no assigned runner and executed zero steps. Check the latest SHA
 independently. Docker was unavailable. CPU and CUDA image contexts staged
 successfully, but the CPU archive gate refused packaging without a passing
-bare-runtime result. Run the remaining [qualification campaign](qualification.md)
+bare-runtime result. Run the remaining [qualification campaign](../docs/migration/qualification.md)
 including deployed identity, database restore, macOS arm64, real CT, independent
 physical review, performance and final release checks. Use the previous
-matching checkout and a stopped data copy for [rollback](rollback.md).
+matching checkout and a stopped data copy for [rollback](../docs/migration/rollback.md).
 
 ## Pre-GPU integration · 2026-12-13
 
 Base [PR 16](https://github.com/LimeGS/sprezzatura/pull/16) merged at
 `b10bc2464ebd735863370d861927b5e0a409e07a`. All older receipts below
 describe their original inputs. The following checks used the updated
-component trees identified in [the import record](../../provenance/import.json).
+component trees identified in [the import record](../provenance/import.json).
 
 The [private integration PR](https://github.com/LimeGS/sprezzatura/pull/17)
-adds [isolated GPU setup](gpu-runner.md#fresh-cu128-host). Local wheel
+adds [isolated GPU setup](../docs/migration/gpu-runner.md#fresh-cu128-host). Local wheel
 installation matched all 301 files. Launcher tests cover one-device scope,
 physical device identity, failure propagation and checkout changes using
 fixtures. On the first PR head, [migration](https://github.com/LimeGS/sprezzatura/actions/runs/49178670942)
@@ -777,26 +777,26 @@ newest run independently.
 
 ### Changes
 
-* Rebuilt the [host matrix](../../records/compatibility.csv) from the shared CLI and SDK
+* Rebuilt the [host matrix](compatibility.csv) from the shared CLI and SDK
   configuration. Independent wheel capture matched 39 roots, 59 operations
   and digest `45fb9c497ac433837f569995a7c8f937d877e213af5657ff682bbf339b6edef8`.
   The frozen 55-operation contract stays unchanged. Image checks remain open.
-* [Native Jacobi](../ref/field-cpu.md#fp32-jacobi) supports FP32 iterations, exact
+* [Native Jacobi](../docs/ref/field-cpu.md#fp32-jacobi) supports FP32 iterations, exact
   anchors and FP64 stopping checks. FP64 is the default. AMG requires FP64
-  CPU. The optional [observation cache](../ref/field-dispatch.md) validates the
+  CPU. The optional [observation cache](../docs/ref/field-dispatch.md) validates the
   contents of each crop and refreshes exterior values on every visit.
-* [Spill conversion](../explanation/prepared-spill.md) streams prepared constraints to
+* [Spill conversion](../docs/explanation/prepared-spill.md) streams prepared constraints to
   disk. The standalone solver pages its schedule. The 256-cubed grid limit
   is an admission ceiling. A synthetic run used 1,048,576 nodes, 2,097,153
   rows and 1,024 blocks under a 24 MiB address-space limit per child. It
   reproduced the continuous field after a pause. Disk space and filesystem
-  cache remain separate requirements. [E2](../explanation/tiles.md) stays opt-in because
+  cache remain separate requirements. [E2](../docs/explanation/tiles.md) stays opt-in because
   tile initialization reduced sweeps but increased total time on this fixture.
-* The [scientific SDK](../ref/sdk.md) exposes reconstruction, continuation,
+* The [scientific SDK](../docs/ref/sdk.md) exposes reconstruction, continuation,
   independent residual verification, surface extraction, spirals and sheet
   export. Configuration, field preparation, scroll processing, spiral geometry
   and publication are separated from argument parsing. The optional
-  [C++20 Qual kernels](../../components/cli/docs/NATIVE_QUAL.md) cover bounded
+  [C++20 Qual kernels](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/docs/NATIVE_QUAL.md) cover bounded
   fibre generation. YAML, model code and reference generation have separate
   installation extras. Full installs retain them.
 
@@ -822,26 +822,26 @@ newest run independently.
   images and deployment. Local context staging did not build the images.
 * The [Lean retry on the base](https://github.com/LimeGS/sprezzatura/actions/runs/49172886939)
   returned zero steps and no runner name. Recheck CI on the integrated SHA.
-  Run [GPU qualification](gpu-runner.md) with two visible devices, including
-  the [direct cuDSS comparison](slim-direct.md), followed by real CT,
+  Run [GPU qualification](../docs/migration/gpu-runner.md) with two visible devices, including
+  the [direct cuDSS comparison](../docs/migration/slim-direct.md), followed by real CT,
   deployment, browser, Lean, platform, performance and rollback checks.
   No production defaults have been switched to experimental kernels.
 
 ## Prior native field integration · 2026-12-13
 
-The [scientific CLI](../ref/field-pipeline.md) accepts `--field-kernel native`.
-The [host library](../ref/field-dispatch.md) runs the C++20 sweep plan, block
+The [scientific CLI](../docs/ref/field-pipeline.md) accepts `--field-kernel native`.
+The [host library](../docs/ref/field-dispatch.md) runs the C++20 sweep plan, block
 and stencil restrictions, coarse assembly, energy decisions, decoded residual
-checks and durable checkpoint transactions. The [SDK](../ref/field-sdk.md) exposes
+checks and durable checkpoint transactions. The [SDK](../docs/ref/field-sdk.md) exposes
 CPU FP64 Jacobi, AMG and spectral field solves, Schwarz and nonlinear relations.
 A positive `field_atol` requests an additional absolute error bound on supported
-CPU solves. [CUDA](../ref/field-cuda.md) handles FP64 Jacobi local PCG. CUDA runs
+CPU solves. [CUDA](../docs/ref/field-cuda.md) handles FP64 Jacobi local PCG. CUDA runs
 also require the matching host library. A native request fails if unsupported.
 
 Python still supplies observations, user callbacks, worker dispatch and v1
 JSON, NPY and NPZ serialization. The existing eager and fused paths remain
 available as references. For a prepared problem without Python, use the
-[standalone executable](../ref/native.md) in its own workspace. The scientific
+[standalone executable](../docs/ref/native.md) in its own workspace. The scientific
 format and the standalone format have different restart contracts.
 
 The CPU regressions cover interrupted publication inside a colour, reuse of
@@ -872,7 +872,7 @@ The API now resolves conflicts on the unique subject and reads the winning
 row in the request transaction. The regression test interleaves two real
 SQLite sessions. Recheck deployment authentication on the candidate image.
 
-The [GPU launcher](gpu-runner.md) checks the paired cu128 locks or the CUDA
+The [GPU launcher](../docs/migration/gpu-runner.md) checks the paired cu128 locks or the CUDA
 12.9 extra according to the installed PyTorch runtime. A package check alone
 does not qualify hardware. Both device campaigns and real CT remain pending.
 
@@ -884,16 +884,16 @@ tests during unbound field inspection. This revision guards that path,
 checks signed OIDC tokens over REST and MCP with a loopback key server,
 and keeps key retrieval off the event loop. Deployment evidence is pending.
 
-The [portable check](golden-cpu.md#portable-numerical-comparison) covers
+The [portable check](https://github.com/LimeGS/sprezzatura/blob/96e138a5f56aa31302bd81628b1c676ce1371262/docs/migration/golden-cpu.md#portable-numerical-comparison) covers
 native CPU dispatch and preserves the strict replay as a separate gate.
 The CLI now resolves nearly tied planar centroid projections consistently.
 The SDK admits the constraint archive before loading and publishes initial
-state atomically. The [private pilot](private-cpu.md) verifies a restored
+state atomically. The [private pilot](../docs/migration/private-cpu.md) verifies a restored
 copy and retains a separate receipt. The disposable PostgreSQL rehearsal
 now includes an upgrade and rollback. Image capture checks all 59 operation
 IDs and the parser digest. No matrix cell is promoted by these changes alone.
 
-Use [manual GPU checks](gpu-runner.md) on an isolated, authorized host.
+Use [manual GPU checks](../docs/migration/gpu-runner.md) on an isolated, authorized host.
 The comparison requires physical devices, one- and two-device results and a
 restart across device counts. Real CT, GPU SLIM crops, live authentication,
 worker and operator review remain open. Review receipts for the current SHA
@@ -904,15 +904,15 @@ before promotion. Retain the previous binaries and stopped copies for rollback.
 This branch combines PRs 14 and 15 with the changes below. It starts from
 main `3060a36` and the stack at `681fdc7`. The source branches still match
 the active source lock. The new Studio tree is recorded in
-[`provenance/import.json`](../../provenance/import.json). Historical scopes
+[`provenance/import.json`](../provenance/import.json). Historical scopes
 and receipts below retain their original identities.
 
 * P01. The three CPU discrepancies on [main](https://github.com/LimeGS/sprezzatura/actions/runs/49021877350)
   reproduce by changing OpenBLAS dispatch with fixed inputs and wheels.
-  [Recorded replay](golden-cpu.md) preserves every pinned hash. A host without
+  [Recorded replay](https://github.com/LimeGS/sprezzatura/blob/96e138a5f56aa31302bd81628b1c676ce1371262/docs/migration/golden-cpu.md) preserves every pinned hash. A host without
   the required flags can still fail. Review the installed job on this revision.
 * P03 and P11. Studio handles same-origin HTTPS sessions and MCP routing.
-  It validates exact OIDC group membership. Use the [runbook](../../studio/docs/RUNBOOK.md)
+  It validates exact OIDC group membership. Use the [runbook](../studio/docs/RUNBOOK.md)
   for the trusted gateway, Playwright session and stopped data backup.
   The Docker rehearsal uses a disposable database. An isolated fixture
   does not qualify a live deployment or the full operation matrix.
@@ -920,13 +920,13 @@ and receipts below retain their original identities.
   prepared grids by node and row budgets before materializing inputs.
   Retain the previous executable and SDK to resume old workspaces.
   This earlier check used the resident NPZ converter. See the current spill path above.
-* P08–P09. The [resident CUDA replay](slim.md) checks pinned crop inputs
-  and the [sheet comparison](../../tools/compare_sheet_exports.py) validates
+* P08–P09. The [resident CUDA replay](../docs/migration/slim.md) checks pinned crop inputs
+  and the [sheet comparison](https://github.com/LimeGS/sprezzatura/blob/c5ec3d119280508e00774d982c7fabbbadad0b45/tools/qualification/compare_sheet_exports.py) validates
   stopped exports. Run on authorized hardware and real data before claiming
   GPU or physical results.
-* P10. [Certificate checks](../explanation/certificate.md) now include a coupled edge
+* P10. [Certificate checks](../docs/explanation/certificate.md) now include a coupled edge
   across proof owners for AMG and one- and two-level Schwarz.
-* P12. The [CPU pilot](private-cpu.md) is private and limited to prepared
+* P12. The [CPU pilot](../docs/migration/private-cpu.md) is private and limited to prepared
   inputs. Check the exact revision, build artifacts and all required checks.
   The release matrix and the separate hardware campaign remain open.
 
@@ -949,7 +949,7 @@ The follow-up requires separate production service credentials and tests
 SQLite schema upgrade and restoration on a disposable copy. Studio now
 checks all 59 installed operation routes up to Docker argument generation.
 The two module entry points require matching operation IDs. The
-[host matrix](studio.md) uses the 2.1.1 parser and keeps image qualification
+[host matrix](../docs/migration/studio.md) uses the 2.1.1 parser and keeps image qualification
 open. Local testing covered the launch routes. The host demo requires the
 locked `vc_reader` build in the installed job. The release check rejects a
 stale runtime lock, and CUDA qualification rejects low precision or incomplete
@@ -967,7 +967,7 @@ use synthetic data. Run a real continuation before qualifying its outputs.
 Next, inspect [PR 16](https://github.com/LimeGS/sprezzatura/pull/16)'s
 latest migration and Lean jobs. Keep the original
 distributions, image digests and stopped data snapshots together. For a
-rollback restore the last accepted set in isolation following [rollback](rollback.md).
+rollback restore the last accepted set in isolation following [rollback](../docs/migration/rollback.md).
 
 ## Evidence on main
 
@@ -978,7 +978,7 @@ The main merge `66244e87e444d4197c94a3e2efafe33e75753e96` and the reviewed
 PR 11 merge ref share tree `55f3f2f582b1bc85f4db6e6741223196602fa804`.
 All seven PR checks passed. The [main CPU workflow](https://github.com/LimeGS/sprezzatura/actions/runs/49000981346)
 and [Lean rerun](https://github.com/LimeGS/sprezzatura/actions/runs/49000981420) also passed.
-The [Linux receipts](../../records/evidence/20261212-cpu.json)
+The [Linux receipts](evidence/20261212-cpu.json)
 record the actual product hashes, wheel identities and installed demo.
 See [migration](https://github.com/LimeGS/sprezzatura/actions/runs/48996171007)
 and [Lean](https://github.com/LimeGS/sprezzatura/actions/runs/48996171011).
@@ -1015,9 +1015,9 @@ These proofs cover the encoded problems in that job.
 
 ## SDK surface handoff
 
-The [prepared mesh example](../../notebooks/prepared_mesh.ipynb) generates
+The [prepared mesh example](https://github.com/LimeGS/sprezzatura/blob/c5ec3d119280508e00774d982c7fabbbadad0b45/notebooks/prepared_mesh.ipynb) generates
 its own small NPY problem. The SDK checks the native generation and
-recomputed global residual before extraction. The [handoff](../ref/sdk.md#from-a-verified-field-to-ct-and-tifxyz)
+recomputed global residual before extraction. The [handoff](../docs/ref/sdk.md#from-a-verified-field-to-ct-and-tifxyz)
 preserves the existing scientific recipe and keeps the source directory
 separate. Only a matching scan can supply the CT for native CUDA export.
 The hosted installed job now collects the CPU graph and prepared output
@@ -1027,7 +1027,7 @@ revision before assigning coverage.
 ## Standalone runtime and browser checks
 
 The follow-up to [PR 12](https://github.com/LimeGS/sprezzatura/pull/12)
-adds a [scratch runtime](../ref/native.md#run-without-python-in-the-image)
+adds a [scratch runtime](../docs/ref/native.md#run-without-python-in-the-image)
 to the Linux profile. It compares a restarted three-block Schwarz run
 with an uninterrupted installed SDK and a rational oracle. The Studio
 web job builds the locked frontend and checks browser requests against
@@ -1045,7 +1045,7 @@ address without a filename. The parser now handles an address-only line,
 requires the core libraries and rejects unknown or unresolved dependencies.
 The [corrected run](https://github.com/LimeGS/sprezzatura/actions/runs/49002900203)
 passed the Linux pilot, Apple Silicon profile and five Chromium cases
-on merge ref `b537c7a`. The [scoped receipts](../../records/evidence/20261212-standalone.json)
+on merge ref `b537c7a`. The [scoped receipts](evidence/20261212-standalone.json)
 bind that tree to PR 13 head `c85c5f9`.
 
 * **P06 standalone CPU** passed for the coupled fixture. The process
@@ -1061,19 +1061,19 @@ bind that tree to PR 13 head `c85c5f9`.
 
 ## Release evidence and install time
 
-The [release matrix](qualification.md#release-evidence) now requires a
+The [release matrix](../docs/migration/qualification.md#release-evidence) now requires a
 matching verdict inside each hashed gate receipt. Duplicate keys,
 contradictory results and ambiguous CSV rows block qualification. The
-[install cache](isolated-products.md#hosted-cpu-dependency-cache) uses the
+[install cache](https://github.com/LimeGS/sprezzatura/blob/96e138a5f56aa31302bd81628b1c676ce1371262/docs/migration/isolated-products.md#hosted-cpu-dependency-cache) uses the
 locked inputs and build toolchain independently of unrelated workflow
 edits. Review the first cold build and a compatible cache hit separately.
 
 ## Source cut and phase decisions
 
-The [active source lock](../../provenance/active.lock.json) records the three
+The [active source lock](../provenance/active.lock.json) records the three
 main branches and the Core pin used by CLI 2.1.1. Studio and its original
 compatibility pins are unchanged, so B1 equals B. The
-[historical lock](../../provenance/sources.lock.json) remains byte-for-byte
+[historical lock](../provenance/sources.lock.json) remains byte-for-byte
 unchanged. CLI history diverged after the first cut. Comparing the full Git
 trees recorded three additions, thirteen modifications and zero deletions
 across 1,120 original and 1,123 current paths. The two Core pins list the
@@ -1093,8 +1093,8 @@ separately pins every adapted product tree.
 | Scope | Decision and evidence |
 |---|---|
 | P00 | Inventory complete for this cut. Core has 203 files, CLI 529 and Studio 391 before local adaptations. |
-| P01 | The [comparison](golden-cpu.md) matched all nine products across A, A1 and the PR 11 candidate. Full original profiles, measurements and real inputs remain open. |
-| P02 | Closed for this source cut. The 2.1.1 delta, three distribution builds, [isolated installs](isolated-products.md) and installed CPU demo passed on PR 11. |
+| P01 | The [comparison](https://github.com/LimeGS/sprezzatura/blob/96e138a5f56aa31302bd81628b1c676ce1371262/docs/migration/golden-cpu.md) matched all nine products across A, A1 and the PR 11 candidate. Full original profiles, measurements and real inputs remain open. |
+| P02 | Closed for this source cut. The 2.1.1 delta, three distribution builds, [isolated installs](../docs/migration/isolated-products.md) and installed CPU demo passed on PR 11. |
 | P04 | Shared configuration, typed reconstruction and field SDK, surface and sheet adapters, split CLI processing | Validate remaining notebook and deployment entry points against the installed SDK |
 | P05 | The child process keeps the managed journal lock if the SDK exits during a sweep. The original recovery case passed on PR 11. Legacy recovery and concurrency coverage remain open. |
 | P10 | PR 11 verified the installed Lean artifacts and selected bridges. This evidence is scoped to those cases. Other operators and complete recovery still require correspondence checks. |
@@ -1108,7 +1108,7 @@ input selection and spiral recovery. Real export and resume run in
 Review the pilot and installed-science jobs for the current revision first. For rollback
 use a fresh checkout of `66244e87e444d4197c94a3e2efafe33e75753e96` and
 rebuild its matching products. Use stopped data copies and the
-[recovery procedure](rollback.md).
+[recovery procedure](../docs/migration/rollback.md).
 
 | Product | Active identity |
 |---|---|
@@ -1118,9 +1118,9 @@ rebuild its matching products. Use stopped data copies and the
 | Historical Linux x86-64 binary | SHA-256 `e7d582b4cc285407ec2071a4c87baf26d91288de6289db15b5ad86e565c3b07f` |
 | SDK 0.0.1.dev0 | Standard library client and matching executable. The scientific adapter needs matching Core and CLI wheels. |
 
-The [source lock](../../provenance/sources.lock.json) preserves the upstream
-commits. [Import records](../../provenance/import.json) pin the locally adapted trees.
-See [state.json](../../records/state.json) for checksums and `evidence/recovery/README.md` plus `evidence/wave/README.md` in
+The [source lock](../provenance/sources.lock.json) preserves the upstream
+commits. [Import records](../provenance/import.json) pin the locally adapted trees.
+See [state.json](state.json) for checksums and `evidence/recovery/README.md` plus `evidence/wave/README.md` in
 the private delivery for the commands and exact scope of individual runs.
 
 ## SDK and native operators · 2026-12-12
@@ -1141,13 +1141,13 @@ on PR 9 at `93d1787`. All seven jobs passed on the PR 10 merge ref
 
 These results apply to PR 10 before the 2.1.1 source update.
 
-* P04 adds [profile diagnostics](../ref/diagnostics.md) and the installed
-  [CT sampling module](../guides/surfaces/native-ct.md).
-* P06 exposes [grid operations](../ref/grid.md) and [group consensus](../ref/consensus.md)
+* P04 adds [profile diagnostics](../docs/ref/diagnostics.md) and the installed
+  [CT sampling module](../docs/guides/surfaces/native-ct.md).
+* P06 exposes [grid operations](../docs/ref/grid.md) and [group consensus](../docs/ref/consensus.md)
   through C and Python. Existing solver selection and checkpoint formats
   are unchanged. Sparse consensus is a standalone operator.
 * P07 reuses CSR membership during prepared export. Input NPZ and the
-  full CSR restriction still require memory. See [limits](../explanation/prepared-spill.md).
+  full CSR restriction still require memory. See [limits](../docs/explanation/prepared-spill.md).
 * P09 includes the CT library in the native CPU and CUDA image definitions.
   Image builds and runtime validation remain outstanding.
 * CI reuses locked CPU builds and cancels superseded PR runs. No speedup
@@ -1173,7 +1173,7 @@ revisions. Consult the PR checks for results on each new commit.
   candidate image. The UI collects revision IDs for each declared array.
   Validate the checkpoint, receipt metrics and publication hashes before
   displaying verified completion. Host tests use a simulated image identity.
-* P04–P07. Added the [CPU binding](../adr/0009-solver-binding.md), doctor,
+* P04–P07. Added the [CPU binding](../docs/adr/0009-solver-binding.md), doctor,
   notebook, FP64 grid operators, managed startup recovery and contention
   checks. Spill mode maps the mask and field and streams results. The
   constraint archive still resides in memory. Local checks passed for 35
@@ -1188,7 +1188,7 @@ revisions. Consult the PR checks for results on each new commit.
 
 At the time of this update the product trees and solver binary matched the CPU checkpoint
 `a760d01`. This branch updates the SDK, adds an optional CT shared library,
-extends certificate checks and includes [private SSH commands](../guides/operations/remote-cpu.md).
+extends certificate checks and includes [private SSH commands](https://github.com/LimeGS/sprezzatura/blob/96e138a5f56aa31302bd81628b1c676ce1371262/docs/guides/operations/remote-cpu.md).
 The local pilot passed 93 tests, including simulated transport. No external
 SSH, macOS, production CT, Docker, OIDC or GPU runs occurred in this update.
 
@@ -1269,7 +1269,7 @@ for missing CuPy and executed LSCM. This gives no CUDA evidence.
 The Linux product selects the project's resident implementation. The
 historical Flatboi reference remains isolated.
 
-The [native adapter](../adr/0008-prepared-cpu.md) passed all eight installed
+The [native adapter](../docs/adr/0008-prepared-cpu.md) passed all eight installed
 cases. The 72-node anchored example had maximum absolute error 4.2455e-13
 turns, relative residual 3.5385e-13 and 12 extracted faces. Paused and
 uninterrupted output matched. AMG agreed with Core across 12 anchored graph
@@ -1294,12 +1294,12 @@ was promoted from these experiments.
 
 Run `bash CHECK.sh` in the unpacked delivery to verify the offline pilot.
 For P01, use a Linux runner with a readable memory controller, enough disk
-reserve and the [isolated environments](qualification.md). Run the original
+reserve and the [isolated environments](../docs/migration/qualification.md). Run the original
 and candidate verifier and `make verify`. The plan from `make qualify PLAN=1`
 contains 29 unexecuted jobs. The separate release matrix check returned 2.
 Keep the known-good workspace, binary, SDK and scientific distributions
 together. Restore a copy and verify its generation before resuming. Use a
-fresh workspace to return to Python. See [rollback](rollback.md).
+fresh workspace to return to Python. See [rollback](../docs/migration/rollback.md).
 
 ## Prior multiscale pilot at 7fb48a7
 
@@ -1307,7 +1307,7 @@ All sections below record earlier observations. The identities, timing,
 coverage and open items above supersede the older entries where they differ.
 
 
-The [opt-in correction](../ref/native.md) reduced sweeps on the frozen 12-node
+The [opt-in correction](../docs/ref/native.md) reduced sweeps on the frozen 12-node
 ramp from 286 to 1 and on the coupled case from 66 to 12 at width 4
 and 63 to 12 at width 5. All eight one-level and two-level runs passed
 the rational checks. At 45 nodes, one full sweep differed by at most
@@ -1338,9 +1338,9 @@ speed and GPU memory remain unmeasured.
 
 Run `bash CHECK.sh` from the unpacked private delivery. The check covers
 archive integrity, source and distribution identities, the native oracle,
-restart and the installed SDK. See [rollback](rollback.md) for recovery.
+restart and the installed SDK. See [rollback](../docs/migration/rollback.md) for recovery.
 Repeat the frozen CLI golden verifier with a readable memory controller
-before any release decision. See the [validation guide](validation.md)
+before any release decision. See the [validation guide](https://github.com/LimeGS/sprezzatura/blob/96e138a5f56aa31302bd81628b1c676ce1371262/docs/migration/validation.md)
 and the machine-readable next commands for the remaining environment checks.
 
 ### Guarded CPU validation
@@ -1420,8 +1420,8 @@ wheel hashes and image identities refer to different artifacts.
 The immutable import at `6413a51647ddc15fd644cb1b91fb347265f32d90` accounts
 for all 1,120 files. Six Git identities cover A, B and the historical pins.
 A1 and B1 matched A and B at the source cut. Active component tree hashes
-and accepted path changes live in [import provenance](../../provenance/import.json).
-The [source lock](../../provenance/sources.lock.json) preserves the original identities.
+and accepted path changes live in [import provenance](../provenance/import.json).
+The [source lock](../provenance/sources.lock.json) preserves the original identities.
 
 ## Integrated CUDA-default candidate
 
@@ -1430,7 +1430,7 @@ an explicit candidate image, applies GPU routing at the flatten stage and checks
 the solver source identity in the worker. New native jobs cannot substitute
 the historical CPU executable. Resource preparation and rendering from committed
 UV coordinates can run without CUDA. Use the candidate Studio runbook to build
-and select the image. [GPU procedure](slim.md) · [Studio runbook](../../studio/docs/RUNBOOK.md)
+and select the image. [GPU procedure](../docs/migration/slim.md) · [Studio runbook](../studio/docs/RUNBOOK.md)
 
 All three local wheels and source distributions were rebuilt. The installed
 Studio suite passed 834 tests with the staged core, CLI and Studio wheels.
@@ -1450,7 +1450,7 @@ Candidate GPU runtime, peak device memory and end-to-end CT export remain unmeas
 
 | Phase | Evidence and outstanding gate |
 |---|---|
-| P00 | Source inventory, profile owners, static dependency and operation maps verified. See [catalog](catalog.md) and [Studio matrix](../../records/compatibility.csv). |
+| P00 | Source inventory, profile owners, static dependency and operation maps verified. See [catalog](https://github.com/LimeGS/sprezzatura/blob/96e138a5f56aa31302bd81628b1c676ce1371262/docs/migration/catalog.md) and [Studio matrix](compatibility.csv). |
 | P01 | Three exact-field fixtures passed with support, hard anchors, independent residual and restart checks. Historical core verifier passed all five steps. Native CLI reference verification has an unexecuted SLIM step. The historical golden step failed because the sandbox cannot establish effective cgroup memory. |
 | P02 | Immutable source import and local distribution builds passed. The staged CLI sdist includes the requested notebook. The installed wheels ran the CPU demo. The full CLI suite, container install and isolated profile matrix remain open. |
 | P03 | Fixed Studio’s CT reader identity, PostgreSQL backup URI handling and lock version. Removed an unused development validator. Historical contract has 55 operations. The host parser has 59, with four additions and nine changed. Candidate image introspection, operation dispatch and UI/API/MCP receipt checks remain open. |
@@ -1477,7 +1477,7 @@ after removing seven development lock records. A synthetic PostgreSQL restore
 matched all 37 tables and rows and passed 6,403 block checks. SQLite rejected
 a corrupted payload. The staged Radix experiment removed 39 production lock
 entries and added 1,356 bytes of compressed JavaScript. Browser acceptance
-remains open. [Validation](validation.md) and [Studio tests](studio.md)
+remains open. [Validation](https://github.com/LimeGS/sprezzatura/blob/96e138a5f56aa31302bd81628b1c676ce1371262/docs/migration/validation.md) and [Studio tests](../docs/migration/studio.md)
 
 ## CUDA SLIM dispatch
 
@@ -1503,7 +1503,7 @@ with its pinned CUDA dependencies. From the root, with
 the installed dispatcher, chart/global exporters, kernels and cuDSS binding
 against the candidate, runs the actual solver and compares the decoded UV
 orientation and energy. Save the JSON receipt with device and library versions.
-[GPU SLIM qualification and original L4 evidence](slim.md)
+[GPU SLIM qualification and original L4 evidence](../docs/migration/slim.md)
 
 ## Numerical and timing evidence
 
@@ -1512,7 +1512,7 @@ Against the improved CPU reference, whole-sheet flattening on the 1447 and
 0306B fixtures was **10.84×** and **10.02×** faster respectively. These values
 belong to that recorded geometry, solver and hardware. Timing for the
 migration's own CUDA candidate is pending.
-[Original CUDA measurements](../../components/cli/tools/flatboi-recovery/slim-cuda-observations.json)
+[Original CUDA measurements](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/tools/flatboi-recovery/slim-cuda-observations.json)
 
 The worst absolute C++ versus Python difference was **2.6645352591003757e-15
 turns** at ZYX (1, 0, 0) on the synthetic FP64 ramp. Against the exact rational
@@ -1524,7 +1524,7 @@ verification was 2,381.48 ms for the Python adapter and 196.19 ms for C++ over
 ten measured pairs following two warmup pairs. Median peak RSS of the adapter
 process was 228,732 KiB and 17,920 KiB respectively. Setup, repository checks
 and output differ. Total process-tree memory, production solver speedup and GPU
-timings for the migration candidate remain unmeasured. [Measurement protocol](benchmarks.md)
+timings for the migration candidate remain unmeasured. [Measurement protocol](../docs/migration/benchmarks.md)
 
 ## Resume and recovery
 
@@ -1541,4 +1541,4 @@ On rollback, start with a separate checkout of the immutable import. Restore
 the tested generation on a stopped private copy of a pilot run. For Studio
 restore the database and managed payloads together and verify the application
 revision before starting clients. The machine-readable checklist includes
-relative evidence paths and hashes. [Rollback](rollback.md) · [State](../../records/state.json)
+relative evidence paths and hashes. [Rollback](../docs/migration/rollback.md) · [State](state.json)

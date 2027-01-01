@@ -1,7 +1,11 @@
+import { readFileSync } from 'node:fs'
 import { test, expect } from '@playwright/test'
 import { stages } from '../catalog.mjs'
 import { checkLab } from './lab-cases.mjs'
 const privateSite = process.env.DOCS_TEST_CT === '1'
+const commandCount = JSON.parse(
+  readFileSync(new URL('../../../apps/native/catalogue.json', import.meta.url), 'utf8'),
+).commands.length
 for (const stage of Object.keys(stages)) {
   test(stage + ' · examples and notebook links', async ({ page, request }) => {
     const errors = []
@@ -117,7 +121,7 @@ test('command links, option filters and mobile reference tables', async ({ page 
   await page.goto('ref/commands/')
   const rows = page.locator('article .reference-table tbody tr:visible')
   const input = page.getByRole('searchbox', { name: 'Filter reference' })
-  await expect(rows).toHaveCount(90)
+  await expect(rows).toHaveCount(commandCount)
   await rows.getByRole('link', { name: 'reconstruct', exact: true }).click()
   await input.fill('--surface-precision')
   await expect(rows).toHaveCount(1)

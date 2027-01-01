@@ -64,6 +64,7 @@ Wait for the worker response. A queued request can outlive the browser session.
 Use **Native runs** (`/runs`) or **Project runs** on the engine page to reopen a job by its run ID.
 Simple mode offers a guided launcher on **C++ engine** with live monitoring and inline retry actions on failed requests.
 The native worker runs jobs inside isolated workspaces under `STUDIO_DATA_ROOT`.
+Containerized workers restrict host mounts to explicitly allowlisted roots (`STUDIO_DATA_ROOT`, `WINDING_CT_ROOTS`, and `STUDIO_WORKER_CONTAINER_MOUNTS`).
 Use **Next page** for older runs and **Next events** for more events.
 
 ## Retrieve a product

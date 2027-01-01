@@ -11,7 +11,7 @@ from ..models import Pin, StorageReservation
 from ..schemas import PinCreate, ReservationCreate, RetentionApply, RetentionPreview
 from ..services import storage_admin
 from ..settings import settings
-from .deps import AdminProject, CorrelationId, OperatorProject, ViewerProject
+from .deps import AdminProject, CorrelationId, OperatorProject, ViewerProject, include_paths
 
 router = APIRouter(tags=["storage"])
 
@@ -19,7 +19,7 @@ router = APIRouter(tags=["storage"])
 @router.get("/projects/{project_id}/storage/roots")
 def roots(context: ViewerProject, session: DbSession) -> dict:
     return {
-        "roots": storage_admin.roots_payload(session, context.project.id),
+        "roots": storage_admin.roots_payload(session, context.project.id, include_paths=include_paths(context.role)),
         "usage": storage_admin.project_usage(session, context.project.id),
     }
 
@@ -159,6 +159,7 @@ def retention_preview(
         grace_days=grace,
         include_cache=payload.include_cache and principal.is_admin,
         allow_global_cache=principal.is_admin,
+        include_paths=include_paths(context.role),
     )
 
 

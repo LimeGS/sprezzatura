@@ -1128,16 +1128,22 @@ def resource_source(
             )
             uri = job.source_path if job else uri
     if uri and kind in {"remote", "mixed"}:
-        try:
-            parsed = urlsplit(uri)
-            uri = (
-                urlunsplit((parsed.scheme, parsed.netloc.rsplit("@", 1)[-1], parsed.path, "", ""))
-                if parsed.scheme in {"http", "https", "s3", "gs"} and parsed.hostname
-                else None
-            )
-        except ValueError:
-            uri = None
+        uri = _sanitize_remote_url(uri)
     return {"kind": kind, "uri": uri}
+
+
+def _sanitize_remote_url(uri: str | None) -> str | None:
+    if not uri:
+        return None
+    try:
+        parsed = urlsplit(uri)
+        return (
+            urlunsplit((parsed.scheme, parsed.netloc.rsplit("@", 1)[-1], parsed.path, "", ""))
+            if parsed.scheme in {"http", "https", "s3", "gs"} and parsed.hostname
+            else None
+        )
+    except ValueError:
+        return None
 
 
 def resource_page(session: Session, rows, *, include_paths: bool):
@@ -1272,22 +1278,30 @@ def revision_dict(session: Session, revision: ResourceRevision) -> dict:
     }
 
 
-def import_job_dict(session: Session, job: ImportJob) -> dict:
+def import_job_dict(session: Session, job: ImportJob, *, include_paths: bool = False) -> dict:
     from .job_progress import read_progress
 
     resource = session.get(Resource, job.resource_id) if job.resource_id else None
+    request = job.request or {}
+    raw_url = request.get("source_url")
+    if raw_url:
+        source = _sanitize_remote_url(raw_url)
+    elif (sanitized := _sanitize_remote_url(job.source_path)) is not None:
+        source = sanitized
+    else:
+        source = (job.source_path or None) if include_paths else None
     return {
         "id": job.id,
         "project_id": job.project_id,
         "state": job.state,
         "source_kind": job.source_kind,
-        "name": (job.request or {}).get("name"),
+        "name": request.get("name"),
         "mode": job.source_kind,
-        "source": job.source_path or (job.request or {}).get("source_url"),
+        "source": source,
         "resource_id": job.resource_id,
-        "producer_run_id": (job.request or {}).get("producer_run_id"),
+        "producer_run_id": request.get("producer_run_id"),
         "progress": read_progress(job.project_id, "imports", job.id),
-        "resource": resource_dict(session, resource) if resource else None,
+        "resource": resource_dict(session, resource, include_paths=include_paths) if resource else None,
         "error": job.error,
         "created_by": job.created_by,
         "created_at": job.created_at.isoformat(),

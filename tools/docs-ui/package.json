@@ -15,8 +15,8 @@
   "dependencies": {
     "@fontsource-variable/inter": "6.0.1",
     "@fontsource/ibm-plex-mono": "6.0.1",
-    "fumadocs-core": "16.20.6",
-    "fumadocs-ui": "16.20.6",
+    "fumadocs-core": "17.0.7",
+    "fumadocs-ui": "17.0.7",
     "lucide-react": "1.96.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
@@ -27,8 +27,8 @@
     "node": ">=22.12"
   },
   "devDependencies": {
-    "vite": "7.3.8",
-    "prettier": "3.6.2",
-    "@playwright/test": "1.56.1"
+    "vite": "8.4.6",
+    "prettier": "3.10.3",
+    "@playwright/test": "1.66.1"
   }
 }

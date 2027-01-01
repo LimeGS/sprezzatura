@@ -39,6 +39,7 @@ void excludes(const std::string& text, Strings probes) {
 std::string steps(const Json& list, bool allow_local_deps = false) {
     static const std::regex pinned(R"(^actions/[-\w/]+@[a-f0-9]{40}$)");
     static const std::regex forbidden(R"(\bsudo\b|apt-get|--with-deps)");
+    static const std::regex pip_install(R"(\bpip\s+install\b)");
     static const std::regex expression(R"(\$\{\{.*?\}\})");
     require(list.is_array(), "expected steps");
     std::string commands = "\n";
@@ -52,11 +53,27 @@ std::string steps(const Json& list, bool allow_local_deps = false) {
             const auto command = step.at("run").get<std::string>();
             require(!std::regex_search(command, forbidden), "privileged command");
             require(command.find('\0') == std::string::npos, "NUL in command");
+            std::istringstream lines(command);
+            std::string line;
+            while (std::getline(lines, line)) {
+                if (std::regex_search(line, pip_install)) {
+                    require(line.find("--require-hashes") != std::string::npos,
+                            "unhashed pip install");
+                }
+            }
             std::cout << std::regex_replace(command, expression, "placeholder") << '\0';
             commands += command + '\n';
         }
     }
     return commands;
+}
+
+bool has_action_prefix(const Json& list, const std::string& prefix) {
+    for (const auto& step : list) {
+        if (step.contains("uses") && step.at("uses").get<std::string>().starts_with(prefix))
+            return true;
+    }
+    return false;
 }
 
 void sanitizers(const Json& list) {
@@ -73,7 +90,7 @@ void sanitizers(const Json& list) {
         "workflow-safe_io|workflow-worker|workflow-queue|workflow-sdk|nn)$'"});
 }
 
-void job(const std::string& name, const Json& config) {
+void job(const std::string& workflow_name, const std::string& name, const Json& config) {
     const auto timeout = config.at("timeout-minutes").get<std::string>();
     static const std::regex positive("[1-9][0-9]*");
     require(std::regex_match(timeout, positive), "invalid timeout");
@@ -81,12 +98,22 @@ void job(const std::string& name, const Json& config) {
     excludes(predicate, {"github.event.repository.private"});
     if (name == "fast") {
         excludes(predicate, {"head.repo.full_name"});
+    } else if (workflow_name == "release") {
+        includes(predicate, {"github.repository == 'LimeGS/sprezzatura'",
+                             "github.event_name == 'push'",
+                             "startsWith(github.ref, 'refs/tags/v')"});
+        if (name == "publish") {
+            includes(predicate, {"vars.SPREZZATURA_RELEASE_READY == 'true'"});
+        } else {
+            includes(predicate, {"github.event_name == 'workflow_dispatch'",
+                                 "github.ref == 'refs/heads/main'"});
+        }
     } else if (name == "proofs-and-bridges") {
         includes(predicate, {"github.repository == 'LimeGS/sprezzatura'", "github.ref == 'refs/heads/main'"});
     } else {
         includes(predicate, {"github.repository == 'LimeGS/sprezzatura'", "github.ref == 'refs/heads/main'"});
     }
-    if (name != "site")
+    if (name != "site" && !(workflow_name == "release" && name == "publish"))
         require(config.value("permissions", Json{{"contents", "read"}}) == Json{{"contents", "read"}},
                 "unexpected job permissions");
     const auto& list = config.at("steps");
@@ -123,6 +150,30 @@ void job(const std::string& name, const Json& config) {
         includes(commands, {"python -m pip install --require-hashes -r docs/requirements.txt",
                             "make docs-ste PYTHON=python", "npm ci --prefix tools/docs-ui --ignore-scripts",
                             "make docs-site PYTHON=python"});
+    if (workflow_name == "release") {
+        if (name == "validate") {
+            includes(commands, {"python/sprezzatura/pyproject.toml", "tomllib"});
+        } else if (name == "package-cpp") {
+            includes(commands, {"bash tools/packaging/package-cpp.sh", "ctest --test-dir", "--no-tests=error"});
+        } else if (name == "package-sdk") {
+            includes(commands, {"pip install --require-hashes -r tools/ci/locks/ci-build.txt",
+                                "bash tools/packaging/packages.sh --component sdk"});
+        } else if (name == "package-cpu-pilot") {
+            includes(commands, {"pip install --require-hashes -r tools/ci/locks/ci-build.txt",
+                                "make test-profiles", "bash tools/packaging/package_cpu.sh"});
+        } else if (name == "verify-manifest") {
+            includes(commands, {"sha256sum --check --strict SHA256SUMS"});
+        } else if (name == "publish") {
+            require(config.at("permissions") ==
+                        Json{{"contents", "write"}, {"id-token", "write"}, {"attestations", "write"}} &&
+                        config.at("environment").at("name") == "github-release",
+                    "unsafe release deployment");
+            require(has_action_prefix(list, "actions/attest-build-provenance@"),
+                    "missing SLSA provenance attestation");
+            includes(commands, {"sha256sum --check --strict SHA256SUMS", "gh release create", "--verify-tag"});
+        }
+        return;
+    }
     if (name == "site") {
         require(config.at("permissions") == Json{{"contents", "read"}, {"pages", "write"}, {"id-token", "write"}} &&
                 config.at("environment").at("name") == "github-pages" &&
@@ -162,8 +213,14 @@ void workflow(const Json& docs, const std::string& name, Strings events, Strings
     const auto& doc = docs.at(name);
     const auto& on = doc.at("on");
     keys(on, events);
-    if (on.contains("push"))
-        require(on.at("push").at("branches") == Json::array({"main"}), "unexpected push branches");
+    if (on.contains("push")) {
+        if (name == "release") {
+            keys(on.at("push"), {"tags"});
+            require(on.at("push").at("tags") == Json::array({"v*"}), "unexpected release tags");
+        } else {
+            require(on.at("push").at("branches") == Json::array({"main"}), "unexpected push branches");
+        }
+    }
     require(doc.at("permissions") == Json{{"contents", "read"}}, "workflow permissions");
     const auto& concurrency = doc.at("concurrency");
     if (name == "gpu-qualification") {
@@ -183,20 +240,33 @@ void workflow(const Json& docs, const std::string& name, Strings events, Strings
     for (auto key : {"CMAKE_BUILD_PARALLEL_LEVEL", "MAX_JOBS"}) require(env.at(key) == "4", key);
     for (auto key : {"OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"}) require(env.at(key) == "1", key);
     keys(doc.at("jobs"), jobs);
+    std::set<std::string> uploaded_artifacts;
     for (const auto& [id, config] : doc.at("jobs").items()) {
         context = name + "/" + id;
-        job(id, config);
+        job(name, id, config);
+        for (const auto& step : config.at("steps")) {
+            if (step.contains("uses") &&
+                step.at("uses").get<std::string>().starts_with("actions/upload-artifact@")) {
+                const auto artifact_name = step.at("with").at("name").get<std::string>();
+                require(uploaded_artifacts.insert(artifact_name).second,
+                        "duplicate artifact name: " + artifact_name);
+            }
+        }
     }
 }
 
-void pins(const char* file) {
-    context = "GPU wheels";
+void parse_lock_file(const char* file, std::set<std::string>& names, bool allow_comments) {
     std::ifstream input(file);
-    std::set<std::string> names;
+    require(bool(input), std::string("missing lock file: ") + file);
     const std::regex pinned(R"(^([a-z0-9-]+)==[\w.+]+$)");
     const std::regex digest("^--hash=sha256:[0-9a-f]{64}$");
     std::string line, next;
+    std::set<std::string> local_names;
     while (std::getline(input, line)) {
+        if (allow_comments) {
+            const auto first = line.find_first_not_of(" \t\r");
+            if (first == std::string::npos || line[first] == '#') continue;
+        }
         while (line.ends_with('\\')) {
             require(bool(std::getline(input, next)), "incomplete pin");
             line.back() = ' ';
@@ -207,26 +277,47 @@ void pins(const char* file) {
         std::smatch match;
         fields >> package;
         require(std::regex_match(package, match, pinned), "invalid pin: " + package);
-        require(names.insert(match[1]).second, "duplicate pin: " + package);
+        require(local_names.insert(match[1]).second, "duplicate pin: " + package);
+        names.insert(match[1]);
         require(bool(fields >> hash), "missing hash: " + package);
         do {
             require(std::regex_match(hash, digest), "invalid hash: " + package);
         } while (fields >> hash);
     }
+    require(!local_names.empty(), std::string("empty lock file: ") + file);
+}
+
+void pins(const char* file) {
+    context = "GPU wheels";
+    std::set<std::string> names;
+    parse_lock_file(file, names, false);
     for (auto name : {"torch", "triton", "nvidia-cudss-cu12"}) require(names.contains(name), name);
+}
+
+void ci_locks(int count, char** files) {
+    std::set<std::string> names;
+    for (int i = 0; i < count; ++i) {
+        context = std::string("CI lock ") + files[i];
+        parse_lock_file(files[i], names, true);
+    }
+    context = "CI locks";
+    for (auto name : {"ruff", "setuptools", "wheel", "build", "numpy", "uv"})
+        require(names.contains(name), std::string("missing CI lock tool: ") + name);
 }
 } // namespace
 
 int main(int argc, char** argv) try {
-    if (argc != 2) return 2;
+    if (argc < 3) return 2;
     const auto docs = Json::parse(std::cin);
-    keys(docs, {"migration", "lean-pilot", "gpu-qualification", "ci-fast", "pages", "action", "ubuntu-deps"});
+    keys(docs, {"migration", "lean-pilot", "gpu-qualification", "ci-fast", "pages", "release", "action", "ubuntu-deps"});
     workflow(docs, "migration", {"schedule", "workflow_dispatch"},
              {"preflight", "native-sanitizers", "cpp", "pilot", "studio-web", "installed-science", "native-arm64"});
     workflow(docs, "lean-pilot", {"workflow_call", "schedule", "workflow_dispatch"}, {"proofs-and-bridges"});
     workflow(docs, "gpu-qualification", {"workflow_dispatch"}, {"hardware"});
     workflow(docs, "ci-fast", {"pull_request", "push", "workflow_dispatch"}, {"fast"});
     workflow(docs, "pages", {"push", "workflow_dispatch"}, {"site"});
+    workflow(docs, "release", {"push", "workflow_dispatch"},
+             {"validate", "package-cpp", "package-sdk", "package-cpu-pilot", "verify-manifest", "publish"});
     context = "dispatch";
     const auto& gpu = docs.at("gpu-qualification").at("on").at("workflow_dispatch").at("inputs");
     require(gpu.at("profile").at("default") == "extended" &&
@@ -254,6 +345,7 @@ int main(int argc, char** argv) try {
         }
     }
     pins(argv[1]);
+    ci_locks(argc - 2, argv + 2);
     return !std::cout.flush();
 } catch (const std::exception& error) {
     std::cerr << context << ": " << error.what() << '\n';

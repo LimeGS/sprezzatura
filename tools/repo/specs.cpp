@@ -558,11 +558,28 @@ std::map<string, Paths> links(const fs::path& root, const Paths& paths) {
             if (!fence.empty()) continue;
             for (const auto& hit : matches(replace(line, code, ""), R"(\]\(\s*<?([^)> \t]*))")) {
                 auto href = unquote(hit[1]);
-                if (has(href, "^(?:https?://|mailto:)")) continue;
+                const string pages_prefix = "https://limegs.github.io/sprezzatura/";
                 auto hash = href.find('#');
-                auto file = href.substr(0, hash);
-                auto target = file.empty() ? path : (directory / file).lexically_normal().string();
-                if (target.size() > 1 && target.ends_with('/')) target.pop_back();
+                string target;
+                if (href.starts_with(pages_prefix)) {
+                    auto rel = href.substr(pages_prefix.size(),
+                                           hash == string::npos ? string::npos : hash - pages_prefix.size());
+                    while (!rel.empty() && rel.ends_with('/')) rel.pop_back();
+                    if (rel.empty()) {
+                        target = "docs/README.md";
+                    } else if (paths.contains("docs/" + rel + ".md")) {
+                        target = "docs/" + rel + ".md";
+                    } else if (paths.contains("docs/" + rel + "/README.md")) {
+                        target = "docs/" + rel + "/README.md";
+                    } else {
+                        target = "docs/" + rel;
+                    }
+                } else {
+                    if (has(href, "^(?:https?://|mailto:)")) continue;
+                    auto file = href.substr(0, hash);
+                    target = file.empty() ? path : (directory / file).lexically_normal().string();
+                    if (target.size() > 1 && target.ends_with('/')) target.pop_back();
+                }
                 const auto label = path + ":" + to_string(i) + ": ";
                 require(!href.empty() && (paths.contains(target) || directories.contains(target)),
                         label + "broken destination '" + href + "'");

@@ -1962,5 +1962,260 @@ class FieldCoverageTests(unittest.TestCase):
                 field._probe.cache_clear()
 
 
+class VolumeRemoteUrlSecurityTests(unittest.TestCase):
+    def test_volume_and_sample_zarr_reject_unsafe_remote_urls(self) -> None:
+        from sprezzatura import _volume
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            benign = t / "benign-zarr"
+            benign.mkdir()
+            (benign / ".zattrs").write_text(json.dumps({"multiscales": []}))
+            cache = t / "cache"
+
+            bad_urls = [
+                benign.as_uri(),
+                "http://127.0.0.1:18080/zarr",
+                "http://169.254.169.254/latest/meta-data",
+                "http://vesuvius-challenge-open-data.s3.amazonaws.com/scroll.zarr",
+                "ftp://vesuvius-challenge-open-data.s3.amazonaws.com/scroll.zarr",
+                "https://user:pass@vesuvius-challenge-open-data.s3.amazonaws.com/scroll.zarr",
+                "https://vesuvius-challenge-open-data.s3.amazonaws.com/scroll.zarr?token=1",
+                "https://vesuvius-challenge-open-data.s3.amazonaws.com/scroll.zarr#frag",
+                "https://vesuvius-challenge-open-data.s3.amazonaws.com:8443/scroll.zarr",
+                "https://vesuvius-challenge-open-data.s3.amazonaws.com/scroll\x00.zarr",
+                "https://vesuvius-challenge-open-data.s3.amazonaws.com/scroll\r\n.zarr",
+                "https://vesuvius-challenge-open-data.s3.amazonaws.com/scroll\x7f.zarr",
+                "https://vesuvius-challenge-open-data.s3.amazonaws.com/a/../secret",
+                "https://127.0.0.1/scroll.zarr",
+                "https://169.254.169.254/latest/meta-data",
+            ]
+
+            meta = {
+                "frame": "scroll-1",
+                "voxel_um": 2.0,
+                "origin_xyz": [0.0, 0.0, 0.0],
+                "spacing_xyz": [1.0, 1.0, 1.0],
+            }
+            pts = np.zeros((1, 1, 3), dtype=np.float64)
+            nrms = np.array([[[0.0, 0.0, 1.0]]], dtype=np.float64)
+
+            with (
+                patch.dict(os.environ, {"WF_TEST_ALLOW_LOOPBACK_HTTP": ""}),
+                patch("socket.getaddrinfo") as mock_dns,
+            ):
+                for bad_url in bad_urls:
+                    with (
+                        self.subTest(target="Volume", url=bad_url),
+                        self.assertRaises(ValueError),
+                    ):
+                        Volume(bad_url, level=0, cache=cache, offline=False)
+                    with (
+                        self.subTest(target="sample_zarr", url=bad_url),
+                        self.assertRaises(ValueError),
+                    ):
+                        sampling.sample_zarr(
+                            bad_url,
+                            meta,
+                            pts,
+                            nrms,
+                            [0.0],
+                            frame="scroll-1",
+                            voxel_um=2.0,
+                            library=t / "unused.so",
+                            cache=cache,
+                        )
+                mock_dns.assert_not_called()
+            self.assertFalse(cache.exists())
+
+            # Preserves s3:// -> https:// rewriting for allowed bucket
+            self.assertEqual(
+                _volume._validate_remote_url("s3://vesuvius-challenge-open-data/scroll.zarr/"),
+                "https://vesuvius-challenge-open-data.s3.amazonaws.com/scroll.zarr",
+            )
+
+    def test_dns_global_ip_validation_and_offline_no_dns(self) -> None:
+        import socket
+
+        from sprezzatura import _volume
+
+        for private_ip in ("127.0.0.1", "169.254.169.254", "10.0.0.1", "::1"):
+            with (
+                self.subTest(ip=private_ip),
+                patch(
+                    "socket.getaddrinfo",
+                    return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", (private_ip, 443))],
+                ),
+                self.assertRaisesRegex(ValueError, "private remote Zarr"),
+            ):
+                _volume._resolve_public_host("vesuvius-challenge-open-data.s3.amazonaws.com")
+
+        # Mixed public + private resolution must fail closed
+        with (
+            patch(
+                "socket.getaddrinfo",
+                return_value=[
+                    (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443)),
+                    (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 443)),
+                ],
+            ),
+            self.assertRaisesRegex(ValueError, "private remote Zarr"),
+        ):
+            _volume._resolve_public_host("vesuvius-challenge-open-data.s3.amazonaws.com")
+
+        # DNS lookup failure raises ValueError cleanly
+        with (
+            patch("socket.getaddrinfo", side_effect=socket.gaierror("NXDOMAIN")),
+            self.assertRaisesRegex(ValueError, "unavailable"),
+        ):
+            _volume._resolve_public_host("vesuvius-challenge-open-data.s3.amazonaws.com")
+
+        # Public global IP passes
+        with patch(
+            "socket.getaddrinfo",
+            return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))],
+        ):
+            _volume._resolve_public_host("vesuvius-challenge-open-data.s3.amazonaws.com")
+
+        # Offline reads for valid https:// and s3:// URLs must not perform DNS lookups
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp) / "cache"
+            with patch("socket.getaddrinfo") as mock_dns:
+                for valid_url in (
+                    "s3://vesuvius-challenge-open-data/scroll.zarr",
+                    "https://vesuvius-challenge-open-data.s3.amazonaws.com/scroll.zarr",
+                ):
+                    with self.assertRaises(FileNotFoundError):
+                        Volume(valid_url, level=0, cache=cache, offline=True)
+                mock_dns.assert_not_called()
+
+    def test_remote_opener_rejects_unsafe_redirects_and_allows_bounded_https(self) -> None:
+        import socket
+        from email.message import Message
+        from urllib.error import HTTPError
+        from urllib.request import (
+            FileHandler,
+            FTPHandler,
+            HTTPHandler,
+            HTTPRedirectHandler,
+        )
+
+        from sprezzatura import _volume
+
+        opener = _volume._build_remote_opener(allow_http=False)
+        handler_types = tuple(type(h) for h in opener.handlers)
+        self.assertNotIn(FileHandler, handler_types)
+        self.assertNotIn(FTPHandler, handler_types)
+        self.assertNotIn(HTTPHandler, handler_types)
+        self.assertNotIn(HTTPRedirectHandler, handler_types)
+
+        class _FakeResp:
+            def __init__(self, payload: bytes):
+                self._bio = io.BytesIO(payload)
+                self.status = 200
+                self.headers = Message()
+
+            def read(self, n: int = -1) -> bytes:
+                return self._bio.read(n)
+
+            def close(self) -> None:
+                self._bio.close()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                self.close()
+                return False
+
+        def _redirect_err(url: str, location: str | None) -> HTTPError:
+            hdrs = Message()
+            if location is not None:
+                hdrs["Location"] = location
+            return HTTPError(url, 302, "Found", hdrs, io.BytesIO(b""))
+
+        def _fake_dns(host: str, port: int, **_kw):
+            mapping = {
+                "vesuvius-challenge-open-data.s3.amazonaws.com": "93.184.216.34",
+                "cdn.hf.co": "93.184.216.35",
+                "127.0.0.1": "127.0.0.1",
+                "169.254.169.254": "169.254.169.254",
+                "internal.corp": "10.0.0.5",
+            }
+            ip = mapping.get(host)
+            if ip is None:
+                raise socket.gaierror("unknown host")
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port))]
+
+        class _RedirectOpener:
+            def __init__(self, location: str | None):
+                self.location = location
+                self.calls: list[str] = []
+
+            def open(self, url: str, timeout: float = 30.0):
+                self.calls.append(url)
+                raise _redirect_err(url, self.location)
+
+        start_url = "https://vesuvius-challenge-open-data.s3.amazonaws.com/scroll.zarr/.zattrs"
+
+        # Unsafe redirect targets must be rejected before issuing the next request
+        unsafe_redirects = [
+            "file:///etc/passwd",
+            "http://127.0.0.1/internal/.zattrs",
+            "http://vesuvius-challenge-open-data.s3.amazonaws.com/scroll.zarr/.zattrs",
+            "https://127.0.0.1/internal/.zattrs",
+            "https://169.254.169.254/latest/meta-data",
+            "https://internal.corp/secret/.zattrs",
+            "https://user:pass@cdn.hf.co/obj",
+            "https://cdn.hf.co:8443/obj",
+            "https://cdn.hf.co/a/../secret",
+            None,
+        ]
+        for target in unsafe_redirects:
+            bad_opener = _RedirectOpener(target)
+            with (
+                self.subTest(redirect=target),
+                patch.dict(os.environ, {"WF_TEST_ALLOW_LOOPBACK_HTTP": ""}),
+                patch("socket.getaddrinfo", side_effect=_fake_dns),
+                patch("sprezzatura._volume._build_remote_opener", return_value=bad_opener),
+            ):
+                with self.assertRaises(ValueError):
+                    _volume._open_remote_url(start_url)
+                self.assertEqual(bad_opener.calls, [start_url])
+
+        # Redirect loop exceeding 5 hops must fail
+        loop_opener = _RedirectOpener("https://cdn.hf.co/next")
+        with (
+            patch.dict(os.environ, {"WF_TEST_ALLOW_LOOPBACK_HTTP": ""}),
+            patch("socket.getaddrinfo", side_effect=_fake_dns),
+            patch("sprezzatura._volume._build_remote_opener", return_value=loop_opener),
+        ):
+            with self.assertRaisesRegex(ValueError, "redirect limit exceeded"):
+                _volume._open_remote_url(start_url)
+            self.assertEqual(len(loop_opener.calls), 6)
+
+        # Valid bounded HTTPS redirect (including signed query on redirect target) succeeds
+        valid_calls: list[str] = []
+
+        class _ValidRedirectOpener:
+            def open(self, url: str, timeout: float = 30.0):
+                valid_calls.append(url)
+                if len(valid_calls) == 1:
+                    raise _redirect_err(url, "https://cdn.hf.co/objects/zattrs?sig=abc")
+                return _FakeResp(b'{"multiscales": []}')
+
+        with (
+            patch.dict(os.environ, {"WF_TEST_ALLOW_LOOPBACK_HTTP": ""}),
+            patch("socket.getaddrinfo", side_effect=_fake_dns),
+            patch("sprezzatura._volume._build_remote_opener", return_value=_ValidRedirectOpener()),
+        ):
+            with _volume._open_remote_url(start_url) as resp:
+                self.assertEqual(resp.read(), b'{"multiscales": []}')
+            self.assertEqual(
+                valid_calls,
+                [start_url, "https://cdn.hf.co/objects/zattrs?sig=abc"],
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

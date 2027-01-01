@@ -2,6 +2,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useRef,
   useState,
   useSyncExternalStore,
   type ButtonHTMLAttributes,
@@ -270,10 +271,23 @@ export function Stat({
   );
 }
 
-export function Empty({ title, children }: { title: string; children?: ReactNode }) {
+export function Empty({
+  title,
+  children,
+  headingAs = "p",
+}: {
+  title: string;
+  children?: ReactNode;
+  headingAs?: "h1" | "p";
+}) {
+  const Heading = headingAs;
   return (
     <div className="rounded-lg border border-dashed border-white/10 px-6 py-10 text-center">
-      <p className="text-sm font-medium text-stone-300">{title}</p>
+      <Heading
+        className={headingAs === "h1" ? "text-lg font-semibold text-stone-100" : "text-sm font-medium text-stone-300"}
+      >
+        {title}
+      </Heading>
       {children ? <div className="mt-2 text-xs text-muted-foreground">{children}</div> : null}
     </div>
   );
@@ -404,6 +418,27 @@ const ProjectContext = createContext<ProjectState | null>(null);
 
 const PROJECT_KEY = "studio.project";
 
+function FallbackLandmark({
+  title,
+  heading = title,
+  children,
+}: {
+  title: string;
+  heading?: string;
+  children: ReactNode;
+}) {
+  useEffect(() => {
+    document.title = `${title} - Winding Field Studio`;
+  }, [title]);
+
+  return (
+    <main id="main-content" tabIndex={-1} className="mx-auto max-w-2xl space-y-4 px-6 py-10">
+      <h1 className="text-xl font-semibold tracking-tight text-stone-100">{heading}</h1>
+      {children}
+    </main>
+  );
+}
+
 export function ProjectProvider({ children }: { children: ReactNode }) {
   const query = useQuery({
     queryKey: ["projects", studioUser()],
@@ -420,11 +455,27 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
     setSelected(first.id);
   }, [query.data, selected]);
 
-  if (query.isPending) return <Loading label="Opening project" />;
-  if (query.error) return <ErrorNotice error={query.error} onRetry={() => void query.refetch()} />;
+  if (query.isPending) {
+    return (
+      <FallbackLandmark title="Opening project">
+        <Loading label="Opening project" />
+      </FallbackLandmark>
+    );
+  }
+  if (query.error) {
+    return (
+      <FallbackLandmark title="Unable to open project">
+        <ErrorNotice error={query.error} onRetry={() => void query.refetch()} />
+      </FallbackLandmark>
+    );
+  }
   const project = query.data.projects.find((item) => item.id === selected) ?? query.data.projects[0];
   if (!project) {
-    return <Empty title="No project is available">Create one through the API, then reload.</Empty>;
+    return (
+      <FallbackLandmark title="No project available">
+        <Empty title="No project is available">Create one through the API, then reload.</Empty>
+      </FallbackLandmark>
+    );
   }
   const value: ProjectState = {
     project,
@@ -555,6 +606,7 @@ export function Shell({ children }: { children: ReactNode }) {
     : [{ label: "Workspace", items: legacyNav }];
   const [mobileOpen, setMobileOpen] = useState(false);
   const [desktopOpen, setDesktopOpen] = useState(true);
+  const mainRef = useRef<HTMLElement>(null);
   useEffect(() => {
     const desktop = window.matchMedia("(min-width: 1024px)");
     const closeMobile = () => {
@@ -565,6 +617,7 @@ export function Shell({ children }: { children: ReactNode }) {
     return () => desktop.removeEventListener("change", closeMobile);
   }, []);
   const pathname = location.split("?")[0];
+  const previousPathname = useRef(pathname);
   const matchedScreen = matchRoute(pathname)?.screen;
   // Simple view: the root opens the WF Builder; run pages belong to Runs.
   const activePath = (to: string) => {
@@ -578,6 +631,18 @@ export function Shell({ children }: { children: ReactNode }) {
     return (to === "/simple" && pathname === "/") || pathname === to || pathname.startsWith(`${to}/`);
   };
   const current = routeTitle(pathname, { native, view });
+  const pageTitle = matchedScreen ? current : "Page not found";
+
+  useEffect(() => {
+    document.title = `${pageTitle} - Winding Field Studio`;
+  }, [pageTitle]);
+
+  useEffect(() => {
+    if (previousPathname.current === pathname) return;
+    previousPathname.current = pathname;
+    window.scrollTo({ top: 0 });
+    mainRef.current?.focus({ preventScroll: true });
+  }, [pathname]);
   const sidebar = (
     <>
       <Link
@@ -617,8 +682,17 @@ export function Shell({ children }: { children: ReactNode }) {
   );
   return (
     <div className="flex min-h-screen">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground focus:shadow-lg focus:outline-2 focus:outline-offset-2 focus:outline-ring"
+      >
+        Skip to main content
+      </a>
       {desktopOpen ? (
-        <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col overflow-y-auto border-r border-border/60 bg-[#101212] px-3 lg:flex">
+        <aside
+          id="studio-sidebar"
+          className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col overflow-y-auto border-r border-border/60 bg-[#101212] px-3 lg:flex"
+        >
           {sidebar}
         </aside>
       ) : null}
@@ -628,6 +702,8 @@ export function Shell({ children }: { children: ReactNode }) {
             variant="ghost"
             size="sm"
             aria-label="Toggle sidebar"
+            aria-expanded={desktopOpen}
+            aria-controls="studio-sidebar"
             className="hidden lg:inline-flex"
             onClick={() => setDesktopOpen(!desktopOpen)}
           >
@@ -651,11 +727,13 @@ export function Shell({ children }: { children: ReactNode }) {
           <div className="flex min-w-0 items-center gap-2 text-sm">
             <span className="hidden text-muted-foreground sm:inline">Studio</span>
             <ChevronRight className="hidden size-3 text-muted-foreground sm:block" />
-            <span className="truncate font-medium">{current}</span>
+            <span className="truncate font-medium">{pageTitle}</span>
           </div>
           {!native ? <StudioViewToggle navigateOnChange className="ml-auto" /> : null}
         </header>
-        <main className="px-4 py-6 sm:px-6 lg:px-10 lg:py-3">{children}</main>
+        <main ref={mainRef} id="main-content" tabIndex={-1} className="px-4 py-6 sm:px-6 lg:px-10 lg:py-3">
+          {children}
+        </main>
       </div>
     </div>
   );

@@ -84,6 +84,8 @@ import { RunMonitor } from "../src/components/RunMonitor";
 import { NativeRunMonitor } from "../src/components/NativeRunMonitor";
 import { RunScreen } from "../src/screens/Run";
 import { ActiveRuns, RunsScreen, isTerminalRunState } from "../src/screens/Runs";
+import { App } from "../src/App";
+import { navigate } from "../src/router";
 import { installBrowserEnv, makeQueryClient, mountWithQuery, renderWithQuery, stubFetch } from "./test_env";
 
 /* ----------------------------------------------------- src/components/ui/* */
@@ -411,6 +413,155 @@ test("ui.tsx components, ProjectProvider, useProject, and Shell render across mo
 
     env.setUrl("http://localhost:5173/unlisted");
     assert.ok(renderToStaticMarkup(<Shell>content</Shell>).includes(">Studio<"));
+  } finally {
+    env.restore();
+  }
+});
+
+test("Shell, Empty, ProjectProvider, and App satisfy skip link, title, focus, sidebar ARIA, and fallback landmarks", async () => {
+  const env = installBrowserEnv("http://localhost:5173/engine");
+  try {
+    env.env.VITE_NATIVE_ENGINE = "1";
+
+    // Empty defaults to <p> and supports headingAs="h1"
+    const emptyDefault = renderToStaticMarkup(<Empty title="Default empty" />);
+    assert.ok(emptyDefault.includes("<p "));
+    assert.ok(!emptyDefault.includes("<h1"));
+    const emptyH1 = renderToStaticMarkup(<Empty headingAs="h1" title="Not found" />);
+    assert.ok(emptyH1.includes("<h1 "));
+    assert.ok(emptyH1.includes("Not found</h1>"));
+
+    // Shell static markup: skip link, main landmark target, and desktop sidebar disclosure ARIA
+    const shellHtml = renderToStaticMarkup(<Shell>content</Shell>);
+    assert.ok(shellHtml.includes('href="#main-content"'));
+    assert.ok(shellHtml.includes("Skip to main content</a>"));
+    assert.ok(shellHtml.includes('<aside id="studio-sidebar"'));
+    assert.ok(shellHtml.includes('aria-expanded="true"'));
+    assert.ok(shellHtml.includes('aria-controls="studio-sidebar"'));
+    assert.ok(shellHtml.includes('<main id="main-content" tabindex="-1"'));
+
+    // Mounted Shell: document.title sync and pathname-only focus management
+    const mountedShell = await mountWithQuery(<Shell>content</Shell>);
+    try {
+      const findByTag = (node: typeof mountedShell.container, tag: string): typeof mountedShell.container | null => {
+        if (node.tagName === tag) return node;
+        for (const child of node.childNodes) {
+          const found = findByTag(child, tag);
+          if (found) return found;
+        }
+        return null;
+      };
+
+      const mainEl = findByTag(mountedShell.container, "MAIN");
+      assert.ok(mainEl, "expected <main> element");
+      assert.equal(document.title, "C++ engine - Winding Field Studio");
+      // Initial mount must not move focus to <main>
+      assert.notEqual(document.activeElement, mainEl);
+
+      // Query-only update on same pathname must preserve focus
+      const sentinel = document.createElement("button");
+      sentinel.focus();
+      assert.equal(document.activeElement, sentinel);
+      await act(async () => {
+        navigate("/engine?run=run-42");
+      });
+      assert.equal(document.activeElement, sentinel);
+      assert.equal(document.title, "C++ engine - Winding Field Studio");
+
+      // Pathname navigation moves focus to <main> and updates document.title
+      await act(async () => {
+        navigate("/resources");
+      });
+      assert.equal(document.activeElement, mainEl);
+      assert.equal(document.title, "Resources - Winding Field Studio");
+
+      // Unknown route sets "Page not found - Winding Field Studio"
+      sentinel.focus();
+      await act(async () => {
+        navigate("/does-not-exist");
+      });
+      assert.equal(document.activeElement, mainEl);
+      assert.equal(document.title, "Page not found - Winding Field Studio");
+
+      // Browser popstate to a different pathname moves focus and updates title
+      sentinel.focus();
+      env.setUrl("http://localhost:5173/runs/run-99");
+      await act(async () => {
+        env.dispatchWindowEvent("popstate");
+      });
+      assert.equal(document.activeElement, mainEl);
+      assert.equal(document.title, "Run detail - Winding Field Studio");
+    } finally {
+      await mountedShell.unmount();
+    }
+
+    // ProjectProvider fallback landmarks: pending, error, and empty states
+    const pendingHtml = renderWithQuery(<ProjectProvider>child</ProjectProvider>);
+    assert.ok(pendingHtml.includes('<main id="main-content" tabindex="-1"'));
+    assert.ok(pendingHtml.includes("<h1 "));
+    assert.ok(pendingHtml.includes("Opening project</h1>"));
+
+    let releaseFetch!: () => void;
+    const pendingFetch = stubFetch(
+      () =>
+        new Promise<Response>((resolve) => {
+          releaseFetch = () => resolve(new Response(JSON.stringify({ projects: [] }), { status: 200 }));
+        }),
+    );
+    const mountedPending = await mountWithQuery(<ProjectProvider>child</ProjectProvider>);
+    try {
+      assert.equal(document.title, "Opening project - Winding Field Studio");
+    } finally {
+      await mountedPending.unmount();
+      releaseFetch?.();
+      pendingFetch.restore();
+    }
+
+    const errQc = makeQueryClient();
+    await errQc
+      .fetchQuery({ queryKey: ["projects", "dev"], queryFn: () => Promise.reject(new Error("API offline")) })
+      .catch(() => {});
+    const errHtml = renderWithQuery(<ProjectProvider>child</ProjectProvider>, errQc);
+    assert.ok(errHtml.includes('<main id="main-content" tabindex="-1"'));
+    assert.ok(errHtml.includes("Unable to open project</h1>"));
+    const mountedErr = await mountWithQuery(<ProjectProvider>child</ProjectProvider>, errQc);
+    try {
+      assert.equal(document.title, "Unable to open project - Winding Field Studio");
+    } finally {
+      await mountedErr.unmount();
+    }
+
+    const emptyQc = makeQueryClient();
+    emptyQc.setQueryData(["projects", "dev"], { projects: [] });
+    const emptyHtml = renderWithQuery(<ProjectProvider>child</ProjectProvider>, emptyQc);
+    assert.ok(emptyHtml.includes('<main id="main-content" tabindex="-1"'));
+    assert.ok(emptyHtml.includes("No project available</h1>"));
+    const mountedEmpty = await mountWithQuery(<ProjectProvider>child</ProjectProvider>, emptyQc);
+    try {
+      assert.equal(document.title, "No project available - Winding Field Studio");
+    } finally {
+      await mountedEmpty.unmount();
+    }
+
+    // App 404 fallback renders h1 inside main and updates document.title
+    const okQc = makeQueryClient();
+    okQc.setQueryData(["projects", "dev"], {
+      projects: [
+        {
+          id: "p1",
+          slug: "p1",
+          name: "First",
+          description: null,
+          created_by: "u",
+          created_at: "2026-01-01",
+          role: "admin",
+        },
+      ],
+    });
+    env.setUrl("http://localhost:5173/not-a-route");
+    const notFoundHtml = renderWithQuery(<App />, okQc);
+    assert.ok(notFoundHtml.includes('<main id="main-content" tabindex="-1"'));
+    assert.ok(notFoundHtml.includes("This screen does not exist</h1>"));
   } finally {
     env.restore();
   }

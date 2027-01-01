@@ -54,7 +54,11 @@ function Screen() {
   }, [shouldRedirectToEngine, location]);
 
   if (!match) {
-    return <Empty title="This screen does not exist">The address {pathname} is not part of the Studio.</Empty>;
+    return (
+      <Empty headingAs="h1" title="This screen does not exist">
+        The address {pathname} is not part of the Studio.
+      </Empty>
+    );
   }
   if (shouldRedirectToEngine) {
     return <EngineScreen key={project.id} />;

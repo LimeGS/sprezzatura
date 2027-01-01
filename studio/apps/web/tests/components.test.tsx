@@ -84,6 +84,8 @@ import { RunMonitor } from "../src/components/RunMonitor";
 import { NativeRunMonitor } from "../src/components/NativeRunMonitor";
 import { RunScreen } from "../src/screens/Run";
 import { ActiveRuns, RunsScreen, isTerminalRunState } from "../src/screens/Runs";
+import { MeshExtractorScreen } from "../src/screens/MeshExtractor";
+import { ObservationRow } from "../src/screens/Simple";
 import { installBrowserEnv, makeQueryClient, mountWithQuery, renderWithQuery, stubFetch } from "./test_env";
 
 /* ----------------------------------------------------- src/components/ui/* */
@@ -2189,6 +2191,73 @@ test("RunsScreen and RunScreen render populated, failed, artifacts, and operator
     );
     assert.ok(continueHtml.includes("Continue from the saved field checkpoint"));
     assert.ok(continueHtml.includes("Run additional sweeps"));
+  } finally {
+    env.restore();
+  }
+});
+
+test("accessibility: SheetContent close button, ObservationRow radios, and MeshExtractor winding labels meet WCAG 2.2 AA rules", () => {
+  const env = installBrowserEnv("http://localhost:5173/");
+  try {
+    // 1. SheetContent close button meets 24x24 CSS px minimum target size (32x32 via min-h-8 min-w-8)
+    const sheetTree = SheetContent({ children: <SheetTitle>Workspace</SheetTitle> }) as {
+      props: { children: Array<{ props?: { children?: unknown[] } }> };
+    };
+    const contentNode = sheetTree.props.children[1];
+    const closeNode = contentNode?.props?.children?.[1] as Parameters<typeof renderToStaticMarkup>[0];
+    assert.ok(closeNode, "Expected SheetContent to render a Close button");
+    const closeHtml = renderToStaticMarkup(<Sheet open>{closeNode}</Sheet>);
+    assert.ok(closeHtml.includes("Close"));
+    assert.ok(closeHtml.includes("min-h-8"));
+    assert.ok(closeHtml.includes("min-w-8"));
+    assert.ok(closeHtml.includes("inline-flex"));
+    assert.ok(closeHtml.includes("p-1.5"));
+    assert.ok(closeHtml.includes("top-2.5"));
+    assert.ok(closeHtml.includes("right-2.5"));
+
+    // 2. ObservationRow exposes matching accessible names and focus-visible styling on wrapping labels
+    const observationHtml = renderToStaticMarkup(
+      <ObservationRow label="Fibres (AFV)" detail="Optional fibre observations" mode="infer" onMode={() => {}}>
+        <span>Reuse controls</span>
+      </ObservationRow>,
+    );
+    assert.ok(observationHtml.includes('aria-label="Infer from CT"'));
+    assert.ok(observationHtml.includes('aria-label="Reuse imported"'));
+    assert.ok(!observationHtml.includes('aria-label="Infer"'));
+    assert.ok(!observationHtml.includes('aria-label="Reuse"'));
+    assert.ok(observationHtml.includes("has-[:focus-visible]:border-ring"));
+    assert.ok(observationHtml.includes("has-[:focus-visible]:ring-[3px]"));
+    assert.ok(observationHtml.includes("has-[:focus-visible]:ring-ring/50"));
+
+    // 3. MeshExtractor winding-level checkbox labels meet 24x24 CSS px minimum target size
+    const qc = makeQueryClient();
+    qc.setQueryData(["projects", "dev"], {
+      projects: [
+        {
+          id: "p1",
+          slug: "p1",
+          name: "Scroll Project",
+          description: null,
+          created_by: "u",
+          created_at: "2026-01-01",
+          role: "operator",
+        },
+      ],
+    });
+    const meshHtml = renderWithQuery(
+      <ProjectProvider>
+        <MeshExtractorScreen />
+      </ProjectProvider>,
+      qc,
+    );
+    const windingListMatch = meshHtml.match(/<ul[^>]*aria-label="Winding levels"[^>]*>([\s\S]*?)<\/ul>/);
+    assert.ok(windingListMatch, "Expected MeshExtractorScreen to render Winding levels list");
+    const windingLabelMatch = windingListMatch[1].match(/<label[^>]*class="([^"]*)"[^>]*>/);
+    assert.ok(windingLabelMatch, "Expected Winding levels list to render checkbox labels");
+    assert.ok(windingLabelMatch[1].includes("min-h-6"));
+    assert.ok(windingLabelMatch[1].includes("min-w-6"));
+    assert.ok(windingLabelMatch[1].includes("cursor-pointer"));
+    assert.ok(windingLabelMatch[1].includes("gap-1.5"));
   } finally {
     env.restore();
   }

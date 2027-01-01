@@ -300,10 +300,9 @@ bool grad_fp32_enabled() {
 }
 
 std::vector<std::uint8_t> archive(const WindingNodes& w, const std::vector<float>& weights) {
-    const std::vector<std::size_t> grid(w.nodes.begin(), w.nodes.end());
-    auto vectors = grid, channels = grid;
-    vectors.push_back(3);
-    channels.push_back(w.channels);
+    const std::vector<std::size_t> grid{w.nodes[0], w.nodes[1], w.nodes[2]};
+    const std::vector<std::size_t> vectors{w.nodes[0], w.nodes[1], w.nodes[2], 3};
+    const std::vector<std::size_t> channels{w.nodes[0], w.nodes[1], w.nodes[2], w.channels};
     const bool grad32 = grad_fp32_enabled();
     const std::size_t grad_bytes = w.grad_phi_xyz.size() * (grad32 ? 4u : 8u);
     const std::size_t expected = w.surface_prob.size()*4 + w.normal_xyz.size()*4 + w.phase.size()*4 +

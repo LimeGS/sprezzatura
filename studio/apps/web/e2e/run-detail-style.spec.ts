@@ -422,7 +422,7 @@ test("field specifications keep essentials visible and all technical values keyb
     await expect(main.getByRole("rowheader", { name: label, exact: true })).toBeVisible();
   }
   await expect(panel.getByText("Checkpoint SHA-256", { exact: true })).not.toBeVisible();
-  const disclosure = panel.locator("summary").filter({ hasText: "Additional specifications" });
+  const disclosure = panel.getByRole("button", { name: /Additional specifications/ });
   await expect(disclosure).toContainText("19");
   await disclosure.focus();
   await page.keyboard.press("Enter");

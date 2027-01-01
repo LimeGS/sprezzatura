@@ -7,8 +7,6 @@
 #include "wf/prepared.hpp"
 
 namespace wf {
-/// Read a WFROWS1 file into memory.
-std::string read_problem(const char* path);
 /// SHA-256 of bytes as lowercase hexadecimal.
 std::string sha256(std::string_view bytes);
 

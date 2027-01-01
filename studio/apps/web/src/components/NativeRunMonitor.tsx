@@ -5,14 +5,18 @@ import { newIdempotencyKey } from "../api/idempotency";
 import type { EngineAttemptReport, EngineEvent, EngineEvents } from "../api/schema";
 import { AttemptHistory, EngineProducts } from "../screens/Engine";
 import type { EngineOperation, EngineRun } from "../screens/engineHelpers";
-import { Badge, Button, ErrorNotice, Loading, Panel, useProject } from "../ui";
+import { Square } from "lucide-react";
+import { Badge, Disclosure, ErrorNotice, Loading, Panel, RuntimeVerificationDisclosure, useConfirm, useProject } from "../ui";
+import { LifecycleActionBar, type LifecycleAction } from "./LifecycleActionBar";
 import { ProgressBar } from "./ui/progress";
 import { extractLatestNativeProgress, formatSpan, isNativeTerminal, nativeStatusTone } from "./nativeMonitorHelpers";
+
+type NativeLifecycleAction = "stop" | "resume" | "verify";
 
 export function NativeRunMonitor({
   projectId,
   runId,
-  title = "C++ engine run",
+  title = "Engine run",
   actions,
 }: {
   projectId: string;
@@ -21,8 +25,9 @@ export function NativeRunMonitor({
   actions?: ReactNode;
 }) {
   const path = { project_id: projectId, run_id: runId };
-  const stopKey = useRef<{ attempt: string; key: string } | null>(null);
+  const actionKeys = useRef<Partial<Record<NativeLifecycleAction, { attempt: string; key: string }>>>({});
   const { role } = useProject();
+  const confirm = useConfirm();
   const canOperate = role === "operator" || role === "admin";
   const [eventCursor, setEventCursor] = useState(0);
   const [seenEvents, setSeenEvents] = useState<EngineEvent[]>([]);
@@ -89,20 +94,20 @@ export function NativeRunMonitor({
     }
   }, [events.data, eventCursor]);
 
-  const stop = useMutation({
-    mutationFn: () => {
+  const continueRun = useMutation({
+    mutationFn: (action: NativeLifecycleAction) => {
       if (!data) throw new Error("Run metadata is unavailable.");
-      if (stopKey.current?.attempt !== data.attempt_id) {
-        stopKey.current = { attempt: data.attempt_id, key: newIdempotencyKey() };
-      }
+      const existing = actionKeys.current[action];
+      const key = existing?.attempt === data.attempt_id ? existing.key : newIdempotencyKey();
+      actionKeys.current[action] = { attempt: data.attempt_id, key };
       return api<EngineRun>("continue_engine_run_v1_projects__project_id__engine_runs__run_id__post", {
         path,
-        headers: { "Idempotency-Key": stopKey.current.key },
-        body: { action: "stop", expected_attempt_id: data.attempt_id },
+        headers: { "Idempotency-Key": key },
+        body: action === "stop" ? { action: "stop", expected_attempt_id: data.attempt_id } : { action },
       });
     },
-    onSuccess: async () => {
-      stopKey.current = null;
+    onSuccess: async (_result, action) => {
+      delete actionKeys.current[action];
       await run.refetch();
     },
   });
@@ -116,12 +121,63 @@ export function NativeRunMonitor({
     canOperate &&
     Boolean(selectedOp?.resume) &&
     Boolean(data && ["QUEUED", "RUNNING"].includes(data.status) && !data.command.endsWith("verify"));
+  const canResume = canOperate && Boolean(data?.manifest_sha256 && selectedOp?.resume);
+  const canVerify = canResume && Boolean(selectedOp?.verify);
+
+  const lifecycleActions: LifecycleAction[] = [];
+  if (canStop) {
+    lifecycleActions.push({
+      id: "stop",
+      label: "Request stop",
+      variant: "subtle",
+      icon: <Square className="size-3.5" aria-hidden="true" />,
+      className:
+        "border border-red-500/70 bg-transparent text-red-400 hover:bg-red-500/10 dark:border-red-500/70 dark:bg-transparent dark:text-red-400 dark:hover:bg-red-500/10",
+      disabled: continueRun.isPending,
+      onSelect: () => {
+        void (async () => {
+          const ok = await confirm({
+            title: "Request stop for this job?",
+            description: `Send a stop signal to ${data?.command ?? "this job"} (${data?.status.toLowerCase() ?? "active"})? Active work will halt at the next safe checkpoint.`,
+            confirmLabel: "Request stop",
+            tone: "danger",
+          });
+          if (ok) continueRun.mutate("stop");
+        })();
+      },
+    });
+  }
+  if (canResume) {
+    lifecycleActions.push({
+      id: "resume",
+      label: "Resume",
+      variant: "primary",
+      disabled: continueRun.isPending,
+      onSelect: () => continueRun.mutate("resume"),
+    });
+  }
+  if (canVerify) {
+    lifecycleActions.push({
+      id: "verify",
+      label: "Verify",
+      variant: "subtle",
+      disabled: continueRun.isPending,
+      onSelect: () => continueRun.mutate("verify"),
+    });
+  }
 
   return (
     <Panel title={title} actions={actions}>
-      {run.isPending ? <Loading label="Loading native run status" /> : null}
+      {run.isPending ? <Loading label="Loading run status" /> : null}
       {run.error ? <ErrorNotice error={run.error} onRetry={() => void run.refetch()} /> : null}
-      {stop.error ? <ErrorNotice error={stop.error} onRetry={() => stop.mutate()} /> : null}
+      {continueRun.error ? (
+        <ErrorNotice
+          error={continueRun.error}
+          onRetry={() => {
+            if (continueRun.variables) continueRun.mutate(continueRun.variables);
+          }}
+        />
+      ) : null}
       {data ? (
         <div className="space-y-4">
           {report.error ? <ErrorNotice error={report.error} onRetry={() => void report.refetch()} /> : null}
@@ -138,18 +194,7 @@ export function NativeRunMonitor({
               {warningsCount > 0 ? <Badge tone="warn">{warningsCount} warnings</Badge> : null}
               {errorsCount > 0 ? <Badge tone="bad">{errorsCount} errors</Badge> : null}
             </div>
-            {canStop ? (
-              <Button size="sm" disabled={stop.isPending} onClick={() => stop.mutate()}>
-                Request stop
-              </Button>
-            ) : null}
-          </div>
-
-          <div className="space-y-1 break-all font-mono text-xs text-muted-foreground">
-            <p>Engine SHA-256 · {data.binary_sha256}</p>
-            {data.cuda_sha256 ? <p>CUDA field plugin SHA-256 · {data.cuda_sha256}</p> : null}
-            {data.surface_cuda_sha256 ? <p>GPU surface plugin SHA-256 · {data.surface_cuda_sha256}</p> : null}
-            {data.cudss_sha256 ? <p>cuDSS plugin SHA-256 · {data.cudss_sha256}</p> : null}
+            {lifecycleActions.length > 0 ? <LifecycleActionBar primaryActions={lifecycleActions} /> : null}
           </div>
 
           {progress ? (
@@ -190,13 +235,21 @@ export function NativeRunMonitor({
             </p>
           ) : null}
 
+          <RuntimeVerificationDisclosure
+            entries={[
+              { label: "Engine SHA-256", value: data.binary_sha256 },
+              { label: "CUDA field plugin SHA-256", value: data.cuda_sha256 },
+              { label: "GPU surface plugin SHA-256", value: data.surface_cuda_sha256 },
+              { label: "cuDSS plugin SHA-256", value: data.cudss_sha256 },
+            ]}
+          />
+
           {data.result ? (
-            <details className="text-xs">
-              <summary className="cursor-pointer py-1">Verified result JSON</summary>
-              <pre className="mt-2 max-h-64 overflow-auto rounded border p-3 font-mono text-xs">
+            <Disclosure summary="Verified result JSON" variant="subtle" className="text-xs">
+              <pre className="max-h-64 overflow-auto rounded border p-3 font-mono text-xs">
                 {JSON.stringify(data.result, null, 2)}
               </pre>
-            </details>
+            </Disclosure>
           ) : null}
 
           <EngineProducts key={`prod:${data.attempt_id}`} project={projectId} run={data} />

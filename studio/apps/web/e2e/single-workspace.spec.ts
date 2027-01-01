@@ -28,6 +28,7 @@ test("single user: Admin has no membership controls or membership requests", asy
     if (request.url().includes("/memberships")) membershipRequests.push(request.url());
   });
   await page.goto("/admin");
+  await page.getByRole("tab", { name: "Storage & Archives" }).click();
   await expect(page.getByRole("heading", { name: "Storage", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Project memberships" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Add member" })).toHaveCount(0);

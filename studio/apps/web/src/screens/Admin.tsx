@@ -602,8 +602,8 @@ export function AdminScreen() {
                         </span>
                       </div>
                       {root.path ? (
-                    <p className="mt-2 break-all font-mono text-xs leading-5 text-muted-foreground">{root.path}</p>
-                  ) : null}
+                        <p className="mt-2 break-all font-mono text-xs leading-5 text-muted-foreground">{root.path}</p>
+                      ) : null}
                     </div>
                   ))}
                 </div>

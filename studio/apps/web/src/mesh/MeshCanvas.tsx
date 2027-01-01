@@ -69,8 +69,6 @@ export function MeshCanvas({
   contextState.current = onContextStateChange;
   const modeRef = useRef(mode);
   modeRef.current = mode;
-  const textureRef = useRef(texture);
-  textureRef.current = texture;
 
   useEffect(() => {
     const element = canvas.current!;
@@ -97,7 +95,7 @@ export function MeshCanvas({
     let frame = 0,
       isLost = false,
       activeMode: ViewMode = modeRef.current,
-      bitmap: ImageBitmap | undefined = textureRef.current;
+      bitmap: ImageBitmap | undefined = undefined;
     let ax = 0.7,
       ay = 0.35,
       zoom = 1,
@@ -221,7 +219,7 @@ export function MeshCanvas({
       if (gl.getError() !== gl.NO_ERROR) {
         cleanup();
         report.current(new Error("Mesh exceeds available GPU resources; no faces were reduced."));
-        return;
+        return false;
       }
       image = gl.createTexture();
       if (!image) throw new Error("Mesh graphics initialization failed.");
@@ -235,10 +233,11 @@ export function MeshCanvas({
       } else {
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 0]));
       }
+      return true;
     };
 
     try {
-      initResources();
+      if (!initResources()) return;
       const draw = () => {
         frame = 0;
         if (isLost || gl.isContextLost() || !program || !vao || !uniforms) return;
@@ -348,7 +347,7 @@ export function MeshCanvas({
       const restored = () => {
         isLost = false;
         try {
-          initResources();
+          if (!initResources()) return;
           contextState.current?.("restored");
           schedule();
         } catch (error) {

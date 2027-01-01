@@ -6,9 +6,12 @@
 #include "wf/surface_audit.hpp"
 #include "wf/volume_source.hpp"
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -17,6 +20,7 @@
 #include <iostream>
 #include <limits>
 #include <map>
+#include <mutex>
 #include <stdexcept>
 #include <sys/stat.h>
 #include <thread>
@@ -1259,6 +1263,310 @@ void test(const Path& base) {
                       "On-disk cache exceeded opt.max_cache_bytes after deferred eviction scaling check");
                 check(large_us < 2000.0 && large_us < std::max(small_us * 8.0, 1000.0),
                       "ZarrCache LRU eviction did not scale in O(1) (possible full directory scan under io_mu)");
+            }
+
+            // Unlocked disk probes, single-pass in_flight wakeups, and stat-verified shard index cache regression test:
+            {
+                using Clock = std::chrono::steady_clock;
+                constexpr std::size_t N_CHUNKS = 2048;
+                constexpr std::size_t CHUNK_BYTES = 8;
+
+                const std::string unl_meta =
+                    R"({"zarr_format":3,"node_type":"array","shape":[2,2,4096],"data_type":"uint8",)"
+                    R"("chunk_grid":{"name":"regular","configuration":{"chunk_shape":[2,2,2]}},)"
+                    R"("chunk_key_encoding":{"name":"default","configuration":{"separator":"/"}},)"
+                    R"("codecs":[{"name":"bytes","configuration":{"endian":"little"}}],"fill_value":0})";
+
+                auto chunk_val = [](std::size_t cx) -> unsigned char {
+                    return static_cast<unsigned char>((cx % 250) + 1);
+                };
+
+                // 1. Concurrent PinGuard readers must not stall behind a 2,048-chunk ensure_chunks scan.
+                {
+                    const std::string url =
+                        "https://huggingface.co/datasets/LimeGS/PHerc.1447-winding-field/resolve/main/test/unlock_scan.zarr";
+                    const Path cache_dir = base / "zarr_unlock_scan";
+                    const detail::StatusBatchTransport tr = [&](const std::vector<detail::FetchRequest>& reqs,
+                                                                const detail::StatusBatchSink& sink) {
+                        for (const auto& r : reqs) {
+                            if (r.key == "zarr.json") {
+                                sink(r.key, detail::FetchResponse{200, unl_meta});
+                            } else {
+                                const std::size_t cx = std::stoull(r.key.substr(6));
+                                sink(r.key, detail::FetchResponse{
+                                                200, std::string(CHUNK_BYTES, static_cast<char>(chunk_val(cx)))});
+                            }
+                        }
+                    };
+                    RemoteZarrOptions opt;
+                    opt.url = url;
+                    opt.cache_dir = cache_dir;
+                    opt.online = true;
+                    opt.max_cache_bytes = 64u << 20;
+                    {
+                        ZarrCache init_zc(opt, tr);
+                        const Path cdir = init_zc.local_root() / "c/0/0";
+                        fs::create_directories(cdir);
+                        for (std::size_t i = 0; i < N_CHUNKS; ++i) {
+                            write(cdir / std::to_string(i), std::string(CHUNK_BYTES, static_cast<char>(chunk_val(i))));
+                        }
+                    }
+                    ZarrCache zc(opt, tr);
+                    std::vector<Shape> all_2048;
+                    all_2048.reserve(N_CHUNKS);
+                    for (std::size_t i = 0; i < N_CHUNKS; ++i) all_2048.push_back({0, 0, i});
+
+                    constexpr int N_READERS = 8;
+                    std::atomic<bool> stop{false};
+                    std::atomic<bool> failed{false};
+                    std::vector<std::vector<double>> lats(N_READERS);
+                    std::vector<std::thread> readers;
+                    for (int t = 0; t < N_READERS; ++t) {
+                        lats[static_cast<std::size_t>(t)].reserve(4096);
+                        readers.emplace_back([&, t]() {
+                            try {
+                                const std::size_t cx = static_cast<std::size_t>(t);
+                                const unsigned char exp = chunk_val(cx);
+                                std::vector<unsigned char> buf(CHUNK_BYTES, 0);
+                                while (!stop.load(std::memory_order_relaxed)) {
+                                    const auto t0 = Clock::now();
+                                    zc.bytes({0, 0, cx * 2}, {2, 2, (cx + 1) * 2}, buf.data());
+                                    const auto t1 = Clock::now();
+                                    if (buf[0] != exp) {
+                                        failed.store(true);
+                                        return;
+                                    }
+                                    lats[static_cast<std::size_t>(t)].push_back(
+                                        std::chrono::duration<double, std::milli>(t1 - t0).count());
+                                }
+                            } catch (...) {
+                                failed.store(true);
+                            }
+                        });
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                    for (int it = 0; it < 15; ++it) {
+                        zc.ensure_chunks(all_2048);
+                    }
+                    stop.store(true, std::memory_order_relaxed);
+                    for (auto& th : readers) th.join();
+
+                    std::vector<double> all_lats;
+                    for (const auto& v : lats) all_lats.insert(all_lats.end(), v.begin(), v.end());
+                    check(!failed.load() && all_lats.size() >= 100,
+                          "Concurrent PinGuard readers failed or starved during 2,048-chunk ensure_chunks scan");
+                    std::sort(all_lats.begin(), all_lats.end());
+                    const double p95_ms = all_lats[static_cast<std::size_t>(
+                        0.95 * static_cast<double>(all_lats.size() - 1))];
+                    check(p95_ms < 5.0,
+                          "Concurrent PinGuard reader p95 latency exceeded 5 ms during 2,048-chunk ensure_chunks scan");
+                }
+
+                // 2. Sequential in_flight wakeups and overlapping AB/BA batches complete with exact dedup and no deadlock.
+                {
+                    const std::string url =
+                        "https://huggingface.co/datasets/LimeGS/PHerc.1447-winding-field/resolve/main/test/unlock_wake.zarr";
+                    const Path cache_dir = base / "zarr_unlock_wake";
+                    constexpr std::size_t N_INFLIGHT = 16;
+                    constexpr std::size_t N_CACHED = 512;
+
+                    std::mutex gate_mu;
+                    std::condition_variable gate_cv;
+                    std::size_t entered = 0;
+                    std::size_t release_up_to = 0;
+                    std::map<std::string, std::size_t> fetch_counts;
+
+                    const detail::StatusBatchTransport wake_tr = [&](const std::vector<detail::FetchRequest>& reqs,
+                                                                     const detail::StatusBatchSink& sink) {
+                        for (const auto& r : reqs) {
+                            if (r.key == "zarr.json") {
+                                sink(r.key, detail::FetchResponse{200, unl_meta});
+                                continue;
+                            }
+                            const std::size_t cx = std::stoull(r.key.substr(6));
+                            {
+                                std::unique_lock<std::mutex> lk(gate_mu);
+                                ++fetch_counts[r.key];
+                                if (cx < N_INFLIGHT) {
+                                    ++entered;
+                                    gate_cv.notify_all();
+                                    gate_cv.wait(lk, [&] { return release_up_to > cx; });
+                                }
+                            }
+                            sink(r.key, detail::FetchResponse{
+                                            200, std::string(CHUNK_BYTES, static_cast<char>(chunk_val(cx)))});
+                        }
+                    };
+
+                    RemoteZarrOptions opt;
+                    opt.url = url;
+                    opt.cache_dir = cache_dir;
+                    opt.online = true;
+                    ZarrCache zc(opt, wake_tr);
+                    const Path cdir = zc.local_root() / "c/0/0";
+                    fs::create_directories(cdir);
+                    for (std::size_t i = N_INFLIGHT; i < N_INFLIGHT + N_CACHED; ++i) {
+                        write(cdir / std::to_string(i), std::string(CHUNK_BYTES, static_cast<char>(chunk_val(i))));
+                    }
+
+                    // Launch 16 workers holding c/0/0/0..15 in_flight simultaneously.
+                    std::vector<std::thread> holders;
+                    for (std::size_t i = 0; i < N_INFLIGHT; ++i) {
+                        holders.emplace_back([&, i]() { zc.ensure_chunks({Shape{0, 0, i}}); });
+                    }
+                    {
+                        std::unique_lock<std::mutex> lk(gate_mu);
+                        gate_cv.wait(lk, [&] { return entered == N_INFLIGHT; });
+                    }
+
+                    // Start waiter requesting all 16 in_flight + 512 cached chunks.
+                    std::vector<Shape> waiter_coords;
+                    waiter_coords.reserve(N_INFLIGHT + N_CACHED);
+                    for (std::size_t i = 0; i < N_INFLIGHT + N_CACHED; ++i) waiter_coords.push_back({0, 0, i});
+                    std::thread waiter([&]() { zc.ensure_chunks(waiter_coords); });
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+
+                    // Release the 16 in_flight chunks sequentially one by one.
+                    for (std::size_t i = 1; i <= N_INFLIGHT; ++i) {
+                        {
+                            std::lock_guard<std::mutex> lk(gate_mu);
+                            release_up_to = i;
+                        }
+                        gate_cv.notify_all();
+                        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    }
+                    for (auto& th : holders) th.join();
+                    waiter.join();
+
+                    for (std::size_t i = 0; i < N_INFLIGHT; ++i) {
+                        const std::string k = "c/0/0/" + std::to_string(i);
+                        check(fetch_counts[k] == 1, "in_flight chunk was downloaded more than once");
+                    }
+                    const ZarrCacheStats st = zc.stats();
+                    check(st.chunks_downloaded == N_INFLIGHT && st.chunks_hit == N_INFLIGHT + N_CACHED,
+                          "in_flight wakeup stats mismatch");
+
+                    // Overlapping AB/BA batches on fresh missing keys must not deadlock and must dedup cleanly.
+                    std::vector<Shape> ab, ba;
+                    for (std::size_t i = 600; i < 616; ++i) ab.push_back({0, 0, i});
+                    for (std::size_t i = 616; i < 632; ++i) ab.push_back({0, 0, i});
+                    for (std::size_t i = 616; i < 632; ++i) ba.push_back({0, 0, i});
+                    for (std::size_t i = 600; i < 616; ++i) ba.push_back({0, 0, i});
+                    std::thread t_ab([&]() { zc.ensure_chunks(ab); });
+                    std::thread t_ba([&]() { zc.ensure_chunks(ba); });
+                    t_ab.join();
+                    t_ba.join();
+                    for (std::size_t i = 600; i < 632; ++i) {
+                        const std::string k = "c/0/0/" + std::to_string(i);
+                        check(fetch_counts[k] == 1, "AB/BA concurrent ensure_chunks duplicated download");
+                    }
+                }
+
+                // 3. Consecutive sharded batches reuse cached shard indices and reject truncated on-disk .shard_idx.
+                {
+                    constexpr std::size_t N_SHARDS = 4;
+                    constexpr std::size_t INNER_PER_SHARD = 4096; // 16x16x16
+                    constexpr std::size_t IDX_BYTES = INNER_PER_SHARD * 16u + 4u; // 65,540 B
+
+                    auto test_crc32c = [](const unsigned char* data, std::size_t n) -> std::uint32_t {
+                        std::array<std::uint32_t, 256> table{};
+                        for (std::uint32_t i = 0; i < 256; ++i) {
+                            std::uint32_t crc = i;
+                            for (int j = 0; j < 8; ++j) crc = (crc >> 1) ^ ((crc & 1u) ? 0x82f63b78u : 0u);
+                            table[i] = crc;
+                        }
+                        std::uint32_t crc = 0xffffffffu;
+                        for (std::size_t i = 0; i < n; ++i) crc = table[(crc ^ data[i]) & 255u] ^ (crc >> 8);
+                        return ~crc;
+                    };
+
+                    const std::string sh_meta =
+                        R"({"zarr_format":3,"node_type":"array","shape":[32,32,128],"data_type":"uint8",)"
+                        R"("chunk_grid":{"name":"regular","configuration":{"chunk_shape":[32,32,32]}},)"
+                        R"("chunk_key_encoding":{"name":"default","configuration":{"separator":"/"}},)"
+                        R"("codecs":[{"name":"sharding_indexed","configuration":{"chunk_shape":[2,2,2],)"
+                        R"("codecs":[{"name":"bytes"}],)"
+                        R"("index_codecs":[{"name":"bytes","configuration":{"endian":"little"}},{"name":"crc32c"}],)"
+                        R"("index_location":"end"}}],"fill_value":0})";
+
+                    std::string idx_buf(IDX_BYTES, '\0');
+                    for (std::size_t i = 0; i < INNER_PER_SHARD; ++i) {
+                        const std::uint64_t off = i * 8u;
+                        const std::uint64_t len = 8u;
+                        for (unsigned b = 0; b < 8; ++b) {
+                            idx_buf[i * 16u + b] = static_cast<char>((off >> (8u * b)) & 0xffu);
+                            idx_buf[i * 16u + 8u + b] = static_cast<char>((len >> (8u * b)) & 0xffu);
+                        }
+                    }
+                    const std::uint32_t crc = test_crc32c(
+                        reinterpret_cast<const unsigned char*>(idx_buf.data()), INNER_PER_SHARD * 16u);
+                    for (unsigned b = 0; b < 4; ++b) {
+                        idx_buf[INNER_PER_SHARD * 16u + b] = static_cast<char>((crc >> (8u * b)) & 0xffu);
+                    }
+
+                    std::atomic<std::size_t> idx_fetches{0};
+                    const std::string idx_range = "-" + std::to_string(IDX_BYTES);
+                    const detail::StatusBatchTransport sh_tr = [&](const std::vector<detail::FetchRequest>& reqs,
+                                                                   const detail::StatusBatchSink& sink) {
+                        for (const auto& r : reqs) {
+                            if (r.key == "zarr.json") {
+                                sink(r.key, detail::FetchResponse{200, sh_meta});
+                            } else if (r.range == idx_range) {
+                                idx_fetches.fetch_add(1, std::memory_order_relaxed);
+                                sink(r.key, detail::FetchResponse{206, idx_buf});
+                            } else {
+                                const auto last_slash = r.key.rfind('/');
+                                const std::size_t cx = std::stoull(r.key.substr(last_slash + 1));
+                                sink(r.key, detail::FetchResponse{
+                                                206, std::string(8, static_cast<char>((cx % 200) + 1))});
+                            }
+                        }
+                    };
+
+                    RemoteZarrOptions sh_opt;
+                    sh_opt.url = "https://huggingface.co/datasets/LimeGS/PHerc.1447-winding-field/resolve/main/test/sh_cache.zarr";
+                    sh_opt.cache_dir = base / "zarr_sh_idx_cache";
+                    sh_opt.online = true;
+                    ZarrCache sh_zc(sh_opt, sh_tr);
+
+                    // Concurrent first-touch on shard 0..3 from two threads deduplicates shard index fetches.
+                    std::thread sh_t1([&]() {
+                        std::vector<Shape> c;
+                        for (std::size_t s = 0; s < N_SHARDS; ++s) c.push_back({0, 0, s * 16});
+                        sh_zc.ensure_chunks(c);
+                    });
+                    std::thread sh_t2([&]() {
+                        std::vector<Shape> c;
+                        for (std::size_t s = 0; s < N_SHARDS; ++s) c.push_back({0, 0, s * 16 + 1});
+                        sh_zc.ensure_chunks(c);
+                    });
+                    sh_t1.join();
+                    sh_t2.join();
+                    check(idx_fetches.load() == N_SHARDS, "Concurrent sharded batches fetched duplicate shard indices");
+
+                    // 8 consecutive batches across the same 4 shards reuse cached shard indices without re-fetching.
+                    for (std::size_t b = 2; b < 10; ++b) {
+                        std::vector<Shape> c;
+                        for (std::size_t s = 0; s < N_SHARDS; ++s) c.push_back({0, 0, s * 16 + b});
+                        sh_zc.ensure_chunks(c);
+                    }
+                    check(idx_fetches.load() == N_SHARDS, "Consecutive sharded batches re-fetched cached shard indices");
+
+                    std::vector<unsigned char> vbuf(8, 0);
+                    sh_zc.bytes({0, 0, 18}, {2, 2, 20}, vbuf.data());
+                    check(vbuf[0] == static_cast<unsigned char>((9 % 200) + 1),
+                          "Sharded inner chunk payload mismatch after cached shard index reuse");
+
+                    // Truncating an on-disk .shard_idx must invalidate the in-memory stat-verified cache and fail.
+                    const Path idx0 = sh_zc.local_root() / ".shard_idx/c/0/0/0";
+                    fs::remove(sh_zc.local_root() / "c/0/0/0");
+                    write(idx0, idx_buf.substr(0, 7));
+                    reject([&] { sh_zc.ensure_chunks({Shape{0, 0, 0}}); });
+                    write(idx0, idx_buf);
+                    sh_zc.ensure_chunks({Shape{0, 0, 0}});
+                    sh_zc.bytes({0, 0, 0}, {2, 2, 2}, vbuf.data());
+                    check(vbuf[0] == 1, "Sharded chunk recovery after restoring .shard_idx failed");
+                }
             }
         }
     }

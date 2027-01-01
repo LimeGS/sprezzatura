@@ -1,10 +1,10 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Tabs } from "radix-ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { resumeUpload } from "../api/uploads";
 import { listResources } from "../api/resources";
-import { isNativeEngine, Link } from "../router";
+import { isNativeEngine, Link, replaceRoute, useSearchParam } from "../router";
 import { PUBLIC_SCANS, publicScanKey } from "../publicScans";
 import { componentKind } from "./screenHelpers";
 import type { ImportJob, Resource, ResourceDetail } from "../api/types";
@@ -111,7 +111,8 @@ export function ResourcesScreen() {
     queryFn: () => api<{ engine?: { queue: string } }>("capabilities_v1_capabilities_get"),
   });
 
-  const [selected, setSelected] = useState<string | null>(null);
+  const resourceParam = useSearchParam("resource");
+  const [selected, setSelected] = useState<string | null>(() => resourceParam);
   const [detailError, setDetailError] = useState<unknown>(null);
   const [verifyResult, setVerifyResult] = useState<Record<string, unknown> | null>(null);
   const [name, setName] = useState("");
@@ -204,9 +205,24 @@ export function ResourcesScreen() {
     enabled: Boolean(selected),
   });
   const registered = resources.data?.resources ?? [];
+  const targetedResource = resourceParam
+    ? (registered.find((item) => item.id === resourceParam) ??
+      (detail.data?.id === resourceParam ? detail.data : undefined))
+    : undefined;
+  useEffect(() => {
+    if (!resourceParam) return;
+    setSelected(resourceParam);
+    setVerifyResult(null);
+    setDetailError(null);
+  }, [resourceParam]);
+  useEffect(() => {
+    if (!targetedResource) return;
+    setKindFilter(componentKind(targetedResource));
+  }, [targetedResource?.id, targetedResource?.kind, targetedResource?.component_kind]);
   const query = search.trim().toLowerCase();
   const activeKind =
     kindFilter ||
+    (targetedResource ? componentKind(targetedResource) : undefined) ||
     ASSET_TABS.find(([value]) => registered.some((item) => componentKind(item) === value))?.[0] ||
     "fibres_afv";
   const visible = registered.filter(
@@ -642,6 +658,7 @@ export function ResourcesScreen() {
         setSelected(null);
         setDetailError(null);
         setVerifyResult(null);
+        if (resourceParam) replaceRoute("/resources");
       }}
     >
       <Panel
@@ -660,7 +677,8 @@ export function ResourcesScreen() {
       >
         <Tabs.List aria-label="Asset kinds" className="mb-4 flex flex-wrap gap-1 border-b border-border pb-3">
           {ASSET_TABS.filter(
-            ([value], index) => index < 5 || registered.some((item) => componentKind(item) === value),
+            ([value], index) =>
+              index < 5 || value === activeKind || registered.some((item) => componentKind(item) === value),
           ).map(([value, label]) => (
             <Tabs.Trigger
               key={value}
@@ -719,6 +737,9 @@ export function ResourcesScreen() {
                         setSelected(resource.id);
                         setVerifyResult(null);
                         setDetailError(null);
+                        if (resourceParam && resourceParam !== resource.id) {
+                          replaceRoute(`/resources?resource=${encodeURIComponent(resource.id)}`);
+                        }
                       }}
                       className={`cursor-pointer ${selected === resource.id ? "bg-secondary" : ""}`}
                     >
@@ -924,7 +945,14 @@ export function ResourcesScreen() {
             title="Resource detail"
             actions={
               <div className="flex gap-2">
-                <Button size="sm" variant="ghost" onClick={() => setSelected(null)}>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setSelected(null);
+                    if (resourceParam) replaceRoute("/resources");
+                  }}
+                >
                   Close
                 </Button>
                 {canOperate && detail.data?.latest_revision ? (

@@ -6,7 +6,7 @@ import hashlib
 import json
 import logging
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from sqlalchemy import func, select
@@ -37,7 +37,7 @@ INTERNAL_KEYS = {
 
 
 def _utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def register_worker(
@@ -327,7 +327,7 @@ def claim(session: Session, *, worker: Worker, config: Settings) -> dict | None:
     attempt.supervisor = {
         "child_log_offsets": child_log_offsets(Path(compiled.output_path or output)),
         "enqueued_at": (
-            run.updated_at.replace(tzinfo=timezone.utc) if run.updated_at.tzinfo is None else run.updated_at
+            run.updated_at.replace(tzinfo=UTC) if run.updated_at.tzinfo is None else run.updated_at
         ).timestamp(),
     }
     if scroll_plan:

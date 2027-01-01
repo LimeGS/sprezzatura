@@ -14,7 +14,7 @@ import sqlite3
 import tarfile
 import types
 import zipfile
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -1515,7 +1515,7 @@ def test_worker_service_registration_claim_reattach_complete_and_stale(client, p
         run1.state = "RUNNING"
         active_att.state = "RUNNING"
         active_att.fencing_token = "fence-123"
-        active_att.heartbeat_at = datetime.now(timezone.utc) - timedelta(seconds=cfg.run_stale_seconds + 60)
+        active_att.heartbeat_at = datetime.now(UTC) - timedelta(seconds=cfg.run_stale_seconds + 60)
         session.delete(closed_att)
         session.flush()
 

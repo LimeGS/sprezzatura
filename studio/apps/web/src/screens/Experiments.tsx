@@ -5,9 +5,11 @@ import type { Comparison, Experiment, ExperimentTrial, Recipe } from "../api/typ
 import {
   Badge,
   Button,
+  Disclosure,
   Empty,
   ErrorNotice,
   Field,
+  InlineNotice,
   Input,
   KeyValue,
   Loading,
@@ -219,7 +221,11 @@ export function ExperimentsScreen() {
                   <Snowflake aria-hidden="true" />
                   {create.isPending ? "Freezing…" : "Freeze experiment"}
                 </Button>
-                {localError ? <p className="text-sm text-rose-300">{localError}</p> : null}
+                {localError ? (
+                  <InlineNotice as="p" tone="error" className="text-sm text-rose-300">
+                    {localError}
+                  </InlineNotice>
+                ) : null}
                 {create.error ? <ErrorNotice error={create.error} /> : null}
               </form>
             ) : (
@@ -396,17 +402,14 @@ export function ExperimentsScreen() {
                   </form>
                 ) : null}
 
-                <details>
-                  <summary className="cursor-pointer text-sm font-medium text-stone-200">
-                    Base parameters and evaluation protocol (raw)
-                  </summary>
-                  <pre className="mt-4 max-h-64 overflow-auto rounded-lg border border-border bg-background p-4 font-mono text-sm text-muted-foreground">
+                <Disclosure summary="Base parameters and evaluation protocol (raw)" variant="bordered">
+                  <pre className="max-h-64 overflow-auto rounded-lg border border-border bg-background p-4 font-mono text-sm text-muted-foreground">
                     {pretty({
                       base_parameters: experiment.frozen_inputs.base_parameters,
                       evaluation: experiment.evaluation,
                     })}
                   </pre>
-                </details>
+                </Disclosure>
               </div>
             ) : null}
           </Panel>

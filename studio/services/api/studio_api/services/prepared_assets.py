@@ -3,7 +3,7 @@
 import hashlib
 import json
 import math
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from ..errors import ApiError
@@ -134,7 +134,7 @@ def process(session, job, config, *, correlation_id):
 
     if job.state == "COMPLETED":
         return session.get(Resource, job.resource_id)
-    job.updated_at = datetime.now(timezone.utc)
+    job.updated_at = datetime.now(UTC)
     request = job.request
     if not request.get("producer_run_id"):
         parameters = request.get("preparation_parameters", {})

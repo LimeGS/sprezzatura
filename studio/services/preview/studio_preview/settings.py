@@ -19,7 +19,7 @@ class PreviewSettings:
 
 def managed_roots() -> list[Path]:
     config = preview_settings()
-    names = ("managed-data", "workspaces", "published", "cache", "scratch", "runtime-registry")
+    names = ("managed-data", "workspaces", "published", "cache", "scratch", "runtime-registry", "incoming")
     return [config.data_root / name for name in names] + config.extra_roots
 
 

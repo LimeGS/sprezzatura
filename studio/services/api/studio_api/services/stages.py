@@ -51,7 +51,11 @@ def stage_parameter_names(operation_id: str) -> list[str]:
     parameters = get_adapter(operation_id).contract["parameters"]
     # The positional that receives the host run's output is never client-supplied.
     positional = {stages[operation_id] for stages in STAGE_OPERATIONS.values() if operation_id in stages}
-    return sorted(name for name in parameters if name not in STAGE_SERVER_OWNED | positional)
+    return sorted(
+        name
+        for name, spec in parameters.items()
+        if name not in STAGE_SERVER_OWNED | positional and spec.get("value_kind") != "path"
+    )
 
 
 def stage_parameter_schemas(host_operation_id: str) -> dict[str, dict]:

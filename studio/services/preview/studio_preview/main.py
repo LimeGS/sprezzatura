@@ -178,9 +178,44 @@ class ScienceCall(BaseModel):
 def _inside(path: Path) -> bool:
     try:
         resolved = path.resolve()
-    except OSError:
+    except (OSError, ValueError):
         return False
     return any(resolved == root.resolve() or resolved.is_relative_to(root.resolve()) for root in managed_roots())
+
+
+_SCIENCE_PATH_KEYS = {"path", "root", "run"}
+_SCIENCE_PATH_SUFFIXES = ("_path", "_dir", "_root")
+_REMOTE_SOURCE_PREFIXES = ("https://", "http://", "s3://")
+
+
+def _path_allowed(value: object) -> bool:
+    if not isinstance(value, str) or not value or "\x00" in value:
+        return False
+    return _inside(Path(value))
+
+
+def _validate_science_args(name: str, args: dict) -> JSONResponse | None:
+    if args.get("lasagna_python") is not None:
+        return _failure(403, "api", "SERVER_OWNED_PATH", "lasagna_python override is not allowed")
+    for key, value in args.items():
+        if value is None:
+            continue
+        if key in _SCIENCE_PATH_KEYS or key.endswith(_SCIENCE_PATH_SUFFIXES):
+            if not _path_allowed(value):
+                return _failure(403, "api", "PATH_OUTSIDE_ROOTS", f"science argument {key!r} is outside managed roots")
+        elif key == "paths" and isinstance(value, dict):
+            for entry_key, entry_val in value.items():
+                if not _path_allowed(entry_val):
+                    return _failure(
+                        403,
+                        "api",
+                        "PATH_OUTSIDE_ROOTS",
+                        f"science path {entry_key!r} is outside managed roots",
+                    )
+        elif key == "source" and isinstance(value, str) and not value.startswith(_REMOTE_SOURCE_PREFIXES):
+            if not _path_allowed(value):
+                return _failure(403, "api", "PATH_OUTSIDE_ROOTS", "science source path is outside managed roots")
+    return None
 
 
 @asynccontextmanager
@@ -275,6 +310,8 @@ def science(name: str, payload: ScienceCall, x_preview_token: Annotated[str | No
             status_code=429, content={"detail": "science service is busy"}, headers={"Retry-After": "1"}
         )
     try:
+        if denied := _validate_science_args(name, payload.args):
+            return denied
         result = function(**payload.args)
     except ScienceError as error:
         return _failure(error.status, "api", error.code, error.message)

@@ -98,7 +98,8 @@ def test_file_digest_respects_the_budget(tmp_path):
     assert error.value.code == "PAYLOAD_TOO_LARGE"
 
 
-def test_direct_zarr_preserves_dataset_and_global_calibration(tmp_path):
+def test_direct_zarr_preserves_dataset_and_global_calibration(tmp_path, monkeypatch):
+    monkeypatch.setenv("STUDIO_PREVIEW_ROOTS", str(tmp_path))
     (tmp_path / ".zarray").write_text(json.dumps({"zarr_format": 2, "shape": [2, 3, 4], "dtype": "|u1"}))
     (tmp_path / ".zattrs").write_text(
         json.dumps(
@@ -125,7 +126,8 @@ def test_direct_zarr_preserves_dataset_and_global_calibration(tmp_path):
     assert metadata["origin_zyx"] == [2, 4, 6]
 
 
-def test_zarr_dataset_cannot_escape_its_registered_directory(tmp_path):
+def test_zarr_dataset_cannot_escape_its_registered_directory(tmp_path, monkeypatch):
+    monkeypatch.setenv("STUDIO_PREVIEW_ROOTS", str(tmp_path))
     root = tmp_path / "root"
     root.mkdir()
     (root / ".zarray").write_text('{"shape":[2,2,2]}')

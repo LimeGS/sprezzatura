@@ -334,6 +334,71 @@ def test_unexpected_errors_keep_the_error_shape(client, monkeypatch):
     assert "/srv/secret" not in response.text
 
 
+def test_client_supplied_path_parameters_are_refused_across_operations(client, headers, project_id, monkeypatch):
+    from studio_science import probes
+
+    lasagna_calls: list[object] = []
+
+    def fail_lasagna(lasagna_python=None):
+        lasagna_calls.append(lasagna_python)
+        raise AssertionError("probe.lasagna must not be invoked when parameters include a path")
+
+    monkeypatch.setattr(probes, "lasagna", fail_lasagna)
+
+    cases = [
+        (
+            "ct.run.ct-only.classical.native",
+            {
+                "source": "/nonexistent/source-sentinel",
+                "lasagna_python": "/nonexistent/probe-sentinel",
+                "until": "field",
+            },
+        ),
+        (
+            "ct.run.ct-only.qual-v2.native",
+            {
+                "source": "/nonexistent/source-sentinel",
+                "lasagna_python": "/nonexistent/probe-sentinel",
+                "until": "field",
+            },
+        ),
+        ("ct.run.ct-only.classical.native", {"fibres": "/etc/passwd"}),
+        ("ct.run.ct-only.classical.native", {"lasagna_input": "/etc/passwd"}),
+        ("ct.run.ct-only.classical.native", {"flattening_config": "/etc/passwd"}),
+        ("export.sheets.native", {"source": "/etc/passwd"}),
+        ("export.sheets.native", {"flattening_config": "/etc/passwd"}),
+        ("export.sheets.native", {"field_path": "/etc/passwd"}),
+        ("export.sheets.native", {"mesh_bundle": "/etc/passwd"}),
+        ("prepared.mesh", {"config": "/etc/passwd"}),
+        ("prepared.mesh", {"field_path": "/etc/passwd"}),
+        ("prepared.mesh", {"mesh": "/etc/passwd"}),
+        ("prepared.mesh", {"then_flatten": True, "flatten_cli_config": "/etc/passwd"}),
+    ]
+    for recipe_id, parameters in cases:
+        response = client.post(
+            f"/v1/projects/{project_id}/plans",
+            headers=headers,
+            json={"recipe_id": recipe_id, "parameters": parameters, "input_revisions": {}},
+        )
+        assert response.status_code == 422, (recipe_id, parameters, response.text)
+        assert response.json()["error"]["code"] == "SERVER_OWNED_PATH", (recipe_id, parameters, response.text)
+    assert lasagna_calls == []
+
+
+def test_stage_parameter_names_excludes_all_path_parameters():
+    from studio_adapters.registry import get_adapter
+    from studio_api.services.stages import stage_parameter_names
+    from studio_contracts.snapshot import load_contract
+
+    for operation_id in load_contract().operations:
+        adapter = get_adapter(operation_id)
+        path_params = {
+            name for name, spec in adapter.contract["parameters"].items() if spec.get("value_kind") == "path"
+        }
+        allowed = set(stage_parameter_names(operation_id))
+        assert not (allowed & path_params), (operation_id, sorted(allowed & path_params))
+
+
 def _write_zarr_level(level_dir: Path, *, shape: list[int], chunks: list[int], dtype: str) -> None:
     level_dir.mkdir(parents=True, exist_ok=True)
     (level_dir / ".zarray").write_text(

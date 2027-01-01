@@ -2292,7 +2292,7 @@ paused. The PHerc0139 replay had zero maximum XYZ deviation. Physical
 review remains unassessed. The isolated PostgreSQL upgrade and rollback
 rehearsal passed with synthetic data.
 
-The P0 branch starts at `c4335f5`. The [private CPU pilot](native-studio.md#private-linux-cpu-pilot)
+The P0 branch starts at `c4335f5`. The [isolated CPU pilot](native-studio.md#isolated-linux-cpu-pilot)
 requires a trusted HTTPS origin, two OIDC identities, a private project and
 a verified backup from the running deployment. These inputs were unavailable.
 Keep private access closed. The private matrix has 240 operation checks and

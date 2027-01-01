@@ -1,16 +1,59 @@
-# Reconstruct a papyrus sheet
+# Sprezzatura
 
-Sprezzatura maps a curved surface inside a computed tomography (CT) scan to a flat image.
-Use the coordinates of each mapped pixel to find it again in the original volume.
+**Sprezzatura** is the native C++20 and CUDA successor to `winding-field` and `winding-field-cli`.
+It unwraps rolled papyrus scrolls from 3D computed tomography (CT) scans into flat, readable `TIFXYZ` sheets.
+It solves one continuous 3D **winding field** `W(x, y, z)` across the volume, then extracts many sheets from that field.
+Use it as a standalone alternative to parametric spiral fitting, or export crossings directly to `villa`.
 
 <div class="start-links" markdown="1">
 
-[Run the CPU demo](tutorials/quick-start.md)
+[Explore the 9-stage pipeline](pipeline/README.md)
+[Optimized GPU `reconstruct`](guides/field/native-reconstruct.md)
+[Full-scroll CUDA solver](guides/field/native-whole-scroll-cuda.md)
 [Use Studio](operator/studio.md)
-[Run a notebook](notebooks/README.md)
-[Diagnose a problem](troubleshooting/README.md)
 
 </div>
+
+## How the full pipeline works
+
+Start from raw CT (`NPY`, Zarr v2, or cached Zarr v3), or import existing AFV traces, prediction maps, or saved fields.
+One C++20 binary (with optional CUDA) runs the full sequence and records SHA-256 resumable receipts at each step.
+
+| Stage | What happens | Main tool / output |
+| --- | --- | --- |
+| [01 · Calibrate](pipeline/calibration.md) | Set voxel spacing, frame, origin, and axis order (`XYZ` physical, `ZYX` array). | Validated crop or Zarr stream |
+| [02 · Predict & trace](pipeline/predictions.md) | Run native **WSM v3** surface orientation and **Qual V2** or ridge fibre tracing on GPU/CPU. | Orientation windows and `SPZFIBR1` / `SPZPAIR1` pairs |
+| [03 · Prepare](pipeline/preparation.md) | Register observations onto one grid with confidence weights and robust sync guards. | Disk-backed observation grid or compact `SPZOBS1` slabs |
+| [04 · Solve the field](pipeline/field.md) | Solve one global 3D scalar winding field `W(x, y, z)` with overlapping tiles or 2-level Schwarz sweeps. | Verified `field.npy` and support mask |
+| [05 · Extract sheets](pipeline/extraction.md) | Extract single levels, open turns, or stitched multi-turn surfaces using dual Surface Nets and bounded CT/fibre sheet locking. | Manifold 3D mesh (`mesh.obj`) |
+| [06 · Flatten](pipeline/flattening.md) | Unfold tight folds and hairpins with **`turn-slim`** (recommended), `fibre-slim`, `cuda-slim`, LSCM, or cylindrical spiral projection. | Locally injective UV chart |
+| [07 · Render & export](pipeline/rendering.md) | Sample CT offsets on both sides of the sheet and export coordinates, masks, and layers. | `TIFXYZ` (ready for VC3D or `sprezzatura-ink`), Deep Zoom, UVW |
+| [08 · Verify](pipeline/verification.md) | Measure numerical residual, stretch, jump error, and turn spacing. | `verify-tifxyz`, `audit-surface`, `spiral-quality` |
+| [09 · Physical review](pipeline/review.md) | Inspect each candidate sheet directly on the original CT scan. | `physical_review` (automated runs leave this `"unassessed"`) |
+
+- **One-command GPU slice workflow:** Use [`sprezzatura reconstruct`](guides/field/native-reconstruct.md) with `--solver-device cuda:0 --flatten turn-slim --sheet-lock --pixel-lock --surface-cuda ... --surface-precision mixed --tiff-compression-level 1 --no-write-npy`.
+- **Full 21 cm scroll workflow:** Use [`scroll whole-solve`](guides/field/native-whole-scroll-cuda.md) (`SPZOBS1` 12 B/voxel, multi-GPU 2-level Schwarz, `--delete-raw-npz`) and `scroll whole-extract`.
+- **Interop with `villa`:** Call [`export-spiral-crossings`](guides/surfaces/native-crossings.md) to supply dense `winding_inference_crossings` v1 rays, AFV curves, or Lasagna OME-Zarr to a spiral fitter.
+
+## Spiral fit vs. Sprezzatura
+
+| Dimension | Parametric spiral fit (`villa`) | Sprezzatura winding-field pipeline |
+| --- | --- | --- |
+| **Core model** | Fits a cylindrical spiral surface to sparse patches and tracks. | Solves a dense 3D scalar winding field `W(x, y, z)` first. |
+| **Tight folds and hairpins** | Overhangs and compressed layers can crowd or slip across turns. | Dual Surface Nets and `turn-slim` unfold S-folds in 3D without cylindrical overhang projection. |
+| **Re-extraction cost** | New targets often require a new fit. | Extract many levels or turns from one solved field. |
+| **CT and fibre locking** | Depends on upstream tracks and patch anchors. | Locks vertices and pixels to CT peaks and H/V fibres (`recto` / `verso` / `mid`). |
+| **Runtime** | Python and VC3D toolchain. | Single native C++20 binary with optional CUDA, SDK, Studio Web UI, and MCP server. |
+
+## Measured speed highlights
+
+| Stage | Speedup / throughput | Scope |
+| --- | --- | --- |
+| **WSM v3 inference** | **5.14× faster** (`1.06` → `5.45` win/s, ~3.01 h PHerc1447 ETA) | 192³, RTX 5090 BF16 vs. initial native FP32 |
+| **Fibre inference + trace** | **39.62 win/s** (`25 ms`/win, ~1.94 h PHerc1447 ETA) | 128³, RTX 5090 |
+| **3D field solve** | **35.6× faster** (`1,995.2 s` CPU → `56.0 s` CUDA wall) | 331.6M nodes, Paris4, RTX 4090 |
+| **CUDA SLIM solve** | **23–42× faster** (`0.18–0.89 s` vs. `7.46–20.39 s` Flatboi) | 18,432 faces FP64, L4 (`0.000025 µm` parity, 0 flips) |
+| **PHerc1447 turn extract** | **9.54 min/turn**, `39.55 GB` peak RAM (down from `95.3 GB`) | 210 mm `turn_-0081`, sparse `FieldBrickSampler` |
 
 ## Where are you starting?
 

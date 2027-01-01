@@ -31,7 +31,7 @@ done
     cd "$tmp"
     mkdir docs records
     printf 'old_path,new_path,phase\r\nold,"a, b",1\r\n' > records/path-moves.csv
-    printf '[moved](../../old#here)\n' > records/status-history.md
+    printf '[moved](../old#here)\n' > records/status-history.md
     touch 'a, b'
     cat > docs/README.md <<'EOF'
 [file](../a%2C%20b?raw=1#frag "title") ![img](<../a, b>)

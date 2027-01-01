@@ -1,9 +1,28 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { api } from "../api/client";
+import { api, type DownloadStage } from "../api/client";
 import type { Run } from "../api/types";
 import type { MeshModel } from "../mesh/geometry";
+import { formatBytes } from "../ui";
 
 export const VIEWER_QUERY_STALE_TIME_MS = 60_000;
+
+export function progressPercent(loaded: number, total: number | null): number | null {
+  if (total === null || !Number.isFinite(total) || total <= 0) return null;
+  return Math.max(0, Math.min(100, Math.round((loaded / total) * 100)));
+}
+
+export function formatTransferReadout(loaded: number, total: number | null): string {
+  if (total !== null && Number.isFinite(total) && total > 0) {
+    return `${formatBytes(loaded)} / ${formatBytes(total)}`;
+  }
+  return loaded > 0 ? formatBytes(loaded) : "";
+}
+
+export function formatDownloadBusyLabel(stage: DownloadStage): string {
+  if (stage.phase === "verifying") return "Verifying checksum…";
+  const readout = formatTransferReadout(stage.loaded, stage.total);
+  return readout ? `Downloading (${readout})…` : "Downloading…";
+}
 
 export interface CursorPage<T> {
   items: T[];

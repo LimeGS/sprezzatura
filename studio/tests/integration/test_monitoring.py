@@ -3,7 +3,7 @@
 import json
 import os
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from studio_api.db import SessionLocal
@@ -58,7 +58,7 @@ def test_current_phase_does_not_relabel_retained_field_checkpoint(client, header
     path = output / "field/CHECKPOINT.json"
     path.write_text(json.dumps(dict(shape=[8, 8, 8], chunk=4, progress={"next_block": 7})))
     os.utime(path, (100, 100))
-    now = datetime.now(timezone.utc).timestamp()
+    now = datetime.now(UTC).timestamp()
     p = Path(assignment["workspace"]) / "progress" / f"{assignment['attempt_id']}.json"
     p.parent.mkdir(parents=True)
     p.write_text(
@@ -91,9 +91,9 @@ def test_attempt_sidecar_exposes_replay_without_claiming_new_work(client, header
     root = Path(assignment["workspace"])
     path = root / "progress" / f"{assignment['attempt_id']}.json"
     path.parent.mkdir(parents=True)
-    now = datetime.now(timezone.utc).timestamp()
+    now = datetime.now(UTC).timestamp()
     with SessionLocal() as session:
-        session.get(Attempt, assignment["attempt_id"]).created_at = datetime.fromtimestamp(now - 30, timezone.utc)
+        session.get(Attempt, assignment["attempt_id"]).created_at = datetime.fromtimestamp(now - 30, UTC)
         session.commit()
     payload = dict(
         schema="runtime-progress-v1",
@@ -140,7 +140,7 @@ def test_sidecar_rejects_bad_cursors_and_no_metadata_still_gets_quiet_warning(cl
     assignment = claim(client, worker)
     with SessionLocal() as session:
         a = session.get(Attempt, assignment["attempt_id"])
-        a.started_at = datetime.now(timezone.utc) - timedelta(minutes=10)
+        a.started_at = datetime.now(UTC) - timedelta(minutes=10)
         session.commit()
     data = monitor(client, headers, project_id, run["id"])
     assert any("progress" in w.lower() for w in data["warnings"])
@@ -427,7 +427,7 @@ def test_reused_stages_are_not_reported_as_a_new_import(client, headers, project
 def test_attempt_scope_timing_and_stale_heartbeat(client, headers, project_id, worker):
     run, _ = make_run(client, headers, project_id)
     assignment = claim(client, worker)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     with SessionLocal() as db:
         attempt = db.get(Attempt, assignment["attempt_id"])
         attempt.started_at = now - timedelta(seconds=120)
@@ -459,7 +459,7 @@ def test_terminal_and_previous_attempt_do_not_show_running_stage(client, headers
     with SessionLocal() as db:
         attempt = db.get(Attempt, assignment["attempt_id"])
         attempt.state = "EXITED"
-        attempt.ended_at = datetime.now(timezone.utc)
+        attempt.ended_at = datetime.now(UTC)
         db.get(Run, run["id"]).state = "FAILED"
         db.commit()
     assert monitor(client, headers, project_id, run["id"])["stages"][0]["state"] == "interrupted"
@@ -516,7 +516,7 @@ def test_old_attempt_cannot_inherit_latest_resume_metadata(client, headers, proj
     with SessionLocal() as db:
         old = db.get(Attempt, assignment["attempt_id"])
         old.state = "EXITED"
-        old.ended_at = datetime.now(timezone.utc) - timedelta(hours=1)
+        old.ended_at = datetime.now(UTC) - timedelta(hours=1)
         new = Attempt(run_id=run["id"], attempt_no=2, state="RUNNING", action="resume", compiled=old.compiled)
         db.add(new)
         db.get(Run, run["id"]).state = "RUNNING"
@@ -692,7 +692,7 @@ def test_failed_stage_timing_original_path_and_actual_surface_status(client, hea
 def test_retry_queue_time_does_not_include_previous_execution(client, headers, project_id, worker):
     run, _ = make_run(client, headers, project_id)
     assignment = claim(client, worker)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     with SessionLocal() as db:
         attempt = db.get(Attempt, assignment["attempt_id"])
         attempt.attempt_no = 2
@@ -707,7 +707,7 @@ def test_retry_queue_time_does_not_include_previous_execution(client, headers, p
 
 def test_cancelled_run_timing_freezes_and_classical_does_not_claim_lasagna(client, headers, project_id):
     run, _ = make_run(client, headers, project_id)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     with SessionLocal() as db:
         model = db.get(Run, run["id"])
         model.state = "CANCELLED"

@@ -8,7 +8,7 @@ shopt -s globstar nullglob dotglob
 
 fail() { echo "$*" >&2; exit 1; }
 
-unexpected=$(git ls-files '*.py' | grep -Ev '^(python/sprezzatura|studio)/' || :)
+unexpected=$(git ls-files '*.py' | grep -Ev '^(python/sprezzatura|studio|benchmarks/turn_slim)/' || :)
 [[ -z $unexpected ]] || fail "tracked Python outside SDK and Studio: $unexpected"
 
 bash tools/repo/check.sh commands | jq -er '

@@ -421,17 +421,11 @@ def sample_zarr(
     """
     import numpy as np
 
-    from sprezzatura._volume import Volume
+    from sprezzatura._volume import Volume, _validate_remote_url
 
     url = urlsplit(str(source))
-    if url.scheme and (
-        url.scheme not in ("http", "https", "s3")
-        or not url.hostname
-        or url.username is not None
-        or url.query
-        or url.fragment
-    ):
-        raise ValueError("expected a public CT source without credentials or query")
+    if url.scheme:
+        _validate_remote_url(str(source))
     if "support" in metadata:
         raise ValueError("external support requires the NPY path")
     library = Path(library).resolve(strict=True)

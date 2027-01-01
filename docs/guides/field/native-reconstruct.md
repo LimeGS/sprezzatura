@@ -38,6 +38,11 @@ sprezzatura reconstruct \
   --guards safe --audit --output slice_run
 ```
 
+If you omit `--levels` and `--level-range`, Stage 5 extracts the default rounded
+median turn to `products/tifxyz` and `--audit` runs `spiral-quality` on that
+turn. Pass `--levels` or `--level-range` to extract multiple turns into
+`products/sheet-XXXX/tifxyz` and audit every extracted turn.
+
 If you need stitched multi-turn cylindrical projection (`--stitch`), omit
 `--flatten turn-slim`, `--no-write-npy`, and `--pixel-lock` (use
 `--spiral --turns 5 --stitch` — note `--stitch` runs the legacy cylindrical
@@ -64,7 +69,7 @@ or `--audit`) to continue from the verified field solve in `crop_run/solve/`.
 
 ## Guard preset (`--guards safe`)
 
-The default is `--guards off`. The winding and field preparation rows apply only to the WSM route. Setting `--guards safe` applies these defaults
+The default is `--guards off`. The winding and field preparation rows apply only to the WSM route. On the WSM route, `winding_cuts` is always enabled (`true`) for fibre pairs and AFV fibres regardless of `--guards`. Setting `--guards safe` applies these defaults
 unless you override them with explicit flags:
 
 | Stage | Setting | Value under `--guards safe` |
@@ -73,12 +78,12 @@ unless you override them with explicit flags:
 | Field preparation | `winding_confidence_weights` | `true` |
 | Field preparation | `winding_robust_sync` | `true` |
 | Field preparation | `unobserved_weight` | `1e-4` |
-| Fibre pairs (with WSM) | `winding_cuts`, `path_cuts` | `true` |
+| Fibre pairs (with WSM) | `path_cuts` (`winding_cuts` is always `true` with WSM) | `true` |
 | Global sweeps | `solver.robust_delta` | `0.25` |
 | Global sweeps | `solver.min_normal_rate` | `0.1` |
-| Surface extraction | `surface.jump_guard_turns` | `0.5` |
-| Surface extraction | `surface.min_target_cosine` | `0.5` |
-| Render clearance | `surface.max_sheet_fraction` | `0.45` |
+| Surface extraction | `jump_guard_turns` (`surface.jump_guard_turns` on legacy route) | `0.5` |
+| Surface extraction (legacy non-`extract-sheet` route only) | `surface.min_target_cosine` | `0.5` |
+| Render clearance (legacy non-`extract-sheet` route only) | `surface.max_sheet_fraction` | `0.45` |
 
 With `--sheet-lock`, the guide can retain nodes that fail the jump or orientation test.
 This applies even with `--guards safe`. Examine the [mask and the surface](../../pipeline/extraction.md#procedure) together.
@@ -105,13 +110,17 @@ This applies even with `--guards safe`. Examine the [mask and the surface](../..
   the threshold are skipped as air during WSM inference. Pass a negative value
   (for example `--wsm-air-max -1`) to disable air skipping.
 - `--spiral` invokes `calibrate-spiral` automatically when `--umbilicus` or
-  `--handedness` is omitted, and uses `sheets` with optional `--stitch` for
-  consecutive integer turns (setting `flattening: "spiral"` and omitting
-  `pitch_um`).
+  `--handedness` is omitted. On the legacy cylindrical spiral route (when
+  `--flatten` and `extract-sheet` flags are omitted), it uses `sheets` with
+  optional `--stitch` for consecutive integer turns (setting
+  `flattening: "spiral"` and omitting `pitch_um`).
 - For `--stitch`, use `--spiral` and at least two consecutive integer turns.
   The parser accepts `--stitch` with two ordinary levels. The sheet reader rejects that combination.
-- With `--spiral`, omit `--flatten`. Spiral projection replaces `lscm` or `slim`.
-  The command rejects `cuda-slim`, `fibre-slim`, `--pitch-um` and `--level` on this route.
+- For legacy cylindrical spiral runs, omit `--flatten` (spiral projection replaces
+  `lscm` or `slim`). For `extract-sheet` spiral modes, pass `--flatten turn-slim`
+  or `--flatten isospiral`; both require `--spiral` or `--umbilicus` with
+  `--handedness`. On any `--spiral` route, the command rejects `cuda-slim`,
+  `fibre-slim`, `--pitch-um`, and `--level`.
 - `--sheet-lock` enables opt-in Surface Nets extraction (`unmasked_guide: true`)
   and bounded CT sheet locking. Combine with `--flatten fibre-slim` for
   right-handed fibre-aligned flattening on non-spiral runs. See
@@ -155,3 +164,7 @@ commands.reconstruct(
     output="slice_run",
 )
 ```
+
+As with the CLI example, `audit=True` audits the default single rounded median turn
+in `products/tifxyz`, or every turn in `products/sheet-XXXX/tifxyz` when `levels`
+or `level_range` is provided.

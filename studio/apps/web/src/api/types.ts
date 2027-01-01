@@ -610,7 +610,7 @@ export interface AuditEvent {
 export interface StorageRoot {
   id: string;
   name: string;
-  path: string;
+  path?: string;
   kind: string;
   managed: boolean;
   read_only: boolean;
@@ -641,7 +641,7 @@ export interface Pin {
 export interface RetentionCandidate {
   kind: string;
   run_id?: string;
-  path: string;
+  path?: string;
   bytes: number;
   reason: string;
   state?: string;
@@ -665,7 +665,7 @@ export interface RetentionApply {
 
 export interface Archive {
   id: string;
-  path: string;
+  path?: string;
   sha256: string;
   bytes: number;
   created_at: string;

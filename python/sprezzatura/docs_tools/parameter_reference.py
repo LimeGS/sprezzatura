@@ -179,10 +179,24 @@ def validate_names(data: dict[str, Any]) -> None:
             "surface-precision",
         }:
             raise ValueError(f"Missing reconstruction controls on {command}")
+        inline_extra = {
+            "cudss",
+            "extractor",
+            "local-maxiter",
+            "local-rtol",
+            "robust-delta",
+            "sheet-lock",
+            "slab-cells",
+            "spill-rows",
+            "surface-cuda",
+            "surface-precision",
+            "tiff-compression-level",
+        }
+        expected_inline = INLINE.keys() - inline_extra if command in PREPARED else INLINE.keys()
         if (
             "config" in opts
             and "source" in opts
-            and not INLINE.keys() <= opts - {"config", "output", "iterations", "until"}
+            and opts - {"config", "output", "iterations", "until"} != expected_inline
         ):
             raise ValueError(f"Unexpected inline controls on {command}")
         if command == "wfrows" and (

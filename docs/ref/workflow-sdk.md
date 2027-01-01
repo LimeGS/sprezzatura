@@ -499,8 +499,22 @@ sz_free_v1(result);
 sz_free_v1(error);
 ```
 
-The map overload accepts `"true"` for the flags `once` and `online`.
-For other flags, supply a vector of command words without a value after the flag.
+`sz_abi_version_v1` returns `SZ_ABI_VERSION`.
+For persistent Zarr sessions, `sz_zarr_open_v1` opens an opaque `sz_zarr_session_t` handle for a local directory or an HTTPS Vesuvius S3 or HuggingFace URL.
+Pass `cache_dir` for remote URLs, `format` (`"auto"`, `"v2"` or `"v3"`), `online` (nonzero for libcurl streaming, `0` for offline) and optional `metadata_sha256`.
+When `online` is nonzero without `WF_CURL`, `sz_zarr_open_v1` returns `SZ_UNSUPPORTED` (`-7`).
+
+- `sz_zarr_info_v1` returns JSON with provenance, geometry, cache counts and touched `chunks_sha256` pins.
+- `sz_zarr_crop_f64_v1` decodes a half-open ZYX crop into a C-order `double` buffer. It pins remote chunks once by SHA-256 and decodes sparse HTTP 404 chunks as the fill value.
+- `sz_zarr_verify_v1` checks metadata and all touched chunk SHA-256 pins again.
+- `sz_zarr_close_v1` closes the session handle and ignores `NULL`.
+
+`sz_zarr_info_v1`, `sz_zarr_crop_f64_v1` and `sz_zarr_verify_v1` are thread-safe on the same open session.
+These functions also return `SZ_NOT_FOUND` (`-5`) for missing Zarr objects or chunks, `SZ_TAMPERED` (`-6`) for SHA-256 mismatches and `SZ_UNSUPPORTED` (`-7`) when `online` lacks `WF_CURL`.
+Release every returned `out_json` and `out_error` string with `sz_free_v1`.
+
+The map overload accepts `"true"` for these 13 valueless flags: `online`, `once`, `spiral`, `stitch`, `spill-rows`, `audit`, `sheet-lock`, `keep`, `json`, `heartbeats`, `no-write-npy`, `pixel-lock` and `turn-metric-strict`.
+For any other valueless flag, supply a vector of command words without a value after the flag.
 
 ```cpp
 #include <sprezzatura/sdk.hpp>
@@ -559,3 +573,17 @@ The package also has these bindings for the host C functions.
 - `field.cuda_identity` calls `wf_cuda_get_identity_v1`.
 - `field.solve_field(..., cells=FieldCells(...))` solves with `wf_field_solve_cells_v1` or its FP32 variant on CUDA.
 - `field.error_text` expands a 256-byte error buffer with `wf_last_error_v1`.
+
+The `sprezzatura.surface_cuda` module wraps the optional CUDA surface C ABI in [surface_cuda.h](../../engine/include/wf/surface_cuda.h).
+Set `WF_SURFACE_CUDA_LIBRARY` or pass `library=` to load `libwf_surface_cuda.so`.
+`SurfacePrecision` selects `"auto"`, `"fp64"` or `"mixed"` precision.
+
+- `surface_cuda.surface_cuda_library_path` resolves `libwf_surface_cuda.so` from `library=` or `WF_SURFACE_CUDA_LIBRARY`.
+- `surface_cuda.surface_cuda_info` queries device capabilities, cuDSS availability and recommended precision via `wf_surface_cuda_info`.
+- `surface_cuda.surface_nets_cuda` extracts an isosurface with `wf_cuda_surface_nets_v1` and releases host buffers with `wf_surface_cuda_free`.
+- `surface_cuda.sheet_lock_cuda` runs GPU CT and probability sheet locking with `wf_cuda_sheet_lock_v1`.
+- `surface_cuda.rasterize_cuda` rasterizes a UV mesh onto a regular grid with `wf_cuda_rasterize_v1`.
+- `surface_cuda.overlap_check_cuda` checks UV triangles for overlap with `wf_cuda_overlap_check_v1`.
+- `surface_cuda.lscm_cuda` runs pinned LSCM parameterization with `wf_cuda_lscm_v1`.
+- `surface_cuda.fibre_slim_cuda` runs fibre-aligned SLIM refinement with `wf_cuda_fibre_slim_v1`.
+- `surface_cuda.slim_v2_cuda` runs symmetric Dirichlet SLIM v2 refinement with `wf_cuda_slim_v2`.

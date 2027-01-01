@@ -10,3 +10,6 @@ A declaration can describe an internal implementation detail even when its name 
 Use the [SDK contracts](../specs/sdk.md) for supported behavior and compatibility.
 Class pages list declared methods and annotated fields. Consult the source for inherited members,
 generated constructors and decorators. The command pages use the [same catalogue](commands.md) as the CLI.
+
+For optional GPU surface bindings, see `sprezzatura.surface_cuda` in the [workflow SDK](workflow-sdk.md#python) and [surface_cuda.h](../../engine/include/wf/surface_cuda.h).
+Set `WF_SURFACE_CUDA_LIBRARY` or pass `library=` to load `libwf_surface_cuda.so`.

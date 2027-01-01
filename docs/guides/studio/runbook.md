@@ -1,6 +1,7 @@
 # Run Studio with a native worker
 
-**Private local evaluation only.** Read the [architecture](architecture.md).
+**Private local evaluation only.** Read the [architecture](architecture.md) and
+[Studio environment variables](../../../studio/docs/ENVIRONMENT.md).
 Use a disposable workspace. Keep services on loopback. Select one startup
 method per workspace. Do not share a queue between two consumers.
 

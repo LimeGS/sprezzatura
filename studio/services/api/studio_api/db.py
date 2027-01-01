@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime, timezone
-from typing import Iterator
+from datetime import UTC, datetime
 
 from sqlalchemy import JSON, create_engine, event
 from sqlalchemy.engine import Engine
@@ -18,7 +18,7 @@ def ensure_utc(value: datetime | None) -> datetime | None:
     """SQLite drops tzinfo; every stored timestamp is UTC by contract."""
     if value is None:
         return None
-    return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
 class Base(DeclarativeBase):

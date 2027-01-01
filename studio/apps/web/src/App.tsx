@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { EngineScreen } from "./screens/Engine";
 import { NativeRunsScreen } from "./screens/NativeRuns";
-import { ProjectProvider, Shell, Empty, ErrorNotice, useStudioView, useProject } from "./ui";
+import { ConfirmDialogProvider, ProjectProvider, Shell, Empty, ErrorNotice, useStudioView, useProject } from "./ui";
 import { isNativeEngine, matchRoute, NATIVE_REDIRECT_SCREENS, replaceRoute, useLocation } from "./router";
 import { SimpleScreen } from "./screens/Simple";
 import { CatalogScreen } from "./screens/Catalog";
@@ -19,11 +19,13 @@ import { MeshFlattenerScreen } from "./screens/MeshFlattener";
 
 export function App() {
   return (
-    <ProjectProvider>
-      <Shell>
-        <ScreenBoundary />
-      </Shell>
-    </ProjectProvider>
+    <ConfirmDialogProvider>
+      <ProjectProvider>
+        <Shell>
+          <ScreenBoundary />
+        </Shell>
+      </ProjectProvider>
+    </ConfirmDialogProvider>
   );
 }
 
@@ -80,19 +82,19 @@ function Screen() {
     case "engine":
       return <EngineScreen key={project.id} />;
     case "plan":
-      return <PlanScreen />;
+      return <PlanScreen key={project.id} />;
     case "runs":
-      return native ? <NativeRunsScreen key={project.id} /> : <RunsScreen />;
+      return native ? <NativeRunsScreen key={project.id} /> : <RunsScreen key={project.id} />;
     case "run":
-      return <RunScreen runId={match.params.runId} />;
+      return <RunScreen key={project.id} runId={match.params.runId} />;
     case "viewer":
       return <ViewerScreen />;
     case "explorer":
-      return <ExplorerScreen />;
+      return <ExplorerScreen key={project.id} />;
     case "experiments":
-      return <ExperimentsScreen />;
+      return <ExperimentsScreen key={project.id} />;
     case "admin":
-      return <AdminScreen />;
+      return <AdminScreen key={project.id} />;
     default:
       return <ErrorNotice error={new Error("unreachable screen")} />;
   }

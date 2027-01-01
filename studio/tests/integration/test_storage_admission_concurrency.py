@@ -7,7 +7,7 @@ import hashlib
 import threading
 import time
 from collections import namedtuple
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -390,7 +390,7 @@ def test_expired_staging_reservation_released_by_scheduler_and_long_copy_refresh
             run_id=None,
             bytes=10 << 20,
             state="HELD",
-            expires_at=datetime.now(timezone.utc) - timedelta(seconds=5),
+            expires_at=datetime.now(UTC) - timedelta(seconds=5),
         )
         db.add(stale)
         db.commit()

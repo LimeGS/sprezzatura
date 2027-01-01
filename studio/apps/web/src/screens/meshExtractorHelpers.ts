@@ -183,8 +183,12 @@ export function buildNativeExtractionSubmission(input: NativeExtractionInput): N
   }
 
   if (levels.length > 1) {
-    if (!chain) throw new Error("Multi-level mesh extraction without flattening requires sheet-lock (extract-sheet).");
-    if (!input.ctRevisionId) throw new Error("Multi-level C++ sheets extraction requires a CT volume revision.");
+    if (!chain)
+      throw new Error(
+        "Multi-level extraction requires enabling flattening and selecting a CT volume, or selecting a single W level.",
+      );
+    if (!input.ctRevisionId)
+      throw new Error("Multi-level C++ sheets extraction requires a CT volume revision, or select a single W level.");
     surface.levels = [...levels].sort((a, b) => a - b);
     const recipe: Record<string, unknown> = {
       schema: "sprezzatura-native-v1",

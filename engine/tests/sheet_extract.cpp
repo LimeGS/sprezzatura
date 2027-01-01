@@ -9,6 +9,7 @@
 #include "wf/chunk_index.hpp"
 #include "../src/workflow/surface_amg.hpp"
 #include "../src/workflow/surface_pool.hpp"
+#include "../src/workflow/loop_spatial_grid.hpp"
 
 #include <algorithm>
 #include <array>
@@ -8255,6 +8256,349 @@ void test_control19_flattening_p0_p1(const Path& dir) {
     }
 }
 
+void test_adaptive_loop_spatial_grid() {
+    using detail::LoopEdgeGrid2D;
+    using detail::LoopSpatialWorkspace;
+    using detail::LoopUV;
+    using detail::ScopedPool;
+    using detail::hole_loop_ccd_step;
+    using detail::hole_loops_valid_2d;
+    using detail::signed_loop_area2_2d;
+    using detail::validate_hole_loops_topology;
+
+    // 1. Adaptive (gx, gy) dimensions across square, wide, tall, and degenerate spans.
+    {
+        auto build_box_grid = [](double sx, double sy, std::size_t n_edges) {
+            LoopEdgeGrid2D g;
+            g.reserve_for(n_edges);
+            for (std::size_t i = 0; i < n_edges; ++i) {
+                const double t0 = static_cast<double>(i) / static_cast<double>(n_edges);
+                const double t1 = static_cast<double>(i + 1) / static_cast<double>(n_edges);
+                g.edges.push_back({t0 * sx, t0 * sy, t1 * sx, t1 * sy, i, i + 1, 0, static_cast<std::uint32_t>(i), 0.0});
+            }
+            g.build();
+            return g;
+        };
+
+        const auto g_sq = build_box_grid(100.0, 100.0, 400);
+        check(g_sq.gx == g_sq.gy && g_sq.gx > 1, "adaptive grid square expected gx == gy > 1");
+        check(static_cast<std::size_t>(g_sq.gx) * static_cast<std::size_t>(g_sq.gy) <= LoopEdgeGrid2D::kMaxCells,
+              "adaptive grid square exceeded kMaxCells");
+
+        const auto g_wide = build_box_grid(2000.0, 10.0, 8000);
+        check(g_wide.gx > 10 * g_wide.gy && g_wide.gy >= 1,
+              "adaptive grid wide ribbon did not adapt aspect ratio");
+        check(static_cast<std::size_t>(g_wide.gx) * static_cast<std::size_t>(g_wide.gy) <= LoopEdgeGrid2D::kMaxCells,
+              "adaptive grid wide exceeded kMaxCells");
+
+        const auto g_tall = build_box_grid(10.0, 2000.0, 8000);
+        check(g_tall.gy > 10 * g_tall.gx && g_tall.gx >= 1,
+              "adaptive grid tall ribbon did not adapt aspect ratio");
+        check(static_cast<std::size_t>(g_tall.gx) * static_cast<std::size_t>(g_tall.gy) <= LoopEdgeGrid2D::kMaxCells,
+              "adaptive grid tall exceeded kMaxCells");
+
+        const auto g_deg = build_box_grid(500.0, 0.0, 200);
+        check(g_deg.gx >= 1 && g_deg.gy == 1 &&
+                  static_cast<std::size_t>(g_deg.gx) * static_cast<std::size_t>(g_deg.gy) <= LoopEdgeGrid2D::kMaxCells,
+              "adaptive grid degenerate 0-height span failed");
+    }
+
+    // Helper: build a high-aspect-ratio outer loop + interior hole loops (> 600 edges so parallel path activates).
+    auto make_multi_loop_scene = [](std::size_t nx, std::size_t num_holes,
+                                    std::vector<LoopUV>& uv,
+                                    std::vector<std::vector<std::size_t>>& loops,
+                                    std::vector<double>& signs) {
+        uv.clear();
+        loops.clear();
+        signs.clear();
+        const double H = 20.0;
+        const double dx = 2.0;
+        // Outer CCW rectangle with nx subdivisions along top & bottom and 4 along left & right.
+        std::vector<std::size_t> outer;
+        for (std::size_t i = 0; i < nx; ++i) {
+            outer.push_back(uv.size());
+            uv.push_back({static_cast<double>(i) * dx, 0.0});
+        }
+        for (std::size_t j = 0; j < 4; ++j) {
+            outer.push_back(uv.size());
+            uv.push_back({static_cast<double>(nx) * dx, static_cast<double>(j) * (H / 4.0)});
+        }
+        for (std::size_t i = nx; i > 0; --i) {
+            outer.push_back(uv.size());
+            uv.push_back({static_cast<double>(i) * dx, H});
+        }
+        for (std::size_t j = 4; j > 0; --j) {
+            outer.push_back(uv.size());
+            uv.push_back({0.0, static_cast<double>(j) * (H / 4.0)});
+        }
+        loops.push_back(outer);
+        signs.push_back(signed_loop_area2_2d(outer, uv) >= 0.0 ? 1.0 : -1.0);
+
+        // Interior CW square holes along the ribbon.
+        const double stride = (static_cast<double>(nx) * dx - 20.0) / static_cast<double>(std::max<std::size_t>(1, num_holes));
+        for (std::size_t h = 0; h < num_holes; ++h) {
+            const double cx = 10.0 + static_cast<double>(h) * stride;
+            const double cy = (h % 2 == 0) ? 7.0 : 13.0;
+            const double r = 1.5;
+            const std::size_t base = uv.size();
+            uv.push_back({cx - r, cy - r});
+            uv.push_back({cx - r, cy + r});
+            uv.push_back({cx + r, cy + r});
+            uv.push_back({cx + r, cy - r});
+            std::vector<std::size_t> hole{base, base + 1, base + 2, base + 3};
+            loops.push_back(hole);
+            signs.push_back(signed_loop_area2_2d(hole, uv) >= 0.0 ? 1.0 : -1.0);
+        }
+    };
+
+    // 2. Oversized swept boxes routed to overflow + exact parity between LoopEdgeGrid2D::query and exhaustive O(N^2) scan.
+    {
+        LoopEdgeGrid2D g;
+        constexpr std::size_t kN = 400;
+        g.reserve_for(kN + 4);
+        for (std::size_t i = 0; i < kN; ++i) {
+            const double x = static_cast<double>(i) * 2.0;
+            const double y = static_cast<double>(i % 10) * 1.0;
+            g.edges.push_back({x, y, x + 1.5, y + 0.8, i, i + 1, 0, static_cast<std::uint32_t>(i), 0.0});
+        }
+        // Oversized swept boxes that span > kMaxEdgeCells cells.
+        g.edges.push_back({10.0, 0.0, 750.0, 9.5, 0, 1, 1, 0, 0.0});
+        g.edges.push_back({100.0, 1.0, 600.0, 8.0, 1, 2, 1, 1, 0.0});
+        g.build(LoopEdgeGrid2D::kMaxEdgeCells);
+        check(!g.overflow.empty(), "expected oversized boxes to be routed to overflow list");
+
+        std::vector<std::uint32_t> seen(g.edges.size(), 0);
+        std::uint32_t stamp = 0;
+        for (std::size_t qi = 0; qi < g.edges.size(); qi += 7) {
+            const auto& q = g.edges[qi];
+            std::vector<std::uint32_t> got;
+            g.query(q.x0, q.y0, q.x1, q.y1, seen, stamp, [&](std::uint32_t ei) {
+                const auto& e = g.edges[ei];
+                if (q.x1 < e.x0 || e.x1 < q.x0 || q.y1 < e.y0 || e.y1 < q.y0) return;
+                got.push_back(ei);
+            });
+            std::vector<std::uint32_t> expected;
+            for (std::uint32_t ei = 0; ei < static_cast<std::uint32_t>(g.edges.size()); ++ei) {
+                const auto& e = g.edges[ei];
+                if (q.x1 < e.x0 || e.x1 < q.x0 || q.y1 < e.y0 || e.y1 < q.y0) continue;
+                expected.push_back(ei);
+            }
+            std::sort(got.begin(), got.end());
+            const std::size_t got_before_unique = got.size();
+            got.erase(std::unique(got.begin(), got.end()), got.end());
+            check(got.size() == got_before_unique, "LoopEdgeGrid2D::query returned duplicate edge indices");
+            check(got == expected, "LoopEdgeGrid2D::query mismatch vs exhaustive AABB scan");
+        }
+    }
+
+    // 3. Exhaustive parity for hole_loops_valid_2d & hole_loop_ccd_step + buffer reuse + parallel determinism.
+    {
+        std::vector<LoopUV> uv;
+        std::vector<std::vector<std::size_t>> loops;
+        std::vector<double> signs;
+        make_multi_loop_scene(300, 20, uv, loops, signs);  // 608 + 80 = 688 edges (> 2 * kLoopSpatialQueryGrain)
+
+        std::size_t total_edges = 0;
+        for (const auto& lp : loops) total_edges += lp.size();
+        check(total_edges >= 2 * detail::kLoopSpatialQueryGrain, "expected >= 512 edges for parallel test");
+        check(validate_hole_loops_topology(loops, uv.size()), "valid multi-loop topology rejected");
+
+        ScopedPool pool(4);
+        LoopSpatialWorkspace ws;
+        ws.prepare(total_edges, pool.size());
+
+        // Valid baseline.
+        check(hole_loops_valid_2d(loops, signs, uv, &ws, nullptr, false), "valid loops rejected (seq, unvalidated)");
+        check(hole_loops_valid_2d(loops, signs, uv, &ws, &pool, true), "valid loops rejected (par, validated)");
+
+        // Snapshot buffer pointers and capacities to verify zero reallocations across repeated calls.
+        const auto* edges_ptr = ws.grid.edges.data();
+        const auto* ptr_ptr = ws.grid.ptr.data();
+        const auto* cur_ptr = ws.grid.cur.data();
+        const auto* idx_ptr = ws.grid.idx.data();
+        const auto* ovf_ptr = ws.grid.overflow.data();
+        const auto* seen0_ptr = ws.workers[0].seen.data();
+        const std::size_t edges_cap = ws.grid.edges.capacity();
+        const std::size_t ptr_cap = ws.grid.ptr.capacity();
+        const std::size_t cur_cap = ws.grid.cur.capacity();
+        const std::size_t idx_cap = ws.grid.idx.capacity();
+        const std::size_t ovf_cap = ws.grid.overflow.capacity();
+
+        // Repeated validity and CCD checks must reuse all workspace buffers with zero reallocations.
+        std::vector<LoopUV> du(uv.size(), {0.0, 0.0});
+        for (int iter = 0; iter < 5; ++iter) {
+            std::vector<LoopUV> uv_p = uv;
+            for (std::size_t i = 0; i < uv_p.size(); ++i) {
+                uv_p[i][0] += 0.01 * std::sin(static_cast<double>(i + iter));
+                uv_p[i][1] += 0.01 * std::cos(static_cast<double>(i + iter));
+                du[i] = {0.05 * std::cos(static_cast<double>(i)), 0.05 * std::sin(static_cast<double>(i))};
+            }
+            check(hole_loops_valid_2d(loops, signs, uv_p, &ws, &pool, true),
+                  "perturbed valid loops rejected");
+            const double t_ccd = hole_loop_ccd_step(loops, uv_p, du, &ws, &pool, true);
+            check(t_ccd == 1.0, "small non-colliding CCD step unexpectedly capped");
+            check(ws.grid.edges.data() == edges_ptr && ws.grid.edges.capacity() == edges_cap,
+                  "ws.grid.edges reallocated");
+            check(ws.grid.ptr.data() == ptr_ptr && ws.grid.ptr.capacity() == ptr_cap,
+                  "ws.grid.ptr reallocated");
+            check(ws.grid.cur.data() == cur_ptr && ws.grid.cur.capacity() == cur_cap,
+                  "ws.grid.cur reallocated");
+            check(ws.grid.idx.data() == idx_ptr && ws.grid.idx.capacity() == idx_cap,
+                  "ws.grid.idx reallocated");
+            check(ws.grid.overflow.data() == ovf_ptr && ws.grid.overflow.capacity() == ovf_cap,
+                  "ws.grid.overflow reallocated");
+            check(ws.workers[0].seen.data() == seen0_ptr, "ws.workers[0].seen reallocated");
+        }
+
+        // Rejection tests with topology_validated = true (zero unordered_set path).
+        {
+            // Non-finite coordinate.
+            auto uv_nan = uv;
+            uv_nan[loops[1][0]][0] = std::numeric_limits<double>::quiet_NaN();
+            check(!hole_loops_valid_2d(loops, signs, uv_nan, &ws, &pool, true), "NaN coordinate not rejected");
+
+            // Inverted loop area.
+            auto signs_inv = signs;
+            signs_inv[1] = -signs_inv[1];
+            check(!hole_loops_valid_2d(loops, signs_inv, uv, &ws, &pool, true), "inverted loop area not rejected");
+
+            // Degenerate 180-degree hinge fold.
+            auto uv_hinge = uv;
+            const std::size_t h_va = loops[1][0];
+            const std::size_t h_vb = loops[1][1];
+            const std::size_t h_vc = loops[1][2];
+            uv_hinge[h_vc] = {0.5 * (uv_hinge[h_va][0] + uv_hinge[h_vb][0]),
+                              0.5 * (uv_hinge[h_va][1] + uv_hinge[h_vb][1])};
+            check(!hole_loops_valid_2d(loops, signs, uv_hinge, &ws, &pool, true), "degenerate hinge not rejected");
+
+            // Self-intersection between hole and outer boundary.
+            auto uv_hit = uv;
+            uv_hit[loops[1][0]][1] = -5.0;  // push hole vertex across bottom outer edge
+            check(!hole_loops_valid_2d(loops, signs, uv_hit, &ws, &pool, true), "self-intersection not rejected");
+
+            // Duplicate vertex rejected by validate_hole_loops_topology and unvalidated hole_loops_valid_2d.
+            auto loops_dup = loops;
+            loops_dup[1][2] = loops_dup[1][0];
+            check(!validate_hole_loops_topology(loops_dup, uv.size()), "duplicate vertex not rejected by topology check");
+            check(!hole_loops_valid_2d(loops_dup, signs, uv, &ws, &pool, false),
+                  "duplicate vertex not rejected by unvalidated hole_loops_valid_2d");
+        }
+
+        // Exact CCD parity vs exhaustive O(N^2) check, including an oversized swept edge routed to overflow.
+        {
+            std::vector<LoopUV> du_hit(uv.size(), {0.0, 0.0});
+            // Move one hole vertex downward through the bottom outer boundary (collision around t ~ 0.5).
+            du_hit[loops[1][0]] = {0.0, -11.0};
+            // Move another hole edge across the full width of the ribbon so its swept box spans > 64 cells (overflow).
+            du_hit[loops[2][0]] = {450.0, 0.0};
+            du_hit[loops[2][1]] = {450.0, 0.0};
+
+            // Independent exhaustive O(N^2) CCD reference.
+            auto exhaustive_ccd = [&]() -> double {
+                auto solve_roots = [&](std::size_t va, std::size_t vb, std::size_t vc, auto&& cb) {
+                    const double e1x = uv[vb][0] - uv[va][0], e1y = uv[vb][1] - uv[va][1];
+                    const double e2x = uv[vc][0] - uv[va][0], e2y = uv[vc][1] - uv[va][1];
+                    const double d1x = du_hit[vb][0] - du_hit[va][0], d1y = du_hit[vb][1] - du_hit[va][1];
+                    const double d2x = du_hit[vc][0] - du_hit[va][0], d2y = du_hit[vc][1] - du_hit[va][1];
+                    const double c_q = e1x * e2y - e1y * e2x;
+                    const double b_q = (e1x * d2y - e1y * d2x) + (d1x * e2y - d1y * e2x);
+                    const double a_q = d1x * d2y - d1y * d2x;
+                    if (std::abs(a_q) <= 1e-15 * (std::abs(b_q) + std::abs(c_q))) {
+                        if (std::abs(b_q) > 0.0) {
+                            const double r = -c_q / b_q;
+                            if (std::isfinite(r) && r > 0.0) cb(r);
+                        }
+                    } else {
+                        const double disc = b_q * b_q - 4.0 * a_q * c_q;
+                        if (disc >= 0.0 && std::isfinite(disc)) {
+                            const double s = std::sqrt(disc);
+                            const double q_cit = -0.5 * (b_q + (b_q >= 0.0 ? s : -s));
+                            if (std::abs(a_q) > 0.0) {
+                                const double r1 = q_cit / a_q;
+                                if (std::isfinite(r1) && r1 > 0.0) cb(r1);
+                            }
+                            if (std::abs(q_cit) > 0.0) {
+                                const double r2 = c_q / q_cit;
+                                if (std::isfinite(r2) && r2 > 0.0) cb(r2);
+                            } else {
+                                const double r2 = (-b_q + (b_q >= 0.0 ? s : -s)) / (2.0 * a_q);
+                                if (std::isfinite(r2) && r2 > 0.0) cb(r2);
+                            }
+                        }
+                    }
+                };
+                double tmax = 1.0;
+                for (const auto& lp : loops) {
+                    const std::size_t m = lp.size();
+                    for (std::size_t i = 0; i < m; ++i) {
+                        const std::size_t va = lp[i], vb = lp[(i + 1) % m];
+                        const double e0x = uv[vb][0] - uv[va][0], e0y = uv[vb][1] - uv[va][1];
+                        const double dex = du_hit[vb][0] - du_hit[va][0], dey = du_hit[vb][1] - du_hit[va][1];
+                        const double l0_2 = e0x * e0x + e0y * e0y;
+                        const double dde = dex * dex + dey * dey;
+                        if (l0_2 > 0.0 && dde > 1e-30 * l0_2) {
+                            const double tm = -(e0x * dex + e0y * dey) / dde;
+                            if (std::isfinite(tm) && tm > 0.0 && 0.8 * tm < tmax) {
+                                const double ex = e0x + tm * dex, ey = e0y + tm * dey;
+                                if (ex * ex + ey * ey <= 1e-18 * l0_2) tmax = std::min(tmax, 0.8 * tm);
+                            }
+                        }
+                        const std::size_t vp = lp[(i + m - 1) % m];
+                        solve_roots(vp, va, vb, [&](double r) {
+                            if (0.8 * r >= tmax) return;
+                            const double ux = (uv[vp][0] - uv[va][0]) + r * (du_hit[vp][0] - du_hit[va][0]);
+                            const double uy = (uv[vp][1] - uv[va][1]) + r * (du_hit[vp][1] - du_hit[va][1]);
+                            const double wx = (uv[vb][0] - uv[va][0]) + r * (du_hit[vb][0] - du_hit[va][0]);
+                            const double wy = (uv[vb][1] - uv[va][1]) + r * (du_hit[vb][1] - du_hit[va][1]);
+                            const double lu = std::hypot(ux, uy), lw = std::hypot(wx, wy);
+                            if (lu == 0.0 || lw == 0.0 || (ux * wx + uy * wy) >= -1e-7 * lu * lw) {
+                                tmax = std::min(tmax, 0.8 * r);
+                            }
+                        });
+                    }
+                }
+                for (const auto& l1 : loops) {
+                    for (std::size_t vv : l1) {
+                        for (const auto& l2 : loops) {
+                            const std::size_t m2 = l2.size();
+                            for (std::size_t j = 0; j < m2; ++j) {
+                                const std::size_t va = l2[j], vb = l2[(j + 1) % m2];
+                                if (vv == va || vv == vb) continue;
+                                const double e0x = uv[vb][0] - uv[va][0], e0y = uv[vb][1] - uv[va][1];
+                                const double l0_2_e = e0x * e0x + e0y * e0y;
+                                solve_roots(va, vb, vv, [&](double r) {
+                                    if (0.8 * r >= tmax) return;
+                                    const double abx = (uv[vb][0] - uv[va][0]) + r * (du_hit[vb][0] - du_hit[va][0]);
+                                    const double aby = (uv[vb][1] - uv[va][1]) + r * (du_hit[vb][1] - du_hit[va][1]);
+                                    const double avx = (uv[vv][0] - uv[va][0]) + r * (du_hit[vv][0] - du_hit[va][0]);
+                                    const double avy = (uv[vv][1] - uv[va][1]) + r * (du_hit[vv][1] - du_hit[va][1]);
+                                    const double ab2 = abx * abx + aby * aby;
+                                    const double dot_av = avx * abx + avy * aby;
+                                    if (ab2 <= 1e-18 * l0_2_e ||
+                                        (dot_av >= -1e-7 * ab2 && dot_av <= (1.0 + 1e-7) * ab2)) {
+                                        tmax = std::min(tmax, 0.8 * r);
+                                    }
+                                });
+                            }
+                        }
+                    }
+                }
+                return std::max(0.0, tmax);
+            };
+
+            const double t_ref = exhaustive_ccd();
+            const double t_seq = hole_loop_ccd_step(loops, uv, du_hit, &ws, nullptr, true);
+            check(!ws.grid.overflow.empty(), "expected oversized swept CCD edge in overflow list");
+            const double t_par = hole_loop_ccd_step(loops, uv, du_hit, &ws, &pool, true);
+            check(t_ref > 0.0 && t_ref < 1.0, "expected CCD step cap strictly in (0, 1)");
+            check(t_seq == t_ref, "adaptive CCD step mismatch vs exhaustive reference");
+            check(t_par == t_seq, "parallel CCD step mismatch vs sequential");
+        }
+    }
+
+    std::cout << "adaptive_loop_spatial_grid: PASS\n";
+}
+
 }  // namespace
 
 int main() {
@@ -8262,6 +8606,7 @@ int main() {
         TempDir tmp("all");
         test_turn_metric();
         test_recto_profiles();
+        test_adaptive_loop_spatial_grid();
         test_control1_surface_nets();
         test_control2_multiturn_spiral();
         test_control3_sheet_lock(tmp.path);

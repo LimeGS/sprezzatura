@@ -14,6 +14,7 @@
 #include "mesh_detail.hpp"
 #include "host_budget.hpp"
 #include "surface_pool.hpp"
+#include "loop_spatial_grid.hpp"
 #include "turn_metric.hpp"
 #include "material_fit.hpp"
 #include "recto_edges.hpp"
@@ -5979,18 +5980,7 @@ SheetLockReport lock_mesh_to_sheet(Mesh& mesh, std::vector<Vec>& normals,
                           turn, target_level, nullptr);
 }
 
-static double signed_loop_area2_2d(const std::vector<std::size_t>& loop, const std::vector<UV>& uv) noexcept {
-    const std::size_t m = loop.size();
-    if (m < 3) return 0.0;
-    long double a = 0.0L;
-    for (std::size_t i = 0; i < m; ++i) {
-        const UV& p0 = uv[loop[i]];
-        const UV& p1 = uv[loop[(i + 1) % m]];
-        a += static_cast<long double>(p0[0]) * static_cast<long double>(p1[1]) -
-             static_cast<long double>(p1[0]) * static_cast<long double>(p0[1]);
-    }
-    return static_cast<double>(a);
-}
+using detail::signed_loop_area2_2d;
 
 static std::vector<std::size_t> extract_outer_boundary_loop(const Mesh& comp, const std::vector<UV>& uv) {
     const std::size_t nf = comp.faces.size();
@@ -6056,78 +6046,27 @@ static std::vector<std::size_t> extract_outer_boundary_loop(const Mesh& comp, co
     return best_loop;
 }
 
-static double cross2_2d(const UV& a, const UV& b, const UV& c) noexcept {
-    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-}
-
-static bool segments_intersect_2d(const UV& a0, const UV& a1,
-                                  const UV& b0, const UV& b1) noexcept {
-    const double ax0 = std::min(a0[0], a1[0]), ax1 = std::max(a0[0], a1[0]);
-    const double ay0 = std::min(a0[1], a1[1]), ay1 = std::max(a0[1], a1[1]);
-    const double bx0 = std::min(b0[0], b1[0]), bx1 = std::max(b0[0], b1[0]);
-    const double by0 = std::min(b0[1], b1[1]), by1 = std::max(b0[1], b1[1]);
-    if (ax1 < bx0 || bx1 < ax0 || ay1 < by0 || by1 < ay0) return false;
-    const double o1 = cross2_2d(a0, a1, b0), o2 = cross2_2d(a0, a1, b1);
-    const double o3 = cross2_2d(b0, b1, a0), o4 = cross2_2d(b0, b1, a1);
-    return ((o1 >= 0.0 && o2 <= 0.0) || (o1 <= 0.0 && o2 >= 0.0)) &&
-           ((o3 >= 0.0 && o4 <= 0.0) || (o3 <= 0.0 && o4 >= 0.0));
-}
-
-enum class EarClipPolicy {
-    FirstFitTwoPass,
-    MaxQuality,
-};
-
-static bool ear_clip_polygon_2d(const std::vector<std::size_t>& poly_in,
+static bool ear_clip_polygon_2d(const std::vector<std::size_t>& poly_ccw,
                                 const std::vector<UV>& uv,
                                 std::vector<Face>& out_tris,
-                                std::size_t max_verts = 4096,
-                                EarClipPolicy policy = EarClipPolicy::FirstFitTwoPass) {
-    const std::size_t m = poly_in.size();
+                                std::size_t max_verts = 4096) {
+    const std::size_t m = poly_ccw.size();
     if (m < 3 || m > max_verts) return false;
     out_tris.clear();
     out_tris.reserve(m - 2);
-
-    std::vector<std::size_t> reversed_poly;
-    const std::vector<std::size_t>* poly_ptr = &poly_in;
-    if (policy == EarClipPolicy::MaxQuality && signed_loop_area2_2d(poly_in, uv) < 0.0) {
-        reversed_poly.assign(poly_in.rbegin(), poly_in.rend());
-        poly_ptr = &reversed_poly;
-    }
-    const std::vector<std::size_t>& poly = *poly_ptr;
-
-    struct EarTriMetric {
-        double e1x = 0.0, e1y = 0.0;
-        double e2x = 0.0, e2y = 0.0;
-        double det = 0.0;
-        double max_e2 = 0.0;
-        bool ok = false;
-    };
-    auto eval_tri = [](const UV& a, const UV& b, const UV& c, double q_min) noexcept -> EarTriMetric {
-        EarTriMetric tm;
-        tm.e1x = b[0] - a[0];
-        tm.e1y = b[1] - a[1];
-        tm.e2x = c[0] - a[0];
-        tm.e2y = c[1] - a[1];
-        const double e3x = c[0] - b[0], e3y = c[1] - b[1];
-        tm.det = tm.e1x * tm.e2y - tm.e1y * tm.e2x;
-        tm.max_e2 = std::max({tm.e1x * tm.e1x + tm.e1y * tm.e1y,
-                              tm.e2x * tm.e2x + tm.e2y * tm.e2y,
-                              e3x * e3x + e3y * e3y});
-        tm.ok = std::isfinite(tm.det) && tm.max_e2 > 0.0 && tm.det > q_min * tm.max_e2;
-        return tm;
-    };
-    auto point_in_ear = [](const UV& a, const EarTriMetric& tm, const UV& p, double inv_d) noexcept -> bool {
-        const double dx = p[0] - a[0], dy = p[1] - a[1];
-        const double w1 = (dx * tm.e2y - dy * tm.e2x) * inv_d;
-        const double w2 = (tm.e1x * dy - tm.e1y * dx) * inv_d;
-        const double w0 = 1.0 - w1 - w2;
-        return w0 >= -1e-12 && w1 >= -1e-12 && w2 >= -1e-12;
-    };
-
     if (m == 3) {
-        if (!eval_tri(uv[poly[0]], uv[poly[1]], uv[poly[2]], 1e-15).ok) return false;
-        out_tris.push_back({poly[0], poly[1], poly[2]});
+        const UV& a = uv[poly_ccw[0]];
+        const UV& b = uv[poly_ccw[1]];
+        const UV& c = uv[poly_ccw[2]];
+        const double e1x = b[0] - a[0], e1y = b[1] - a[1];
+        const double e2x = c[0] - a[0], e2y = c[1] - a[1];
+        const double e3x = c[0] - b[0], e3y = c[1] - b[1];
+        const double det = e1x * e2y - e1y * e2x;
+        const double max_e2 = std::max({e1x * e1x + e1y * e1y,
+                                        e2x * e2x + e2y * e2y,
+                                        e3x * e3x + e3y * e3y});
+        if (!(std::isfinite(det) && max_e2 > 0.0 && det > 1e-15 * max_e2)) return false;
+        out_tris.push_back({poly_ccw[0], poly_ccw[1], poly_ccw[2]});
         return true;
     }
 
@@ -6137,486 +6076,100 @@ static bool ear_clip_polygon_2d(const std::vector<std::size_t>& poly_in,
         prev[i] = (i + m - 1) % m;
         next[i] = (i + 1) % m;
     }
-
-    std::vector<std::size_t> reflex;
-    if (policy == EarClipPolicy::FirstFitTwoPass) {
-        reflex.reserve(m);
-        for (std::size_t i = 0; i < m; ++i) {
-            if (cross2_2d(uv[poly[prev[i]]], uv[poly[i]], uv[poly[next[i]]]) <= 0.0) {
-                reflex.push_back(i);
-            }
-        }
-    }
-
-    auto tri_ok_first_fit = [&](std::size_t ip, std::size_t ic, std::size_t in, double q_min) noexcept -> bool {
-        const std::size_t vp = poly[ip], vc = poly[ic], vn = poly[in];
+    auto cross2 = [](const UV& a, const UV& b, const UV& c) noexcept -> double {
+        return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    };
+    auto tri_ok = [&](std::size_t ip, std::size_t ic, std::size_t in, double q_min,
+                      const std::vector<std::size_t>& reflex) noexcept -> bool {
+        const std::size_t vp = poly_ccw[ip], vc = poly_ccw[ic], vn = poly_ccw[in];
         const UV& a = uv[vp];
         const UV& b = uv[vc];
         const UV& c = uv[vn];
-        const EarTriMetric tm = eval_tri(a, b, c, q_min);
-        if (!tm.ok) return false;
+        const double e1x = b[0] - a[0], e1y = b[1] - a[1];
+        const double e2x = c[0] - a[0], e2y = c[1] - a[1];
+        const double e3x = c[0] - b[0], e3y = c[1] - b[1];
+        const double det = e1x * e2y - e1y * e2x;
+        const double max_e2 = std::max({e1x * e1x + e1y * e1y,
+                                        e2x * e2x + e2y * e2y,
+                                        e3x * e3x + e3y * e3y});
+        if (!(std::isfinite(det) && max_e2 > 0.0 && det > q_min * max_e2)) return false;
         const double min_x = std::min({a[0], b[0], c[0]});
         const double max_x = std::max({a[0], b[0], c[0]});
         const double min_y = std::min({a[1], b[1], c[1]});
         const double max_y = std::max({a[1], b[1], c[1]});
-        const double inv_d = 1.0 / tm.det;
-        const double tol_b = 1e-12 * std::sqrt(tm.max_e2);
+        const double inv_d = 1.0 / det;
+        const double tol_b = 1e-12 * std::sqrt(max_e2);
         for (std::size_t j : reflex) {
             if (!alive[j] || j == ip || j == ic || j == in) continue;
-            const std::size_t vj = poly[j];
+            const std::size_t vj = poly_ccw[j];
             if (vj == vp || vj == vc || vj == vn) continue;
             const UV& p = uv[vj];
             if (p[0] < min_x - tol_b || p[0] > max_x + tol_b ||
                 p[1] < min_y - tol_b || p[1] > max_y + tol_b) continue;
-            if (point_in_ear(a, tm, p, inv_d)) return false;
+            const double dx = p[0] - a[0], dy = p[1] - a[1];
+            const double w1 = (dx * e2y - dy * e2x) * inv_d;
+            const double w2 = (e1x * dy - e1y * dx) * inv_d;
+            const double w0 = 1.0 - w1 - w2;
+            if (w0 >= -1e-12 && w1 >= -1e-12 && w2 >= -1e-12) return false;
         }
         return true;
     };
 
+    std::vector<std::size_t> reflex;
+    reflex.reserve(m);
+    for (std::size_t i = 0; i < m; ++i) {
+        if (cross2(uv[poly_ccw[prev[i]]], uv[poly_ccw[i]], uv[poly_ccw[next[i]]]) <= 0.0) {
+            reflex.push_back(i);
+        }
+    }
     std::size_t rem = m;
     std::size_t cur = 0;
     while (rem > 3) {
         std::size_t chosen = kAbsentSz;
-        if (policy == EarClipPolicy::FirstFitTwoPass) {
-            double q_thr = 1e-10;
-            for (int pass = 0; pass < 2 && chosen == kAbsentSz; ++pass) {
-                std::size_t it = cur;
-                for (std::size_t step = 0; step < rem; ++step) {
-                    if (tri_ok_first_fit(prev[it], it, next[it], q_thr)) {
-                        chosen = it;
-                        break;
-                    }
-                    it = next[it];
-                }
-                q_thr = 1e-15;
-            }
-        } else {
-            double best_q = -1.0;
+        double q_thr = 1e-10;
+        for (int pass = 0; pass < 2 && chosen == kAbsentSz; ++pass) {
             std::size_t it = cur;
-            for (std::size_t step = 0; step < rem; ++step, it = next[it]) {
-                const std::size_t vp = poly[prev[it]], vc = poly[it], vn = poly[next[it]];
-                const UV& a = uv[vp];
-                const EarTriMetric tm = eval_tri(a, uv[vc], uv[vn], 1e-15);
-                if (!tm.ok) continue;
-                const double q = tm.det / tm.max_e2;
-                if (q <= best_q) continue;
-                bool contains = false;
-                const double inv_d = 1.0 / tm.det;
-                for (std::size_t j = cur, s2 = 0; s2 < rem; ++s2, j = next[j]) {
-                    const std::size_t vj = poly[j];
-                    if (vj == vp || vj == vc || vj == vn) continue;
-                    if (point_in_ear(a, tm, uv[vj], inv_d)) {
-                        contains = true;
-                        break;
-                    }
-                }
-                if (!contains) {
-                    best_q = q;
+            for (std::size_t step = 0; step < rem; ++step) {
+                if (tri_ok(prev[it], it, next[it], q_thr, reflex)) {
                     chosen = it;
+                    break;
                 }
+                it = next[it];
             }
+            q_thr = 1e-15;
         }
         if (chosen == kAbsentSz) return false;
         const std::size_t ip = prev[chosen];
         const std::size_t in = next[chosen];
-        out_tris.push_back({poly[ip], poly[chosen], poly[in]});
+        out_tris.push_back({poly_ccw[ip], poly_ccw[chosen], poly_ccw[in]});
         alive[chosen] = 0;
         next[ip] = in;
         prev[in] = ip;
-        if (policy == EarClipPolicy::MaxQuality) {
-            if (chosen == cur) cur = in;
-        } else {
-            cur = in;
-        }
+        cur = in;
         --rem;
     }
-    const std::size_t i0 = (policy == EarClipPolicy::MaxQuality) ? cur : prev[cur];
-    const std::size_t i1 = (policy == EarClipPolicy::MaxQuality) ? next[cur] : cur;
-    const std::size_t i2 = (policy == EarClipPolicy::MaxQuality) ? prev[cur] : next[cur];
-    if (!eval_tri(uv[poly[i0]], uv[poly[i1]], uv[poly[i2]], 1e-15).ok) return false;
-    out_tris.push_back({poly[i0], poly[i1], poly[i2]});
+    const std::size_t ip = prev[cur];
+    const std::size_t in = next[cur];
+    const UV& a = uv[poly_ccw[ip]];
+    const UV& b = uv[poly_ccw[cur]];
+    const UV& c = uv[poly_ccw[in]];
+    const double e1x = b[0] - a[0], e1y = b[1] - a[1];
+    const double e2x = c[0] - a[0], e2y = c[1] - a[1];
+    const double e3x = c[0] - b[0], e3y = c[1] - b[1];
+    const double det = e1x * e2y - e1y * e2x;
+    const double max_e2 = std::max({e1x * e1x + e1y * e1y,
+                                    e2x * e2x + e2y * e2y,
+                                    e3x * e3x + e3y * e3y});
+    if (!(std::isfinite(det) && max_e2 > 0.0 && det > 1e-15 * max_e2)) return false;
+    out_tris.push_back({poly_ccw[ip], poly_ccw[cur], poly_ccw[in]});
     return out_tris.size() == m - 2;
 }
 
-struct LoopEdgeGrid2D {
-    static constexpr int kG = 64;
-    static constexpr std::size_t kCells = static_cast<std::size_t>(kG * kG);
-    struct EdgeEntry {
-        double x0 = 0.0;
-        double y0 = 0.0;
-        double x1 = 0.0;
-        double y1 = 0.0;
-        std::size_t va = 0;
-        std::size_t vb = 0;
-        std::uint32_t lid = 0;
-        std::uint32_t eid = 0;
-        double dhat = 0.0;
-    };
-    std::vector<EdgeEntry> edges;
-    std::array<std::uint32_t, kCells + 1> ptr{};
-    std::vector<std::uint32_t> idx;
-    double gx0 = 0.0;
-    double gy0 = 0.0;
-    double gx1 = 0.0;
-    double gy1 = 0.0;
-    double inv_dx = 1.0;
-    double inv_dy = 1.0;
-
-    void build() {
-        ptr.fill(0);
-        idx.clear();
-        if (edges.empty()) return;
-        gx0 = std::numeric_limits<double>::infinity();
-        gy0 = std::numeric_limits<double>::infinity();
-        gx1 = -gx0;
-        gy1 = -gy0;
-        for (const auto& e : edges) {
-            if (!std::isfinite(e.x0) || !std::isfinite(e.y0) ||
-                !std::isfinite(e.x1) || !std::isfinite(e.y1)) {
-                edges.clear();
-                return;
-            }
-            gx0 = std::min(gx0, e.x0);
-            gy0 = std::min(gy0, e.y0);
-            gx1 = std::max(gx1, e.x1);
-            gy1 = std::max(gy1, e.y1);
-        }
-        const double span_x = gx1 - gx0;
-        const double span_y = gy1 - gy0;
-        if (!std::isfinite(gx0) || !std::isfinite(gy0) ||
-            !std::isfinite(span_x) || !std::isfinite(span_y)) {
-            edges.clear();
-            return;
-        }
-        inv_dx = static_cast<double>(kG) / std::max(span_x, 1e-12);
-        inv_dy = static_cast<double>(kG) / std::max(span_y, 1e-12);
-        auto cell_x = [&](double x) noexcept -> int {
-            const double fx = (x - gx0) * inv_dx;
-            if (!std::isfinite(fx) || fx <= 0.0) return 0;
-            if (fx >= static_cast<double>(kG - 1)) return kG - 1;
-            return static_cast<int>(fx);
-        };
-        auto cell_y = [&](double y) noexcept -> int {
-            const double fy = (y - gy0) * inv_dy;
-            if (!std::isfinite(fy) || fy <= 0.0) return 0;
-            if (fy >= static_cast<double>(kG - 1)) return kG - 1;
-            return static_cast<int>(fy);
-        };
-        for (const auto& e : edges) {
-            const int cx0 = cell_x(e.x0), cx1 = cell_x(e.x1);
-            const int cy0 = cell_y(e.y0), cy1 = cell_y(e.y1);
-            for (int cy = cy0; cy <= cy1; ++cy) {
-                const std::size_t row = static_cast<std::size_t>(cy * kG);
-                for (int cx = cx0; cx <= cx1; ++cx) {
-                    ++ptr[row + static_cast<std::size_t>(cx) + 1];
-                }
-            }
-        }
-        for (std::size_t c = 0; c < kCells; ++c) ptr[c + 1] += ptr[c];
-        std::array<std::uint32_t, kCells> cur{};
-        std::copy(ptr.begin(), ptr.begin() + static_cast<std::ptrdiff_t>(kCells), cur.begin());
-        idx.resize(ptr[kCells]);
-        for (std::uint32_t ei = 0; ei < static_cast<std::uint32_t>(edges.size()); ++ei) {
-            const auto& e = edges[ei];
-            const int cx0 = cell_x(e.x0), cx1 = cell_x(e.x1);
-            const int cy0 = cell_y(e.y0), cy1 = cell_y(e.y1);
-            for (int cy = cy0; cy <= cy1; ++cy) {
-                const std::size_t row = static_cast<std::size_t>(cy * kG);
-                for (int cx = cx0; cx <= cx1; ++cx) {
-                    idx[cur[row + static_cast<std::size_t>(cx)]++] = ei;
-                }
-            }
-        }
-    }
-
-    template <typename Fn>
-    void query(double qx0, double qy0, double qx1, double qy1,
-               std::vector<std::uint32_t>& seen, std::uint32_t& stamp, Fn&& fn) const {
-        if (edges.empty() || !std::isfinite(qx0) || !std::isfinite(qy0) ||
-            !std::isfinite(qx1) || !std::isfinite(qy1) ||
-            qx1 < gx0 || qx0 > gx1 || qy1 < gy0 || qy0 > gy1) {
-            return;
-        }
-        auto to_cell = [](double val, double origin, double inv_d) noexcept -> int {
-            const double f = (val - origin) * inv_d;
-            if (!std::isfinite(f) || f <= 0.0) return 0;
-            if (f >= static_cast<double>(kG - 1)) return kG - 1;
-            return static_cast<int>(f);
-        };
-        const int cx0 = to_cell(qx0, gx0, inv_dx);
-        const int cx1 = to_cell(qx1, gx0, inv_dx);
-        const int cy0 = to_cell(qy0, gy0, inv_dy);
-        const int cy1 = to_cell(qy1, gy0, inv_dy);
-        if (cx0 == cx1 && cy0 == cy1) {
-            const std::size_t cell = static_cast<std::size_t>(cy0 * kG + cx0);
-            for (std::uint32_t p = ptr[cell]; p < ptr[cell + 1]; ++p) {
-                fn(idx[p]);
-            }
-            return;
-        }
-        if (++stamp == 0) {
-            std::fill(seen.begin(), seen.end(), std::uint32_t{0});
-            stamp = 1;
-        }
-        for (int cy = cy0; cy <= cy1; ++cy) {
-            const std::size_t row = static_cast<std::size_t>(cy * kG);
-            for (int cx = cx0; cx <= cx1; ++cx) {
-                const std::size_t cell = row + static_cast<std::size_t>(cx);
-                for (std::uint32_t p = ptr[cell]; p < ptr[cell + 1]; ++p) {
-                    const std::uint32_t ei = idx[p];
-                    if (seen[ei] == stamp) continue;
-                    seen[ei] = stamp;
-                    fn(ei);
-                }
-            }
-        }
-    }
-};
-
-static bool hole_loops_valid_2d(const std::vector<std::vector<std::size_t>>& holes,
-                                const std::vector<double>& area_signs,
-                                const std::vector<UV>& x) noexcept {
-    const std::size_t nh = holes.size();
-    if (nh != area_signs.size()) return false;
-    std::size_t total_edges = 0;
-    for (const auto& lp : holes) total_edges += lp.size();
-    LoopEdgeGrid2D grid;
-    grid.edges.reserve(total_edges);
-    std::unordered_set<std::size_t> seen_v;
-    for (std::size_t h = 0; h < nh; ++h) {
-        const auto& lp = holes[h];
-        const std::size_t m = lp.size();
-        if (m < 3) return false;
-        seen_v.clear();
-        seen_v.reserve(m * 2);
-        for (std::size_t k = 0; k < m; ++k) {
-            const std::size_t v = lp[k];
-            if (v >= x.size() || !std::isfinite(x[v][0]) || !std::isfinite(x[v][1])) return false;
-            if (!seen_v.insert(v).second) return false;
-        }
-        const double a2 = signed_loop_area2_2d(lp, x);
-        double sum_e2 = 0.0;
-        for (std::size_t k = 0; k < m; ++k) {
-            const UV& pb = x[lp[k]];
-            const UV& pc = x[lp[(k + 1) % m]];
-            const double ex = pc[0] - pb[0], ey = pc[1] - pb[1];
-            sum_e2 += ex * ex + ey * ey;
-        }
-        if (!(std::isfinite(sum_e2) && sum_e2 > 0.0 &&
-              std::isfinite(a2) && area_signs[h] * a2 > 1e-16 * sum_e2)) {
-            return false;
-        }
-        for (std::size_t k = 0; k < m; ++k) {
-            const std::size_t va = lp[k];
-            const std::size_t vb = lp[(k + 1) % m];
-            const UV& pa = x[lp[(k + m - 1) % m]];
-            const UV& pb = x[va];
-            const UV& pc = x[vb];
-            const double ux = pa[0] - pb[0], uy = pa[1] - pb[1];
-            const double wx = pc[0] - pb[0], wy = pc[1] - pb[1];
-            const double lu = std::hypot(ux, uy), lw = std::hypot(wx, wy);
-            if (!(lu > 0.0 && lw > 0.0)) return false;
-            if (std::abs(ux * wy - uy * wx) <= 1e-12 * lu * lw && (ux * wx + uy * wy) > 0.0) {
-                return false;
-            }
-            grid.edges.push_back({std::min(pb[0], pc[0]), std::min(pb[1], pc[1]),
-                                  std::max(pb[0], pc[0]), std::max(pb[1], pc[1]),
-                                  va, vb, static_cast<std::uint32_t>(h), static_cast<std::uint32_t>(k), 0.0});
-        }
-    }
-    grid.build();
-    std::vector<std::uint32_t> seen(grid.edges.size(), 0);
-    std::uint32_t stamp = 0;
-    bool ok = true;
-    for (std::uint32_t qi = 0; qi < static_cast<std::uint32_t>(grid.edges.size()) && ok; ++qi) {
-        const auto& q = grid.edges[qi];
-        grid.query(q.x0, q.y0, q.x1, q.y1, seen, stamp, [&](std::uint32_t ei) {
-            if (!ok || ei <= qi) return;
-            const auto& e = grid.edges[ei];
-            if (q.lid == e.lid) {
-                const std::size_t m = holes[q.lid].size();
-                const std::uint32_t diff = (q.eid > e.eid) ? (q.eid - e.eid) : (e.eid - q.eid);
-                if (diff == 0 || diff == 1 || diff + 1 == m) return;
-            }
-            if (segments_intersect_2d(x[q.va], x[q.vb], x[e.va], x[e.vb])) ok = false;
-        });
-    }
-    return ok;
-}
-
-static double hole_loop_ccd_step(const std::vector<std::vector<std::size_t>>& holes,
-                                 const std::vector<UV>& uv,
-                                 const std::vector<UV>& du) {
-    const std::size_t nh = holes.size();
-    if (nh == 0) return 1.0;
-    for (const auto& lp : holes) {
-        if (lp.size() < 3) return 0.0;
-        for (std::size_t v : lp) {
-            if (v >= uv.size() || v >= du.size() ||
-                !std::isfinite(uv[v][0]) || !std::isfinite(uv[v][1]) ||
-                !std::isfinite(du[v][0]) || !std::isfinite(du[v][1])) {
-                return 0.0;
-            }
-        }
-    }
-    struct Box2 { double x0, y0, x1, y1; };
-    auto box_overlaps = [](const Box2& a, const Box2& b) noexcept -> bool {
-        return !(a.x1 < b.x0 || b.x1 < a.x0 || a.y1 < b.y0 || b.y1 < a.y0);
-    };
-    auto swept_pt = [&](std::size_t v) noexcept -> Box2 {
-        const double px = uv[v][0], py = uv[v][1];
-        const double qx = px + du[v][0], qy = py + du[v][1];
-        return {std::min(px, qx), std::min(py, qy), std::max(px, qx), std::max(py, qy)};
-    };
-    auto solve_orient_roots = [&](std::size_t va, std::size_t vb, std::size_t vc, auto&& cb) {
-        const double e1x = uv[vb][0] - uv[va][0], e1y = uv[vb][1] - uv[va][1];
-        const double e2x = uv[vc][0] - uv[va][0], e2y = uv[vc][1] - uv[va][1];
-        const double d1x = du[vb][0] - du[va][0], d1y = du[vb][1] - du[va][1];
-        const double d2x = du[vc][0] - du[va][0], d2y = du[vc][1] - du[va][1];
-        const double c_q = e1x * e2y - e1y * e2x;
-        const double b_q = (e1x * d2y - e1y * d2x) + (d1x * e2y - d1y * e2x);
-        const double a_q = d1x * d2y - d1y * d2x;
-        if (std::abs(a_q) <= 1e-15 * (std::abs(b_q) + std::abs(c_q))) {
-            if (std::abs(b_q) > 0.0) {
-                const double r = -c_q / b_q;
-                if (std::isfinite(r) && r > 0.0) cb(r);
-            }
-        } else {
-            const double disc = b_q * b_q - 4.0 * a_q * c_q;
-            if (disc >= 0.0 && std::isfinite(disc)) {
-                const double s = std::sqrt(disc);
-                const double q_cit = -0.5 * (b_q + (b_q >= 0.0 ? s : -s));
-                if (std::abs(a_q) > 0.0) {
-                    const double r1 = q_cit / a_q;
-                    if (std::isfinite(r1) && r1 > 0.0) cb(r1);
-                }
-                if (std::abs(q_cit) > 0.0) {
-                    const double r2 = c_q / q_cit;
-                    if (std::isfinite(r2) && r2 > 0.0) cb(r2);
-                } else {
-                    const double r2 = (-b_q + (b_q >= 0.0 ? s : -s)) / (2.0 * a_q);
-                    if (std::isfinite(r2) && r2 > 0.0) cb(r2);
-                }
-            }
-        }
-    };
-
-    std::size_t total_edges = 0;
-    for (const auto& lp : holes) total_edges += lp.size();
-    LoopEdgeGrid2D grid;
-    grid.edges.reserve(total_edges);
-    double t_max = 1.0;
-
-    for (std::size_t h = 0; h < nh; ++h) {
-        const auto& lp = holes[h];
-        const std::size_t m = lp.size();
-        for (std::size_t i = 0; i < m; ++i) {
-            const std::size_t va = lp[i];
-            const std::size_t vb = lp[(i + 1) % m];
-            const Box2 ba = swept_pt(va);
-            const Box2 bb = swept_pt(vb);
-            grid.edges.push_back({std::min(ba.x0, bb.x0), std::min(ba.y0, bb.y0),
-                                  std::max(ba.x1, bb.x1), std::max(ba.y1, bb.y1),
-                                  va, vb, static_cast<std::uint32_t>(h), static_cast<std::uint32_t>(i), 0.0});
-
-            // Edge collapse root.
-            const double e0x = uv[vb][0] - uv[va][0], e0y = uv[vb][1] - uv[va][1];
-            const double dex = du[vb][0] - du[va][0], dey = du[vb][1] - du[va][1];
-            const double l0_2 = e0x * e0x + e0y * e0y;
-            const double dde = dex * dex + dey * dey;
-            if (l0_2 > 0.0 && dde > 1e-30 * l0_2) {
-                const double tm = -(e0x * dex + e0y * dey) / dde;
-                if (std::isfinite(tm) && tm > 0.0 && 0.8 * tm < t_max) {
-                    const double ex = e0x + tm * dex, ey = e0y + tm * dey;
-                    if (ex * ex + ey * ey <= 1e-18 * l0_2) {
-                        t_max = std::min(t_max, 0.8 * tm);
-                    }
-                }
-            }
-        }
-
-        // Adjacent hinge 180-degree fold root.
-        for (std::size_t k = 0; k < m; ++k) {
-            const std::size_t va = lp[(k + m - 1) % m];
-            const std::size_t vb = lp[k];
-            const std::size_t vc = lp[(k + 1) % m];
-            solve_orient_roots(va, vb, vc, [&](double r) {
-                if (0.8 * r >= t_max) return;
-                const double ux = (uv[va][0] - uv[vb][0]) + r * (du[va][0] - du[vb][0]);
-                const double uy = (uv[va][1] - uv[vb][1]) + r * (du[va][1] - du[vb][1]);
-                const double wx = (uv[vc][0] - uv[vb][0]) + r * (du[vc][0] - du[vb][0]);
-                const double wy = (uv[vc][1] - uv[vb][1]) + r * (du[vc][1] - du[vb][1]);
-                const double lu = std::hypot(ux, uy), lw = std::hypot(wx, wy);
-                if (lu == 0.0 || lw == 0.0 || (ux * wx + uy * wy) >= -1e-7 * lu * lw) {
-                    t_max = std::min(t_max, 0.8 * r);
-                }
-            });
-        }
-    }
-
-    grid.build();
-    std::vector<std::uint32_t> seen(grid.edges.size(), 0);
-    std::uint32_t stamp = 0;
-    for (std::size_t h1 = 0; h1 < nh; ++h1) {
-        const auto& l1 = holes[h1];
-        for (std::size_t vi = 0; vi < l1.size(); ++vi) {
-            const std::size_t vv = l1[vi];
-            const Box2 bv = swept_pt(vv);
-            grid.query(bv.x0, bv.y0, bv.x1, bv.y1, seen, stamp, [&](std::uint32_t ei) {
-                const auto& e = grid.edges[ei];
-                if (vv == e.va || vv == e.vb) return;
-                const Box2 eb{e.x0, e.y0, e.x1, e.y1};
-                if (!box_overlaps(bv, eb)) return;
-                const double e0x = uv[e.vb][0] - uv[e.va][0], e0y = uv[e.vb][1] - uv[e.va][1];
-                const double l0_2_e = e0x * e0x + e0y * e0y;
-                solve_orient_roots(e.va, e.vb, vv, [&](double r) {
-                    if (0.8 * r >= t_max) return;
-                    const double abx = (uv[e.vb][0] - uv[e.va][0]) + r * (du[e.vb][0] - du[e.va][0]);
-                    const double aby = (uv[e.vb][1] - uv[e.va][1]) + r * (du[e.vb][1] - du[e.va][1]);
-                    const double avx = (uv[vv][0] - uv[e.va][0]) + r * (du[vv][0] - du[e.va][0]);
-                    const double avy = (uv[vv][1] - uv[e.va][1]) + r * (du[vv][1] - du[e.va][1]);
-                    const double ab2 = abx * abx + aby * aby;
-                    const double dot_av = avx * abx + avy * aby;
-                    if (ab2 <= 1e-18 * l0_2_e || (dot_av >= -1e-7 * ab2 && dot_av <= (1.0 + 1e-7) * ab2)) {
-                        t_max = std::min(t_max, 0.8 * r);
-                    }
-                });
-            });
-        }
-    }
-    return std::max(0.0, t_max);
-}
-
-template <class AreaWeightFn>
-static bool push_scaf_tri_2d(const std::vector<UV>& uv,
-                             std::vector<AlignTri>& tris,
-                             std::size_t va, std::size_t vb, std::size_t vc,
-                             AreaWeightFn&& area_weight_fn) {
-    const UV e1{uv[vb][0] - uv[va][0], uv[vb][1] - uv[va][1]};
-    const UV e2{uv[vc][0] - uv[va][0], uv[vc][1] - uv[va][1]};
-    const UV e3{uv[vc][0] - uv[vb][0], uv[vc][1] - uv[vb][1]};
-    const double det = e1[0] * e2[1] - e1[1] * e2[0];
-    const double max_e2 = std::max({e1[0] * e1[0] + e1[1] * e1[1],
-                                    e2[0] * e2[0] + e2[1] * e2[1],
-                                    e3[0] * e3[0] + e3[1] * e3[1]});
-    if (!(std::isfinite(det) && max_e2 > 0.0 && det > 1e-15 * max_e2 && std::isfinite(1.0 / det))) {
-        return false;
-    }
-    const double inv_det = 1.0 / det;
-    AlignTri st{};
-    st.face = {va, vb, vc};
-    st.grad[1] = {e2[1] * inv_det, -e2[0] * inv_det};
-    st.grad[2] = {-e1[1] * inv_det, e1[0] * inv_det};
-    st.grad[0] = {-(st.grad[1][0] + st.grad[2][0]), -(st.grad[1][1] + st.grad[2][1])};
-    const double grad2_sum =
-        (st.grad[0][0] * st.grad[0][0] + st.grad[0][1] * st.grad[0][1]) +
-        (st.grad[1][0] * st.grad[1][0] + st.grad[1][1] * st.grad[1][1]) +
-        (st.grad[2][0] * st.grad[2][0] + st.grad[2][1] * st.grad[2][1]);
-    if (!std::isfinite(grad2_sum)) return false;
-    st.area2 = area_weight_fn(det, grad2_sum);
-    tris.push_back(st);
-    return true;
-}
+using detail::LoopEdgeGrid2D;
+using detail::LoopSpatialWorkspace;
+using detail::hole_loop_ccd_step;
+using detail::hole_loops_valid_2d;
+using detail::validate_hole_loops_topology;
 
 static bool build_outer_scaf_scaffold(const std::vector<std::size_t>& outer_loop_in,
                                       std::vector<UV>& uv,
@@ -6647,12 +6200,27 @@ static bool build_outer_scaf_scaffold(const std::vector<std::size_t>& outer_loop
         for (std::size_t v : loop) {
             if (!seen_v.insert(v).second) return false;
         }
+        auto cross2 = [](const UV& a, const UV& b, const UV& c) noexcept -> double {
+            return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+        };
         for (std::size_t i = 0; i < m; ++i) {
             const UV& a0 = uv[loop[i]];
             const UV& a1 = uv[loop[(i + 1) % m]];
+            const double ax0 = std::min(a0[0], a1[0]), ax1 = std::max(a0[0], a1[0]);
+            const double ay0 = std::min(a0[1], a1[1]), ay1 = std::max(a0[1], a1[1]);
             for (std::size_t j = i + 2; j < m; ++j) {
                 if (i == 0 && j == m - 1) continue;
-                if (segments_intersect_2d(a0, a1, uv[loop[j]], uv[loop[(j + 1) % m]])) {
+                const UV& b0 = uv[loop[j]];
+                const UV& b1 = uv[loop[(j + 1) % m]];
+                const double bx0 = std::min(b0[0], b1[0]), bx1 = std::max(b0[0], b1[0]);
+                const double by0 = std::min(b0[1], b1[1]), by1 = std::max(b0[1], b1[1]);
+                if (ax1 < bx0 || bx1 < ax0 || ay1 < by0 || by1 < ay0) continue;
+                const double o1 = cross2(a0, a1, b0);
+                const double o2 = cross2(a0, a1, b1);
+                const double o3 = cross2(b0, b1, a0);
+                const double o4 = cross2(b0, b1, a1);
+                if (((o1 >= 0.0 && o2 <= 0.0) || (o1 <= 0.0 && o2 >= 0.0)) &&
+                    ((o3 >= 0.0 && o4 <= 0.0) || (o3 <= 0.0 && o4 >= 0.0))) {
                     return false;
                 }
             }
@@ -6725,10 +6293,33 @@ static bool build_outer_scaf_scaffold(const std::vector<std::size_t>& outer_loop
         tris.resize(base_nt);
         return false;
     };
-    auto outer_area2 = [](double det, double grad2_sum) noexcept -> double {
+    auto push_scaf_tri = [&](std::size_t va, std::size_t vb, std::size_t vc) -> bool {
+        const UV e1{uv[vb][0] - uv[va][0], uv[vb][1] - uv[va][1]};
+        const UV e2{uv[vc][0] - uv[va][0], uv[vc][1] - uv[va][1]};
+        const UV e3{uv[vc][0] - uv[vb][0], uv[vc][1] - uv[vb][1]};
+        const double det = e1[0] * e2[1] - e1[1] * e2[0];
+        const double max_e2 = std::max({e1[0] * e1[0] + e1[1] * e1[1],
+                                        e2[0] * e2[0] + e2[1] * e2[1],
+                                        e3[0] * e3[0] + e3[1] * e3[1]});
+        if (!(std::isfinite(det) && max_e2 > 0.0 && det > 1e-15 * max_e2 && std::isfinite(1.0 / det))) {
+            return false;
+        }
+        const double inv_det = 1.0 / det;
+        AlignTri st{};
+        st.face = {va, vb, vc};
+        st.grad[1] = {e2[1] * inv_det, -e2[0] * inv_det};
+        st.grad[2] = {-e1[1] * inv_det, e1[0] * inv_det};
+        st.grad[0] = {-(st.grad[1][0] + st.grad[2][0]), -(st.grad[1][1] + st.grad[2][1])};
+        const double grad2_sum =
+            (st.grad[0][0] * st.grad[0][0] + st.grad[0][1] * st.grad[0][1]) +
+            (st.grad[1][0] * st.grad[1][0] + st.grad[1][1] * st.grad[1][1]) +
+            (st.grad[2][0] * st.grad[2][0] + st.grad[2][1] * st.grad[2][1]);
+        if (!std::isfinite(grad2_sum)) return false;
         const double a_min_stiff = 1e-5 / std::max(grad2_sum, 1e-30);
         const double a_max_stiff = 5e-4 / std::max(grad2_sum, 1e-30);
-        return std::clamp(1e-5 * det, a_min_stiff, a_max_stiff);
+        st.area2 = std::clamp(1e-5 * det, a_min_stiff, a_max_stiff);
+        tris.push_back(st);
+        return true;
     };
 
     // Triangulate every concave pocket between consecutive hull vertices while
@@ -6773,7 +6364,7 @@ static bool build_outer_scaf_scaffold(const std::vector<std::size_t>& outer_loop
             return rollback();
         }
         for (const auto& pf : pocket_tris) {
-            if (!push_scaf_tri_2d(uv, tris, pf[0], pf[1], pf[2], outer_area2)) return rollback();
+            if (!push_scaf_tri(pf[0], pf[1], pf[2])) return rollback();
         }
     }
 
@@ -6824,15 +6415,13 @@ static bool build_outer_scaf_scaffold(const std::vector<std::size_t>& outer_loop
             if (ib - ia == 1) {
                 const std::size_t a0 = cur_ring[ia];
                 const std::size_t a1 = cur_ring[ib % n_c];
-                if (!push_scaf_tri_2d(uv, tris, a0, va_out, vb_out, outer_area2) ||
-                    !push_scaf_tri_2d(uv, tris, a0, vb_out, a1, outer_area2)) return rollback();
+                if (!push_scaf_tri(a0, va_out, vb_out) || !push_scaf_tri(a0, vb_out, a1)) return rollback();
             } else {
                 const std::size_t a0 = cur_ring[ia];
                 const std::size_t a1 = cur_ring[ia + 1];
                 const std::size_t a2 = cur_ring[ib % n_c];
-                if (!push_scaf_tri_2d(uv, tris, a0, va_out, a1, outer_area2) ||
-                    !push_scaf_tri_2d(uv, tris, a1, va_out, vb_out, outer_area2) ||
-                    !push_scaf_tri_2d(uv, tris, a1, vb_out, a2, outer_area2)) return rollback();
+                if (!push_scaf_tri(a0, va_out, a1) || !push_scaf_tri(a1, va_out, vb_out) ||
+                    !push_scaf_tri(a1, vb_out, a2)) return rollback();
             }
         }
         cur_ring = std::move(next_ring);
@@ -8065,6 +7654,20 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
             const FaVertFaceRef* vfrp = fa_vf_refs.data();
             auto star_energy = [&](std::size_t v, const UV& pos) noexcept -> double {
                 if (v < cur_nv && v_ref_head[v] >= 0) {
+                    auto cr = [](const UV& p, const UV& q, const UV& r) noexcept -> double {
+                        return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+                    };
+                    auto seg_hit = [&](const UV& a0, const UV& a1, const UV& b0, const UV& b1) noexcept -> bool {
+                        const double ax0 = std::min(a0[0], a1[0]), ax1 = std::max(a0[0], a1[0]);
+                        const double ay0 = std::min(a0[1], a1[1]), ay1 = std::max(a0[1], a1[1]);
+                        const double bx0 = std::min(b0[0], b1[0]), bx1 = std::max(b0[0], b1[0]);
+                        const double by0 = std::min(b0[1], b1[1]), by1 = std::max(b0[1], b1[1]);
+                        if (ax1 < bx0 || bx1 < ax0 || ay1 < by0 || by1 < ay0) return false;
+                        const double o1 = cr(a0, a1, b0), o2 = cr(a0, a1, b1);
+                        const double o3 = cr(b0, b1, a0), o4 = cr(b0, b1, a1);
+                        return ((o1 >= 0.0 && o2 <= 0.0) || (o1 <= 0.0 && o2 >= 0.0)) &&
+                               ((o3 >= 0.0 && o4 <= 0.0) || (o3 <= 0.0 && o4 >= 0.0));
+                    };
                     auto hinge_fold = [&](const UV& a, const UV& b, const UV& c) noexcept -> bool {
                         const double ux = a[0] - b[0], uy = a[1] - b[1];
                         const double wx = c[0] - b[0], wy = c[1] - b[1];
@@ -8116,10 +7719,10 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
                                 const UV& q1 = uv[qb];
                                 const bool check_prev = same_loop ? (j != kp2) : (qa != vp && qb != vp);
                                 const bool check_next = same_loop ? (j != kn) : (qa != vn && qb != vn);
-                                if (check_prev && segments_intersect_2d(p_prev, pos, q0, q1)) {
+                                if (check_prev && seg_hit(p_prev, pos, q0, q1)) {
                                     return std::numeric_limits<double>::infinity();
                                 }
-                                if (check_next && segments_intersect_2d(pos, p_next, q0, q1)) {
+                                if (check_next && seg_hit(pos, p_next, q0, q1)) {
                                     return std::numeric_limits<double>::infinity();
                                 }
                             }
@@ -8897,8 +8500,31 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
                     flip_order = all_n;
                     return true;
                 };
-                auto hole_area2 = [&](double /*det*/, double grad2_sum) noexcept -> double {
-                    return std::min(scaf_cap, 0.25 / std::max(grad2_sum, 1e-30));
+                auto push_scaf_tri = [&](std::size_t va, std::size_t vb, std::size_t vc) -> bool {
+                    const UV e1{uv[vb][0] - uv[va][0], uv[vb][1] - uv[va][1]};
+                    const UV e2{uv[vc][0] - uv[va][0], uv[vc][1] - uv[va][1]};
+                    const UV e3{uv[vc][0] - uv[vb][0], uv[vc][1] - uv[vb][1]};
+                    const double det = e1[0] * e2[1] - e1[1] * e2[0];
+                    const double max_e2 = std::max({e1[0] * e1[0] + e1[1] * e1[1],
+                                                    e2[0] * e2[0] + e2[1] * e2[1],
+                                                    e3[0] * e3[0] + e3[1] * e3[1]});
+                    if (!(std::isfinite(det) && det > 1e-15 * max_e2 && std::isfinite(1.0 / det))) {
+                        return false;
+                    }
+                    const double inv_det = 1.0 / det;
+                    AlignTri st{};
+                    st.face = {va, vb, vc};
+                    st.grad[1] = {e2[1] * inv_det, -e2[0] * inv_det};
+                    st.grad[2] = {-e1[1] * inv_det, e1[0] * inv_det};
+                    st.grad[0] = {-(st.grad[1][0] + st.grad[2][0]), -(st.grad[1][1] + st.grad[2][1])};
+                    const double grad2_sum =
+                        (st.grad[0][0] * st.grad[0][0] + st.grad[0][1] * st.grad[0][1]) +
+                        (st.grad[1][0] * st.grad[1][0] + st.grad[1][1] * st.grad[1][1]) +
+                        (st.grad[2][0] * st.grad[2][0] + st.grad[2][1] * st.grad[2][1]);
+                    if (!std::isfinite(grad2_sum)) return false;
+                    st.area2 = std::min(scaf_cap, 0.25 / std::max(grad2_sum, 1e-30));
+                    tris.push_back(st);
+                    return true;
                 };
                 bool flip_ord = false;
                 bool use_star = hole_tris_ok(ap, flip_ord);
@@ -8920,7 +8546,7 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
                     for (std::size_t k = 0; k < m; ++k) {
                         const std::size_t va = flip_ord ? lp[k] : lp[(k + 1) % m];
                         const std::size_t vb = flip_ord ? lp[(k + 1) % m] : lp[k];
-                        if (!push_scaf_tri_2d(uv, tris, va, vb, v_ap, hole_area2)) { all_added = false; break; }
+                        if (!push_scaf_tri(va, vb, v_ap)) { all_added = false; break; }
                     }
                     if (!all_added) {
                         tris.resize(base_nt);
@@ -8929,12 +8555,71 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
                 } else if (m <= 2048) {
                     // Non-star-shaped internal hole (e.g. curved crack after 1-ring inflation):
                     // triangulate directly by 2D ear-clipping (0 extra vertices).
+                    std::vector<std::size_t> poly = lp;
+                    double area2_p = 0.0;
+                    for (std::size_t k = 0; k < m; ++k) {
+                        const UV& p0 = uv[poly[k]];
+                        const UV& p1 = uv[poly[(k + 1) % m]];
+                        area2_p += p0[0] * p1[1] - p1[0] * p0[1];
+                    }
+                    if (area2_p < 0.0) std::reverse(poly.begin(), poly.end());
                     std::vector<Face> ear_tris;
-                    if (ear_clip_polygon_2d(lp, uv, ear_tris, 2048, EarClipPolicy::MaxQuality)) {
+                    ear_tris.reserve(m - 2);
+                    bool ear_ok = true;
+                    while (poly.size() > 3) {
+                        const std::size_t n_p = poly.size();
+                        std::size_t best_i = kAbsentSz;
+                        double best_q = -1.0;
+                        for (std::size_t i = 0; i < n_p; ++i) {
+                            const std::size_t vp = poly[(i + n_p - 1) % n_p];
+                            const std::size_t vc = poly[i];
+                            const std::size_t vn = poly[(i + 1) % n_p];
+                            const UV& a = uv[vp];
+                            const UV& b = uv[vc];
+                            const UV& c = uv[vn];
+                            const double e1x = b[0] - a[0], e1y = b[1] - a[1];
+                            const double e2x = c[0] - a[0], e2y = c[1] - a[1];
+                            const double e3x = c[0] - b[0], e3y = c[1] - b[1];
+                            const double det = e1x * e2y - e1y * e2x;
+                            const double max_e2 = std::max({e1x * e1x + e1y * e1y,
+                                                            e2x * e2x + e2y * e2y,
+                                                            e3x * e3x + e3y * e3y});
+                            if (!(std::isfinite(det) && max_e2 > 0.0 && det > 1e-15 * max_e2)) continue;
+                            const double q = det / max_e2;
+                            if (q <= best_q) continue;
+                            bool contains = false;
+                            const double inv_d = 1.0 / det;
+                            for (std::size_t j = 0; j < n_p; ++j) {
+                                const std::size_t vj = poly[j];
+                                if (vj == vp || vj == vc || vj == vn) continue;
+                                const double dx = uv[vj][0] - a[0];
+                                const double dy = uv[vj][1] - a[1];
+                                const double w1 = (dx * e2y - dy * e2x) * inv_d;
+                                const double w2 = (e1x * dy - e1y * dx) * inv_d;
+                                const double w0 = 1.0 - w1 - w2;
+                                if (w0 >= -1e-12 && w1 >= -1e-12 && w2 >= -1e-12) {
+                                    contains = true;
+                                    break;
+                                }
+                            }
+                            if (!contains) {
+                                best_q = q;
+                                best_i = i;
+                            }
+                        }
+                        if (best_i == kAbsentSz) { ear_ok = false; break; }
+                        const std::size_t vp = poly[(best_i + n_p - 1) % n_p];
+                        const std::size_t vc = poly[best_i];
+                        const std::size_t vn = poly[(best_i + 1) % n_p];
+                        ear_tris.push_back({vp, vc, vn});
+                        poly.erase(poly.begin() + static_cast<std::ptrdiff_t>(best_i));
+                    }
+                    if (ear_ok && poly.size() == 3) {
+                        ear_tris.push_back({poly[0], poly[1], poly[2]});
                         const std::size_t base_nt = tris.size();
                         bool all_added = true;
                         for (const auto& ef : ear_tris) {
-                            if (!push_scaf_tri_2d(uv, tris, ef[0], ef[1], ef[2], hole_area2)) { all_added = false; break; }
+                            if (!push_scaf_tri(ef[0], ef[1], ef[2])) { all_added = false; break; }
                         }
                         if (!all_added) tris.resize(base_nt);
                     }
@@ -9251,9 +8936,7 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
                 const double hole_bar_kappa =
                     1e-2 * (2.0 * std::max(total_area, 1e-12) /
                             static_cast<double>(std::max<std::size_t>(1, nf)));
-                LoopEdgeGrid2D bar_grid;
-                std::vector<std::uint32_t> bar_seen;
-                std::uint32_t bar_stamp = 0;
+                LoopSpatialWorkspace loop_ws;
                 auto rebuild_loop_dhats = [&]() {
                     const std::size_t nh = guarded_loops.size();
                     loop_edge_dhat.assign(nh, {});
@@ -9280,10 +8963,8 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
                                                             loop_edge_dhat[h][k]);
                         }
                     }
-                    bar_grid.edges.clear();
-                    bar_grid.edges.reserve(total_guarded_edges);
-                    bar_seen.assign(total_guarded_edges, 0);
-                    bar_stamp = 0;
+                    loop_ws.prepare(total_guarded_edges, fa_pool.size());
+                    loop_ws.grid.edges.clear();
                 };
                 auto eval_hole_barrier = [&](const std::vector<UV>& x,
                                              UV* opt_rhs,
@@ -9291,7 +8972,10 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
                     if (guarded_loops.empty()) return 0.0;
                     const std::size_t nh = guarded_loops.size();
                     double e_bar = 0.0;
-                    auto add_bar_term = [&](double d, double d_hat, auto&& scatter_fn) -> bool {
+                    auto eval_bar_scalar = [&](double d, double d_hat, double& e_out,
+                                               double& f_mag_out, double& h_iso_out,
+                                               bool need_deriv, bool& active_out) noexcept -> bool {
+                        active_out = false;
                         if (!(std::isfinite(d) && d > 0.0)) return false;
                         if (!(std::isfinite(d_hat) && d_hat > 0.0 && d < d_hat)) return true;
                         const double u = d / d_hat;
@@ -9301,8 +8985,9 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
                         const double log_u = std::log(u);
                         const double e_term = -hole_bar_kappa * om_u * om_u * log_u;
                         if (!std::isfinite(e_term)) return false;
-                        e_bar += e_term;
-                        if (opt_rhs || opt_hdiag) {
+                        e_out = e_term;
+                        active_out = true;
+                        if (need_deriv) {
                             const double f_mag = (hole_bar_kappa / d_hat) * om_u * (-2.0 * log_u + om_u / u);
                             const double b_dd = (hole_bar_kappa / (d_hat * d_hat)) *
                                                 (-2.0 * log_u + om_u * (1.0 + 3.0 * u) / (u * u));
@@ -9310,11 +8995,15 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
                             if (!std::isfinite(f_mag) || !std::isfinite(b_dd) || !std::isfinite(h_iso)) {
                                 return false;
                             }
-                            scatter_fn(f_mag, h_iso);
+                            f_mag_out = f_mag;
+                            h_iso_out = h_iso;
                         }
                         return true;
                     };
+                    auto& bar_grid = loop_ws.grid;
+                    loop_ws.prepare(total_guarded_edges, fa_pool.size());
                     bar_grid.edges.clear();
+                    const bool need_deriv = (opt_rhs != nullptr || opt_hdiag != nullptr);
                     for (std::size_t h = 0; h < nh; ++h) {
                         const auto& lp = guarded_loops[h];
                         const std::size_t m = lp.size();
@@ -9327,7 +9016,14 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
                             const double ex = bx - ax;
                             const double ey = by - ay;
                             const double d = std::hypot(ex, ey);
-                            if (!add_bar_term(d, d_hat, [&](double f_mag, double h_iso) {
+                            double e_term = 0.0, f_mag = 0.0, h_iso = 0.0;
+                            bool active = false;
+                            if (!eval_bar_scalar(d, d_hat, e_term, f_mag, h_iso, need_deriv, active)) {
+                                return std::numeric_limits<double>::infinity();
+                            }
+                            if (active) {
+                                e_bar += e_term;
+                                if (need_deriv) {
                                     const double nx = ex / d;
                                     const double ny = ey / d;
                                     if (opt_rhs) {
@@ -9344,8 +9040,7 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
                                         opt_hdiag[vb] += 2.0 * h_iso;
                                         opt_hdiag[va] += 2.0 * h_iso;
                                     }
-                                })) {
-                                return std::numeric_limits<double>::infinity();
+                                }
                             }
                             bar_grid.edges.push_back({std::min(ax, bx) - d_hat, std::min(ay, by) - d_hat,
                                                       std::max(ax, bx) + d_hat, std::max(ay, by) + d_hat,
@@ -9354,19 +9049,44 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
                         }
                     }
                     bar_grid.build();
-                    if (bar_seen.size() < bar_grid.edges.size()) {
-                        bar_seen.assign(bar_grid.edges.size(), 0);
-                        bar_stamp = 0;
-                    }
-                    bool ok = true;
-                    for (std::size_t h1 = 0; h1 < nh && ok; ++h1) {
-                        const auto& l1 = guarded_loops[h1];
-                        for (std::size_t vi = 0; vi < l1.size() && ok; ++vi) {
-                            const std::size_t vv = l1[vi];
-                            const double vdh = loop_vert_dhat[h1][vi];
+                    const std::size_t n_edges = bar_grid.edges.size();
+                    if (n_edges == 0) return e_bar;
+
+                    auto scatter_term = [&](std::size_t vv, std::size_t va, std::size_t vb,
+                                            double t, double f_mag, double nx, double ny, double h_iso) {
+                        if (opt_rhs) {
+                            if (vv < outer_pin_beg) {
+                                opt_rhs[vv][0] += f_mag * nx;
+                                opt_rhs[vv][1] += f_mag * ny;
+                            }
+                            if (va < outer_pin_beg) {
+                                opt_rhs[va][0] -= (1.0 - t) * f_mag * nx;
+                                opt_rhs[va][1] -= (1.0 - t) * f_mag * ny;
+                            }
+                            if (vb < outer_pin_beg) {
+                                opt_rhs[vb][0] -= t * f_mag * nx;
+                                opt_rhs[vb][1] -= t * f_mag * ny;
+                            }
+                        }
+                        if (opt_hdiag) {
+                            opt_hdiag[vv] += 2.0 * h_iso;
+                            opt_hdiag[va] += 2.0 * (1.0 - t) * h_iso;
+                            opt_hdiag[vb] += 2.0 * t * h_iso;
+                        }
+                    };
+
+                    const bool use_parallel =
+                        (fa_pool.size() > 1 && n_edges >= 2 * detail::kLoopSpatialQueryGrain);
+                    if (!use_parallel) {
+                        auto& scratch = loop_ws.workers[0];
+                        bool ok = true;
+                        for (std::size_t qi = 0; qi < n_edges && ok; ++qi) {
+                            const auto& ev = bar_grid.edges[qi];
+                            const std::size_t vv = ev.va;
+                            const double vdh = loop_vert_dhat[ev.lid][ev.eid];
                             const double vx = x[vv][0];
                             const double vy = x[vv][1];
-                            bar_grid.query(vx - vdh, vy - vdh, vx + vdh, vy + vdh, bar_seen, bar_stamp,
+                            bar_grid.query(vx - vdh, vy - vdh, vx + vdh, vy + vdh, scratch.seen, scratch.stamp,
                                            [&](std::uint32_t ei) {
                                                if (!ok) return;
                                                const auto& e = bar_grid.edges[ei];
@@ -9391,35 +9111,104 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
                                                const double ry = (t <= 0.5) ? (avy - t * aby)
                                                                             : ((vy - by) + (1.0 - t) * aby);
                                                const double d = std::hypot(rx, ry);
-                                               if (!add_bar_term(d, dh, [&](double f_mag, double h_iso) {
-                                                       const double nx = rx / d;
-                                                       const double ny = ry / d;
-                                                       if (opt_rhs) {
-                                                           if (vv < outer_pin_beg) {
-                                                               opt_rhs[vv][0] += f_mag * nx;
-                                                               opt_rhs[vv][1] += f_mag * ny;
-                                                           }
-                                                           if (e.va < outer_pin_beg) {
-                                                               opt_rhs[e.va][0] -= (1.0 - t) * f_mag * nx;
-                                                               opt_rhs[e.va][1] -= (1.0 - t) * f_mag * ny;
-                                                           }
-                                                           if (e.vb < outer_pin_beg) {
-                                                               opt_rhs[e.vb][0] -= t * f_mag * nx;
-                                                               opt_rhs[e.vb][1] -= t * f_mag * ny;
-                                                           }
-                                                       }
-                                                       if (opt_hdiag) {
-                                                           opt_hdiag[vv] += 2.0 * h_iso;
-                                                           opt_hdiag[e.va] += 2.0 * (1.0 - t) * h_iso;
-                                                           opt_hdiag[e.vb] += 2.0 * t * h_iso;
-                                                       }
-                                                   })) {
+                                               double e_term = 0.0, f_mag = 0.0, h_iso = 0.0;
+                                               bool active = false;
+                                               if (!eval_bar_scalar(d, dh, e_term, f_mag, h_iso, need_deriv, active)) {
                                                    ok = false;
+                                                   return;
+                                               }
+                                               if (active) {
+                                                   e_bar += e_term;
+                                                   if (need_deriv) {
+                                                       scatter_term(vv, e.va, e.vb, t, f_mag, rx / d, ry / d, h_iso);
+                                                   }
                                                }
                                            });
                         }
+                        return ok ? e_bar : std::numeric_limits<double>::infinity();
                     }
-                    return ok ? e_bar : std::numeric_limits<double>::infinity();
+
+                    const std::size_t max_t =
+                        std::clamp<std::size_t>(n_edges / detail::kLoopSpatialQueryGrain, 1, fa_pool.size());
+                    for (std::size_t t = 0; t < max_t; ++t) {
+                        loop_ws.worker_ok[t] = 1;
+                        loop_ws.worker_ebar[t] = 0.0;
+                        if (need_deriv) loop_ws.worker_terms[t].clear();
+                    }
+                    fa_pool.parallel_chunks(
+                        n_edges, detail::kLoopSpatialQueryGrain,
+                        [&](std::size_t tid, std::size_t, std::size_t beg, std::size_t end) {
+                            auto& scratch = loop_ws.workers[tid];
+                            auto& terms = loop_ws.worker_terms[tid];
+                            bool loc_ok = true;
+                            double loc_e = 0.0;
+                            for (std::size_t qi = beg; qi < end && loc_ok; ++qi) {
+                                const auto& ev = bar_grid.edges[qi];
+                                const std::size_t vv = ev.va;
+                                const double vdh = loop_vert_dhat[ev.lid][ev.eid];
+                                const double vx = x[vv][0];
+                                const double vy = x[vv][1];
+                                bar_grid.query(vx - vdh, vy - vdh, vx + vdh, vy + vdh, scratch.seen, scratch.stamp,
+                                               [&](std::uint32_t ei) {
+                                                   if (!loc_ok) return;
+                                                   const auto& e = bar_grid.edges[ei];
+                                                   if (vv == e.va || vv == e.vb) return;
+                                                   const double dh = 0.5 * (vdh + e.dhat);
+                                                   if (!(dh > 0.0)) return;
+                                                   const double ax = x[e.va][0], ay = x[e.va][1];
+                                                   const double bx = x[e.vb][0], by = x[e.vb][1];
+                                                   if (vx < std::min(ax, bx) - dh || vx > std::max(ax, bx) + dh ||
+                                                       vy < std::min(ay, by) - dh || vy > std::max(ay, by) + dh) {
+                                                       return;
+                                                   }
+                                                   const double abx = bx - ax, aby = by - ay;
+                                                   const double avx = vx - ax, avy = vy - ay;
+                                                   const double ab2 = abx * abx + aby * aby;
+                                                   const double t = (ab2 > 1e-30)
+                                                                        ? std::clamp((avx * abx + avy * aby) / ab2,
+                                                                                     0.0, 1.0)
+                                                                        : 0.5;
+                                                   const double rx = (t <= 0.5) ? (avx - t * abx)
+                                                                                : ((vx - bx) + (1.0 - t) * abx);
+                                                   const double ry = (t <= 0.5) ? (avy - t * aby)
+                                                                                : ((vy - by) + (1.0 - t) * aby);
+                                                   const double d = std::hypot(rx, ry);
+                                                   double e_term = 0.0, f_mag = 0.0, h_iso = 0.0;
+                                                   bool active = false;
+                                                   if (!eval_bar_scalar(d, dh, e_term, f_mag, h_iso, need_deriv, active)) {
+                                                       loc_ok = false;
+                                                       return;
+                                                   }
+                                                   if (active) {
+                                                       if (need_deriv) {
+                                                           terms.push_back({vv, e.va, e.vb, t, e_term, f_mag,
+                                                                            rx / d, ry / d, h_iso});
+                                                       } else {
+                                                           loc_e += e_term;
+                                                       }
+                                                   }
+                                               });
+                            }
+                            loop_ws.worker_ok[tid] = loc_ok ? std::uint8_t{1} : std::uint8_t{0};
+                            loop_ws.worker_ebar[tid] = loc_e;
+                        });
+                    for (std::size_t t = 0; t < max_t; ++t) {
+                        if (!loop_ws.worker_ok[t]) return std::numeric_limits<double>::infinity();
+                    }
+                    if (need_deriv) {
+                        for (std::size_t t = 0; t < max_t; ++t) {
+                            for (const auto& term : loop_ws.worker_terms[t]) {
+                                e_bar += term.e_term;
+                                scatter_term(term.vv, term.va, term.vb, term.t, term.f_mag,
+                                             term.nx, term.ny, term.h_iso);
+                            }
+                        }
+                    } else {
+                        for (std::size_t t = 0; t < max_t; ++t) {
+                            e_bar += loop_ws.worker_ebar[t];
+                        }
+                    }
+                    return e_bar;
                 };
                 if (use_hole_capped_path && !hole_rings_saved.empty()) {
                     std::vector<double> hole_signs;
@@ -9428,7 +9217,7 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
                         hole_signs.push_back(signed_loop_area2_2d(hlp, uv) >= 0.0 ? 1.0 : -1.0);
                     }
                     bool hole_ipc_ok = false;
-                    if (hole_loops_valid_2d(hole_rings_saved, hole_signs, uv)) {
+                    if (hole_loops_valid_2d(hole_rings_saved, hole_signs, uv, &loop_ws, &fa_pool, false)) {
                         guarded_loops = hole_rings_saved;
                         guarded_area_signs = std::move(hole_signs);
                         rebuild_loop_dhats();
@@ -9456,7 +9245,7 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
                         std::vector<double> tmp_signs = guarded_area_signs;
                         tmp_loops.push_back(outer_loop);
                         tmp_signs.push_back(signed_loop_area2_2d(outer_loop, uv) >= 0.0 ? 1.0 : -1.0);
-                        if (hole_loops_valid_2d(tmp_loops, tmp_signs, uv)) {
+                        if (hole_loops_valid_2d(tmp_loops, tmp_signs, uv, &loop_ws, &fa_pool, false)) {
                             guarded_loops = std::move(tmp_loops);
                             guarded_area_signs = std::move(tmp_signs);
                             rebuild_loop_dhats();
@@ -9472,6 +9261,8 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
                     }
                 }
                 const bool guard_holes_ccd = !guarded_loops.empty();
+                const bool guarded_topology_validated =
+                    guard_holes_ccd && validate_hole_loops_topology(guarded_loops, nv);
                 sr.outer_ipc = outer_guarded_ipc;
                 auto eval_stage_energy = [&](const std::vector<UV>& x) -> double {
                     const double es = compute_energy(x);
@@ -9828,7 +9619,10 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
                     sr.gnorm = std::sqrt(grad_sq / static_cast<double>(std::max<std::size_t>(1, 2 * nv_s)));
 
                     double step = flip_free_step(tris, uv, du, &fa_pool);
-                    if (guard_holes_ccd) step = std::min(step, hole_loop_ccd_step(guarded_loops, uv, du));
+                    if (guard_holes_ccd) {
+                        step = std::min(step, hole_loop_ccd_step(guarded_loops, uv, du, &loop_ws, &fa_pool,
+                                                                 guarded_topology_validated));
+                    }
                     double accepted_step = 0.0;
                     double e_next = e_cur;
                     bool accepted = false;
@@ -9843,7 +9637,9 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
                         });
                         e_next = eval_stage_energy(cand);
                         if (std::isfinite(e_next) && e_next < e_cur &&
-                            (!guard_holes_ccd || hole_loops_valid_2d(guarded_loops, guarded_area_signs, cand))) {
+                            (!guard_holes_ccd ||
+                             hole_loops_valid_2d(guarded_loops, guarded_area_signs, cand, &loop_ws, &fa_pool,
+                                                 guarded_topology_validated))) {
                             if (use_aa) {
                                 for (std::size_t i = 0; i < nv_s; ++i) {
                                     aa_g_cur[i] = {cand[i][0] - uv[i][0], cand[i][1] - uv[i][1]};
@@ -9917,8 +9713,11 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
                                                 if (min_det_all(aa_cand) > 0.0 &&
                                                     flip_free_step(tris, uv, aa_du, &fa_pool) >= 1.0 &&
                                                     (!guard_holes_ccd ||
-                                                     (hole_loop_ccd_step(guarded_loops, uv, aa_du) >= 1.0 &&
-                                                      hole_loops_valid_2d(guarded_loops, guarded_area_signs, aa_cand)))) {
+                                                     (hole_loop_ccd_step(guarded_loops, uv, aa_du, &loop_ws, &fa_pool,
+                                                                         guarded_topology_validated) >= 1.0 &&
+                                                      hole_loops_valid_2d(guarded_loops, guarded_area_signs, aa_cand,
+                                                                          &loop_ws, &fa_pool,
+                                                                          guarded_topology_validated)))) {
                                                     const double e_aa = eval_stage_energy(aa_cand);
                                                     if (std::isfinite(e_aa) && e_aa < e_next) {
                                                         uv.swap(aa_cand);
@@ -18084,31 +17883,6 @@ bool try_extract_surface_nets_nonempty(
     }
 }
 
-static Geometry build_coarse_geometry(const Geometry& field_geo,
-                                      std::size_t z_lo,
-                                      std::size_t stride) {
-    Geometry cg = field_geo;
-    cg.origin[2] += static_cast<double>(z_lo) * field_geo.spacing[2];
-    for (int d = 0; d < 3; ++d) cg.spacing[d] *= static_cast<double>(stride);
-    return cg;
-}
-
-static SurfaceNetsOptions make_coarse_surface_nets_options(
-    const SurfaceNetsOptions& sn_opt,
-    bool has_mask,
-    std::size_t stride) {
-    SurfaceNetsOptions csn = sn_opt;
-    csn.require_mask = (sn_opt.require_mask && has_mask);
-    csn.jump_guard_turns = 0.0;
-    csn.guide_smooth_sigma = sn_opt.guide_smooth_sigma > 0.0
-                                 ? (sn_opt.guide_smooth_sigma / static_cast<double>(stride))
-                                 : 0.0;
-    csn.min_component_faces = sn_opt.min_component_faces > 0
-                                  ? std::max<std::size_t>(1, sn_opt.min_component_faces / (stride * stride))
-                                  : 0;
-    return csn;
-}
-
 std::string extract_sheet_impl(const Path& config_path, const Path& output,
                                const detail::StatusBatchTransport* test_transport) {
     require_arg(output.has_filename() && output.filename() != "." && output.filename() != "..",
@@ -20070,9 +19844,26 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                 coarse_active_cells.clear();
                 coarse_active_cells.shrink_to_fit();
 
-                const Geometry cgeo_base = build_coarse_geometry(field_geo, z_lo, coarse_stride);
-                const SurfaceNetsOptions csn_base =
-                    make_coarse_surface_nets_options(sn_opt, !mask_path.empty(), coarse_stride);
+                auto build_coarse_geo = [&](std::size_t s) {
+                    Geometry cg = field_geo;
+                    cg.origin[2] += static_cast<double>(z_lo) * field_geo.spacing[2];
+                    for (int d = 0; d < 3; ++d) cg.spacing[d] *= static_cast<double>(s);
+                    return cg;
+                };
+                auto make_coarse_sn = [&](std::size_t s) {
+                    SurfaceNetsOptions csn = sn_opt;
+                    csn.require_mask = (sn_opt.require_mask && !mask_path.empty());
+                    csn.jump_guard_turns = 0.0;
+                    csn.guide_smooth_sigma = sn_opt.guide_smooth_sigma > 0.0
+                                                 ? (sn_opt.guide_smooth_sigma / static_cast<double>(s))
+                                                 : 0.0;
+                    csn.min_component_faces = sn_opt.min_component_faces > 0
+                                                  ? std::max<std::size_t>(1, sn_opt.min_component_faces / (s * s))
+                                                  : 0;
+                    return csn;
+                };
+                const Geometry cgeo_base = build_coarse_geo(coarse_stride);
+                const SurfaceNetsOptions csn_base = make_coarse_sn(coarse_stride);
                 if (phase_cal_opt.enabled) {
                     calibrate_streaming_phase(
                         &cfield, &cgeo_base,
@@ -20105,8 +19896,8 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                                 cf2.data[(z * nY + y) * nX + x] = cfield.data[((z * 2) * cY + (y * 2)) * cX + (x * 2)];
                     cfield_2x.emplace(std::move(cf2));
                     if (!cmask.data.empty()) cmask_2x.emplace(downsample_coarse_mask(cmask, 2));
-                    cgeo_2x = build_coarse_geometry(field_geo, z_lo, coarse_stride * 2);
-                    csn_2x = make_coarse_surface_nets_options(sn_opt, !mask_path.empty(), coarse_stride * 2);
+                    cgeo_2x = build_coarse_geo(coarse_stride * 2);
+                    csn_2x = make_coarse_sn(coarse_stride * 2);
                     return true;
                 };
 
@@ -20764,7 +20555,26 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
             coarse_active_cells_s.clear();
             coarse_active_cells_s.shrink_to_fit();
 
-            Geometry cgeo = build_coarse_geometry(field_geo, z_lo, coarse_stride);
+            auto build_coarse_geo = [&](std::size_t s) {
+                Geometry cg = field_geo;
+                cg.origin[2] += static_cast<double>(z_lo) * field_geo.spacing[2];
+                for (int d = 0; d < 3; ++d) cg.spacing[d] *= static_cast<double>(s);
+                return cg;
+            };
+            auto make_coarse_sn = [&](std::size_t s) {
+                SurfaceNetsOptions csn = sn_opt;
+                csn.require_mask = (sn_opt.require_mask && !mask_path.empty());
+                csn.jump_guard_turns = 0.0;  // enforced at full 1x resolution below
+                csn.guide_smooth_sigma = sn_opt.guide_smooth_sigma > 0.0
+                                             ? (sn_opt.guide_smooth_sigma / static_cast<double>(s))
+                                             : 0.0;
+                csn.min_component_faces = sn_opt.min_component_faces > 0
+                                              ? std::max<std::size_t>(1, sn_opt.min_component_faces / (s * s))
+                                              : 0;
+                return csn;
+            };
+
+            Geometry cgeo = build_coarse_geo(coarse_stride);
             if (phase_cal_opt.enabled) {
                 const double tl = turn_level(level, *sn_opt.turn);
                 calibrate_streaming_phase(&cfield, &cgeo, std::make_pair(tl, tl));
@@ -20779,9 +20589,7 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                     phase_lattice.scroll,
                     std::max(phase_lattice.scroll.tangent_step_um, phase_lattice.scroll.max_pitch_um));
             }
-            ExtractedSurface c_ext = extract_surface_nets(
-                cfield, cmask, cgeo, level,
-                make_coarse_surface_nets_options(sn_opt, !mask_path.empty(), coarse_stride));
+            ExtractedSurface c_ext = extract_surface_nets(cfield, cmask, cgeo, level, make_coarse_sn(coarse_stride));
             // Keep coarse 3D manifold inside the direct-Cholesky / GPU-VRAM sweet spot even on wide outer turns.
             if (!requested_stride && c_ext.mesh.vertices.size() > 450'000 && cZ >= 12 && cY >= 32 && cX >= 32) {
                 const std::size_t dec = (c_ext.mesh.vertices.size() > 1'040'000 && cZ >= 18 && cY >= 48 && cX >= 48) ? 3 : 2;
@@ -20799,10 +20607,8 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                 cmask = std::move(cmask2);
                 cZ = nZ; cY = nY; cX = nX;
                 coarse_stride *= dec;
-                cgeo = build_coarse_geometry(field_geo, z_lo, coarse_stride);
-                c_ext = extract_surface_nets(
-                    cfield, cmask, cgeo, level,
-                    make_coarse_surface_nets_options(sn_opt, !mask_path.empty(), coarse_stride));
+                cgeo = build_coarse_geo(coarse_stride);
+                c_ext = extract_surface_nets(cfield, cmask, cgeo, level, make_coarse_sn(coarse_stride));
             }
             cmask = Array{};
 

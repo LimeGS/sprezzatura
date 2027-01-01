@@ -137,10 +137,6 @@ template<class S> void encode(std::ostream& out, const Problem& p, const S& s) {
 }
 }  // namespace
 
-std::string read_problem(const char* path) {
-    return InputBuffer(AT_FDCWD, path, problem_byte_limit).read_all();
-}
-
 Problem Problem::load_file(const char* path, bool spill) {
     InputBuffer in(AT_FDCWD, path, spill ? spill_byte_limit : problem_byte_limit);
     return parse_input(in, spill, spill);

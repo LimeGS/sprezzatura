@@ -127,8 +127,7 @@ def get_plan(plan_id: str, context: ViewerProject, session: DbSession) -> dict:
 # ------------------------------------------------------------------ runs
 
 
-def _run_payload(session: DbSession, run: Run, role: str) -> dict:
-    payload = runs_service.run_dict(session, run)
+def _apply_run_payload_rules(payload: dict, run: Run, role: str) -> dict:
     payload["allowed_actions"] = runs_service.allowed_actions_for(role, run)
     if role not in {"operator", "admin"}:
         payload["frozen_request"] = None
@@ -137,6 +136,10 @@ def _run_payload(session: DbSession, run: Run, role: str) -> dict:
     else:
         payload["frozen_request"] = _redact_internal(run.frozen_request)
     return payload
+
+
+def _run_payload(session: DbSession, run: Run, role: str) -> dict:
+    return _apply_run_payload_rules(runs_service.run_dict(session, run), run, role)
 
 
 def _redact_internal(value: dict) -> dict:
@@ -205,8 +208,11 @@ def list_runs(
     rows = list(session.scalars(statement.order_by(Run.created_at.desc(), Run.id).offset(offset).limit(limit + 1)))
     has_more = len(rows) > limit
     rows = rows[:limit]
+    payloads = runs_service.run_page(session, rows)
     return {
-        "runs": [_run_payload(session, run, context.role) for run in rows],
+        "runs": [
+            _apply_run_payload_rules(payload, run, context.role) for payload, run in zip(payloads, rows, strict=True)
+        ],
         "total": total or 0,
         "next_cursor": next_cursor(offset + limit) if has_more else None,
     }
@@ -456,7 +462,7 @@ def list_artifacts(
     has_more = len(rows) > limit
     rows = rows[:limit]
     return {
-        "artifacts": [artifacts_service.artifact_dict(session, row) for row in rows],
+        "artifacts": artifacts_service.artifact_page(session, rows),
         "next_cursor": next_cursor(offset + limit) if has_more else None,
     }
 

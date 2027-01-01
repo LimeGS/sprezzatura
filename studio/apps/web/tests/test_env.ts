@@ -325,6 +325,9 @@ function createFakeDocument(defaultView: unknown): FakeDocument {
               setProperty(k: string, v: string) {
                 (this as unknown as Record<string, string>)[k] = v;
               },
+              getPropertyValue(k: string) {
+                return (this as unknown as Record<string, string>)[k] ?? "";
+              },
               removeProperty(k: string) {
                 delete (this as unknown as Record<string, string>)[k];
               },
@@ -446,6 +449,9 @@ function createFakeDocument(defaultView: unknown): FakeDocument {
       click() {
         this.clicked = true;
       },
+      getBoundingClientRect() {
+        return { width: 0, height: 0, top: 0, left: 0, bottom: 0, right: 0, x: 0, y: 0, toJSON() {} };
+      },
       querySelector: () => null,
       querySelectorAll: () => [],
     };
@@ -526,6 +532,7 @@ export async function mountWithQuery(
         Element: winRecord.Element,
         HTMLIFrameElement: winRecord.HTMLIFrameElement,
         Node: winRecord.Node,
+        getComputedStyle: winRecord.getComputedStyle,
       }
     : null;
 
@@ -587,6 +594,7 @@ export async function mountWithQuery(
     winRecord.Element = globalThis.Element;
     winRecord.HTMLElement = globalThis.HTMLElement;
     winRecord.HTMLIFrameElement = globalThis.HTMLIFrameElement;
+    winRecord.getComputedStyle = globalThis.getComputedStyle;
   }
 
   const root = createRoot(container as unknown as Element);
@@ -614,6 +622,7 @@ export async function mountWithQuery(
         winRecord.Element = prevWindowProps.Element;
         winRecord.HTMLElement = prevWindowProps.HTMLElement;
         winRecord.HTMLIFrameElement = prevWindowProps.HTMLIFrameElement;
+        winRecord.getComputedStyle = prevWindowProps.getComputedStyle;
       }
       Object.defineProperty(globalThis, "HTMLElement", { value: prevHTMLElement, configurable: true, writable: true });
       Object.defineProperty(globalThis, "Element", { value: prevElement, configurable: true, writable: true });

@@ -340,6 +340,7 @@ Decisions, audits and the current handoff. Read them for history, not for instru
 - [Paris4 34.56 um winding-field campaign report](migration/PARIS4_REPORT.md)
 - [Historical integration notes](migration/december-2026.md)
 - [P02 isolated product installs](migration/isolated-products.md)
+- [Native Studio release checklist](migration/native-studio.md)
 - [Studio contract audit, 20261211-main-01](migration/studio.md)
 - [P03 web experiment, 20261211-main-01](migration/studio-web-radix.md)
 

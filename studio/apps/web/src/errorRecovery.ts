@@ -1,4 +1,5 @@
 import { ApiError } from "./api/client";
+import { ERROR_CODE_SUMMARIES } from "./copy";
 
 export interface ErrorPresentation {
   code?: string;
@@ -17,8 +18,9 @@ export function shouldRetryQuery(count: number, error: unknown): boolean {
   return count < 2;
 }
 
-function formatTechnicalDetails(message: string, details?: unknown): string | undefined {
+function formatTechnicalDetails(code?: string, message?: string, details?: unknown): string | undefined {
   const parts: string[] = [];
+  if (code) parts.push(`Code: ${code}`);
   if (message) parts.push(message);
   if (details !== undefined && details !== null) {
     parts.push(typeof details === "string" ? details : JSON.stringify(details, null, 2));
@@ -34,10 +36,8 @@ export function describeError(error: unknown): ErrorPresentation {
     if (isEngineUnavailableError(apiError)) {
       return {
         code: apiError.code,
-        title: "Native C++ worker is unavailable",
-        guidance:
-          "The native C++ worker is offline or not configured. Retry the connection or use an available alternative.",
-        technicalDetails: formatTechnicalDetails(rawMessage, apiError.details),
+        ...ERROR_CODE_SUMMARIES.ENGINE_UNAVAILABLE,
+        technicalDetails: formatTechnicalDetails(apiError.code, rawMessage, apiError.details),
       };
     }
     if (apiError.status === 401) {
@@ -45,7 +45,7 @@ export function describeError(error: unknown): ErrorPresentation {
         code: apiError.code,
         title: "Sign-in required",
         guidance: "Your session may have expired. Reload the page to sign in again.",
-        technicalDetails: formatTechnicalDetails(rawMessage, apiError.details),
+        technicalDetails: formatTechnicalDetails(apiError.code, rawMessage, apiError.details),
       };
     }
     if (apiError.status === 403) {
@@ -53,7 +53,7 @@ export function describeError(error: unknown): ErrorPresentation {
         code: apiError.code,
         title: "Permission required",
         guidance: "Your current project role does not have permission for this action.",
-        technicalDetails: formatTechnicalDetails(rawMessage, apiError.details),
+        technicalDetails: formatTechnicalDetails(apiError.code, rawMessage, apiError.details),
       };
     }
     if (apiError.status === 502 || apiError.status === 503 || apiError.status === 504) {
@@ -61,16 +61,22 @@ export function describeError(error: unknown): ErrorPresentation {
         code: apiError.code,
         title: "Studio service is temporarily unavailable",
         guidance: "The server could not complete this request right now. Wait a moment and retry.",
-        technicalDetails: formatTechnicalDetails(rawMessage, apiError.details),
+        technicalDetails: formatTechnicalDetails(apiError.code, rawMessage, apiError.details),
+      };
+    }
+    const mapped = apiError.code ? ERROR_CODE_SUMMARIES[apiError.code] : undefined;
+    if (mapped) {
+      return {
+        code: apiError.code,
+        title: mapped.title,
+        guidance: mapped.guidance,
+        technicalDetails: formatTechnicalDetails(apiError.code, rawMessage, apiError.details),
       };
     }
     return {
       code: apiError.code,
       title: rawMessage || `Request failed (${apiError.status})`,
-      technicalDetails:
-        apiError.details !== undefined && apiError.details !== null
-          ? JSON.stringify(apiError.details, null, 2)
-          : undefined,
+      technicalDetails: formatTechnicalDetails(apiError.code, rawMessage || undefined, apiError.details),
     };
   }
 

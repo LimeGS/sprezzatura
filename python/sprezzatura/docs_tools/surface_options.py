@@ -145,10 +145,95 @@ EXTRACTION: Options = {
         OPT,
         "Record the scale and convention. This label does not rescale inputs.",
     ),
+    "levels": (
+        "1–1024 unique finite field values or turn indices",
+        "One of level, levels or level_range",
+        "Extract a batch of explicit levels or turns in one run.",
+    ),
+    "level_range": (
+        "Inclusive [start, end] integer pair, up to 1024 levels",
+        "One of level, levels or level_range",
+        "Extract a contiguous integer sequence of levels or turns.",
+    ),
+    "batch_size": (
+        "Integer ≥1",
+        "All batch levels",
+        "Requires levels or level_range. Limit how many levels run together in memory.",
+    ),
+    "write_npy": (
+        BOOL,
+        "true",
+        "Write float64 XYZ and mask NPY arrays alongside TIFXYZ output.",
+    ),
+    "tiff_compression_level": (
+        "Integer 1–9",
+        "6",
+        "Set the zlib deflate compression level for TIFXYZ output.",
+    ),
+    "flattening": (
+        "`auto`, `fibre-slim`, `turn-slim`, `isospiral` or `spiral`",
+        "`auto`",
+        "Select the chart parameterization method. Auto picks turn-slim for single open turns and fibre-slim otherwise.",
+    ),
     "multi_turn": (
         BOOL,
         "false",
         "Use with turn and turn_end to construct a continuous interval.",
+    ),
+    "turn_metric": (
+        "Object",
+        "Off",
+        "Requires turn-slim. Optimize the raster grid to meet a triangle metric bound.",
+    ),
+    "turn_metric.iterations": (
+        "Integer 0–512",
+        "96",
+        "Set optimization iterations per tile block.",
+    ),
+    "turn_metric.limit": (
+        "Number in (0, 1)",
+        "0.01",
+        "Set the relative metric error bound for triangle acceptance.",
+    ),
+    "turn_metric.strict": (
+        BOOL,
+        "false",
+        "Fail the run if any block still exceeds the metric limit.",
+    ),
+    "turn_metric.coarse_stride": (
+        "Integer 0–24 pixels",
+        "0",
+        "Set the coarse initialization stride in pixels. Zero selects automatic stride.",
+    ),
+    "turn_metric.tile_side": (
+        "Integer 8–4096 pixels",
+        "4096",
+        "Set the tile block side length for metric optimization.",
+    ),
+    "material_fit": (
+        "Object",
+        "Off",
+        "Requires turn-slim, write_npy, sheet_lock and pixel_lock. Fit the raster to paired material evidence.",
+    ),
+    "material_fit.iterations": (
+        "Integer 0–512",
+        "32",
+        "Set optimization iterations for paired material fitting.",
+    ),
+    "material_fit.max_shift_px": (
+        "Number in [0, 8] pixels",
+        "0.5",
+        "Bound vertex displacement in output pixels around the initial material point.",
+    ),
+    "material_fit.tether": (
+        "Number in [0, 100]",
+        "0.025",
+        "Weight the tether pull toward the initial material coordinates.",
+    ),
+    "material_fit.normal_weight": (
+        "Number in [0, 100]",
+        "0.12",
+        "Weight normal-direction alignment during material fitting.",
     ),
     "joint_checks": (
         BOOL,
@@ -165,6 +250,206 @@ EXTRACTION: Options = {
         "false",
         "Refine the guide with CT peaks. Requires joint checks, CT and the observation mask.",
     ),
+    "phase_calibration": (
+        "Boolean or object",
+        "false",
+        "Requires turn and CT unless a frozen lattice loads. Calibrate unwrapped field phase before extraction.",
+    ),
+    "phase_calibration.enabled": (
+        BOOL,
+        "true inside object",
+        "Set false to disable phase calibration without removal of the object.",
+    ),
+    "phase_calibration.mode": (
+        "`ct`, `validate`, `fuse` or `hv`",
+        "`ct`",
+        "Select CT density, H/V quadrature or combined phase evidence.",
+    ),
+    "phase_calibration.lattice_type": (
+        "`cartesian` or `scroll`",
+        "`cartesian`",
+        "Choose a Cartesian 3D lattice or a sheet-adapted contour graph.",
+    ),
+    "phase_calibration.lattice": (
+        "Path to phase_lattice.json",
+        OPT,
+        "Load a frozen phase lattice bundle instead of a new solve.",
+    ),
+    "phase_calibration.level_band": (
+        "Ordered finite [lo, hi] pair",
+        "Derived from requested levels",
+        "Fix the calibration level domain independently of extracted levels.",
+    ),
+    "phase_calibration.lattice_spacing_um": (
+        "Number in [40, 20000] µm",
+        "1000",
+        "Set isotropic Cartesian calibration lattice spacing.",
+    ),
+    "phase_calibration.lattice_spacing_xyz_um": (
+        "Three numbers in [40, 20000] µm",
+        "lattice_spacing_um",
+        "Override Cartesian lattice spacing per XYZ axis.",
+    ),
+    "phase_calibration.scroll_step_turns": (
+        "Number in [0.25, 4] turns",
+        "1",
+        "Set radial contour level step for the scroll lattice.",
+    ),
+    "phase_calibration.scroll_tangent_step_um": (
+        "Number in [20, 20000] µm",
+        "500",
+        "Set tangential arc-length sample step for the scroll lattice.",
+    ),
+    "phase_calibration.scroll_z_step_um": (
+        "Number in [20, 20000] µm",
+        "250",
+        "Set axial Z-slice spacing for the scroll lattice.",
+    ),
+    "phase_calibration.max_lattice_nodes": (
+        "Integer 8–2000000",
+        "250000",
+        "Bound total nodes in the calibration lattice.",
+    ),
+    "phase_calibration.band_turns": (
+        "Finite number ≥0 in turns",
+        "6",
+        "Set half-width around requested levels to probe. Zero probes the full field.",
+    ),
+    "phase_calibration.min_pitch_um": (
+        "Positive number in µm",
+        "40",
+        "Reject probes with local sheet pitch below this bound.",
+    ),
+    "phase_calibration.max_pitch_um": (
+        "Number ≥ min_pitch_um in µm",
+        "600",
+        "Reject probes with local sheet pitch above this bound.",
+    ),
+    "phase_calibration.min_coherence": (
+        "Number in (0, 0.99]",
+        "0.15",
+        "Require at least this first-harmonic coherence for CT probes.",
+    ),
+    "phase_calibration.hv_min_coherence": (
+        "Number in (0, 0.99]",
+        "0.15",
+        "Require at least this first-harmonic coherence for H/V quadrature probes.",
+    ),
+    "phase_calibration.hv_weight": (
+        "Number in [0, 10]",
+        "0.5",
+        "Weight H/V quadrature relative to CT density in fuse mode.",
+    ),
+    "phase_calibration.hv_min_radial_cos": (
+        "Number in [0, 0.99]",
+        "0.3",
+        "Require minimum radial polarity alignment for H/V probes and open-sheet anchors.",
+    ),
+    "phase_calibration.hv_patch_radius": (
+        "Integer 2–8 voxels",
+        "4",
+        "Set tangent patch half-width in CT voxels for H/V anisotropy.",
+    ),
+    "phase_calibration.smoothness": (
+        "Number in [0.01, 1e6]",
+        "1",
+        "Weight Laplacian smoothness across the calibration lattice.",
+    ),
+    "phase_calibration.radial_smoothness_scale": (
+        "Number in [0.01, 1]",
+        "1 cartesian, 0.25 scroll",
+        "Scale cross-sheet radial smoothness relative to tangential smoothness.",
+    ),
+    "phase_calibration.max_edge_dphi_turns": (
+        "Number in (0.05, 0.5]",
+        "0.5 cartesian, 0.3 scroll",
+        "Veto spanning-tree edges whose wrapped phase difference exceeds this limit.",
+    ),
+    "phase_calibration.huber_turns": (
+        "Positive number in turns",
+        "0.15",
+        "Set the Huber transition scale for robust phase regression.",
+    ),
+    "phase_calibration.irls_iterations": (
+        "Integer 1–16",
+        "4",
+        "Limit outer robust phase-fitting passes.",
+    ),
+    "phase_calibration.max_correction_turns": (
+        "Number in (0, 10] turns",
+        "1.5",
+        "Limit the magnitude of the phase shift correction.",
+    ),
+    "phase_calibration.max_slope_ratio": (
+        "Number in (0, 0.5]",
+        "0.25",
+        "Bound the phase-correction gradient relative to the raw field gradient.",
+    ),
+    "phase_calibration.tangent_rays": (
+        BOOL,
+        "true",
+        "Average the first harmonic over a five-ray tangent bundle to reduce pore noise.",
+    ),
+    "phase_calibration.open_sheet_anchors": (
+        BOOL,
+        "true",
+        "Detect air-material-air open-sheet anchors to hold components on the nearest integer branch.",
+    ),
+    "phase_calibration.anchor_air_ct_max": (
+        "Number in [0, 255]",
+        "80",
+        "Set maximum CT intensity for flanking air troughs in open-sheet anchors.",
+    ),
+    "phase_calibration.anchor_material_ct_min": (
+        "Number in [anchor_air_ct_max, 255]",
+        "100",
+        "Set minimum peak CT intensity inside an open-sheet anchor.",
+    ),
+    "phase_calibration.anchor_min_contrast": (
+        "Number in [1, 255]",
+        "25",
+        "Set minimum peak-to-trough CT contrast for an open-sheet anchor.",
+    ),
+    "phase_calibration.anchor_min_coherence": (
+        "Number in (0, 0.99]",
+        "0.35",
+        "Require at least this first-harmonic coherence for an open-sheet anchor.",
+    ),
+    "phase_calibration.anchors": (
+        "Array of objects or [x, y, z, target_level] tuples",
+        "Empty",
+        "Pin absolute unwrapped turn levels at explicit 3D points.",
+    ),
+    "phase_calibration.anchors[].xyz": (
+        TRIPLE,
+        REQ,
+        "Specify the 3D anchor coordinate in physical µm.",
+    ),
+    "phase_calibration.anchors[].target_level": (
+        "Finite number",
+        REQ,
+        "Set the unwrapped target sheet level at this anchor.",
+    ),
+    "phase_calibration.anchors[].weight": (
+        POS,
+        "1",
+        "Weight this anchor constraint in the lattice solve.",
+    ),
+    "phase_calibration.unanchored_policy": (
+        "`extrapolate`, `zero` or `fail`",
+        "`extrapolate`",
+        "Choose how to handle components without physical anchors.",
+    ),
+    "phase_calibration.lattice_out": (
+        "New directory path",
+        OPT,
+        "Publish the solved phase lattice bundle atomically to a separate directory.",
+    ),
+    "phase_calibration.save_lattice": (
+        BOOL,
+        "false",
+        "Write frozen phase-lattice arrays and manifest into the output directory.",
+    ),
     "require_mask": (
         BOOL,
         "false",
@@ -179,6 +464,21 @@ EXTRACTION: Options = {
         "0–16 field cells",
         "0",
         "Smooth the extraction guide for noisy fields. Compare against zero to detect lost detail.",
+    ),
+    "grid_smooth_sigma_px": (
+        "Number in [0, 64] pixels",
+        "0",
+        "Smooth rasterized XYZ coordinates in UV space after the sheet lock step. Zero disables smoothing.",
+    ),
+    "grid_smooth_max_normal_um": (
+        "Finite number ≥0 in µm",
+        "0",
+        "Cap normal displacement during UV grid smoothing. Zero leaves normal shift uncapped.",
+    ),
+    "orient_grid_normals": (
+        BOOL,
+        "true when grid_smooth_sigma_px > 0, else false",
+        "Propagate continuous outward normal orientation across the raster grid.",
     ),
     "min_component_faces": (
         COUNT,
@@ -313,6 +613,21 @@ EXTRACTION: Options = {
         "0",
         "Use automatic search at zero. Select a positive radius for a known fibre scale.",
     ),
+    "sheet_lock.recto_edges": (
+        "`pair` or `guarded`",
+        OPT,
+        "Requires single-level turn-slim with CT, active recto lock, no surface_prob, pixel_lock false and zero side offset.",
+    ),
+    "sheet_lock.recto_threshold": (
+        "Positive finite number",
+        "80",
+        "Requires recto_edges. Set the CT intensity threshold for opposed edge detection.",
+    ),
+    "sheet_lock.pixel_lock_stride": (
+        "Integer 1–8 pixels",
+        "1",
+        "Subsample Stage-2 pixel lock profiles and upsample shifts to full resolution.",
+    ),
     "fibre_align": (
         "Object",
         "Alignment defaults",
@@ -332,6 +647,31 @@ EXTRACTION: Options = {
         "Number in µm",
         "0",
         "Use zero for three times the median edge length. Compare local tangent coverage.",
+    ),
+    "fibre_align.max_edge_ratio": (
+        "0 or number in [1.5, 100]",
+        "0",
+        "Excise long bridge faces above this ratio to median edge length before SLIM. Zero disables excision.",
+    ),
+    "fibre_align.outer_scaffold": (
+        BOOL,
+        "true",
+        "Surround the outer chart boundary with a low-weight barrier ring during SLIM.",
+    ),
+    "fibre_align.check_uv_overlaps": (
+        BOOL,
+        "true",
+        "Run a global 2D UV triangle self-overlap check on the flat chart.",
+    ),
+    "fibre_align.anderson": (
+        BOOL,
+        "true",
+        "Enable safeguarded Anderson acceleration inside SLIM.",
+    ),
+    "fibre_align.allow_bisect": (
+        BOOL,
+        "true",
+        "Allow geodesic bisection as a last-resort seed fallback.",
     ),
 }
 GUIDE: Options = {

@@ -5,9 +5,10 @@ import hashlib
 import json
 import shutil
 import tarfile
+from collections.abc import Callable
 from contextlib import nullcontext
 from pathlib import Path
-from typing import BinaryIO, Callable
+from typing import BinaryIO
 
 
 class _BackupMember(tarfile.TarInfo):

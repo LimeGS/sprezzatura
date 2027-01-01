@@ -13,7 +13,7 @@ import {
   type Slice,
   type ZStack,
 } from "../scanPreview";
-import { Button, Input } from "../ui";
+import { Button, InlineNotice, Input, SplitLayout } from "../ui";
 import { ToggleGroup, ToggleGroupItem } from "../components/ui/toggle-group";
 import {
   bandRoi,
@@ -717,9 +717,7 @@ export function RoiPicker({
   );
 
   return (
-    <div
-      className={`grid gap-6 border-t border-border pt-4 ${previewOnly ? "" : "xl:grid-cols-[minmax(0,1.85fr)_minmax(0,1fr)]"}`}
-    >
+    <SplitLayout ratio="preview-left" singleColumn={previewOnly} className="border-t border-border pt-4">
       <section aria-label="Volume preview" className="min-w-0 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-base font-semibold">Volume preview</h3>
@@ -765,12 +763,17 @@ export function RoiPicker({
         ) : null}
 
         {scan && previewError ? (
-          <div className="flex flex-wrap items-center gap-2 text-xs text-rose-300">
+          <InlineNotice
+            tone="error"
+            className="flex flex-wrap items-center gap-2 text-xs text-rose-300"
+            actions={
+              <Button size="sm" variant="ghost" onClick={() => setAttempt((value) => value + 1)}>
+                Retry
+              </Button>
+            }
+          >
             <span>Could not read this scan’s preview: {previewError}</span>
-            <Button size="sm" variant="ghost" onClick={() => setAttempt((value) => value + 1)}>
-              Retry
-            </Button>
-          </div>
+          </InlineNotice>
         ) : null}
 
         {scan && !preview && !previewError ? (
@@ -802,15 +805,24 @@ export function RoiPicker({
                   Browse Z, then drag a box on the slice. Z steps are {Math.max(1, Math.round(preview.ratio[0]))} native
                   voxels at this level.
                 </p>
-                {sliceError ? <p className="text-xs text-rose-300">Slice failed: {sliceError}</p> : null}
+                {sliceError ? (
+                  <InlineNotice as="p" tone="error" className="text-xs text-rose-300">
+                    Slice failed: {sliceError}
+                  </InlineNotice>
+                ) : null}
               </div>
             ) : stackError ? (
-              <div className="flex h-[clamp(420px,65vh,760px)] flex-col items-center justify-center gap-3 rounded border border-white/[0.06] bg-black/40 px-4 text-center text-xs text-rose-300">
+              <InlineNotice
+                tone="error"
+                className="flex h-[clamp(420px,65vh,760px)] flex-col items-center justify-center gap-3 rounded border border-white/[0.06] bg-black/40 px-4 text-center text-xs text-rose-300"
+                actions={
+                  <Button size="sm" onClick={() => setAttempt((value) => value + 1)}>
+                    Retry
+                  </Button>
+                }
+              >
                 <p>Scroll preview unavailable: {stackError}</p>
-                <Button size="sm" onClick={() => setAttempt((value) => value + 1)}>
-                  Retry
-                </Button>
-              </div>
+              </InlineNotice>
             ) : !stack ? (
               <PreviewLoader label={view === "3d" ? "Preparing 3D view" : "Preparing slice view"} progress={progress} />
             ) : view === "3d" ? (
@@ -844,9 +856,9 @@ export function RoiPicker({
             )}
 
             {!previewOnly && rawBox && !box ? (
-              <p className="text-xs text-amber-200/80">
+              <InlineNotice as="p" tone="error" className="text-xs text-amber-200/80">
                 ROI must fit inside 0…{shape[0]} × 0…{shape[1]} × 0…{shape[2]} and start below its end.
-              </p>
+              </InlineNotice>
             ) : null}
           </>
         ) : null}
@@ -904,6 +916,6 @@ export function RoiPicker({
           ) : null}
         </section>
       ) : null}
-    </div>
+    </SplitLayout>
   );
 }

@@ -4,6 +4,8 @@ import asyncio
 import base64
 import hashlib
 import json
+import re
+from pathlib import Path
 from typing import Annotated
 
 import pytest
@@ -779,3 +781,121 @@ def test_mcp_reports_unexpected_api_errors_without_internal_detail(client, monke
     assert result["structuredContent"]["status"] == 500
     assert result["structuredContent"]["body"]["error"]["code"] == "INTERNAL_ERROR"
     assert "/srv/secret" not in json.dumps(result)
+
+
+def test_mcp_and_architecture_docs_match_routes_and_catalog(client):
+    from studio_api.routers import (
+        admin,
+        execution,
+        experiments,
+        library,
+        mesh,
+        projects,
+        resources,
+        storage,
+        viewer,
+        workers,
+    )
+    from studio_api.routers import engine as engine_routes
+    from studio_api.settings import settings
+
+    studio_root = Path(__file__).resolve().parents[2]
+    readme = (studio_root / "README.md").read_text()
+    mcp_doc = (studio_root / "docs" / "MCP.md").read_text()
+    arch_doc = (studio_root / "docs" / "ARCHITECTURE.md").read_text()
+
+    for route in engine_routes.router.routes:
+        assert f"`{route.name}`" in readme, f"Missing engine route {route.name} in studio/README.md"
+
+    assert "studio://public-scans" in readme
+    assert "studio://public-scans" in mcp_doc
+
+    match = re.search(
+        r"\((\d+) operations: (\d+) worker-only and (\d+) non-worker in full mode, "
+        r"or (\d+) in native-only mode; `/mcp` exposes all non-worker `/v1` operations "
+        r"plus `/healthz` and `/readyz`, for (\d+) tools in full mode or (\d+) in native-only mode\)",
+        arch_doc,
+    )
+    assert match is not None, "Expected route and MCP count summary in studio/docs/ARCHITECTURE.md"
+    doc_v1_full, doc_worker, doc_non_worker_full, doc_v1_native, doc_mcp_full, doc_mcp_native = map(int, match.groups())
+
+    verbs = {"get", "post", "put", "patch", "delete"}
+    all_routers = (
+        projects.router,
+        resources.router,
+        mesh.router,
+        viewer.router,
+        storage.router,
+        execution.router,
+        engine_routes.router,
+        experiments.router,
+        admin.router,
+        library.router,
+        workers.router,
+    )
+    archived = {
+        projects.recipes,
+        projects.recipe_detail,
+        execution.validate,
+        execution.create_plan,
+        execution.create_run,
+        execution.run_action,
+        experiments.create_experiment,
+        experiments.launch_experiment,
+    }
+
+    def count_router_ops(routers, *, exclude=()):
+        return sum(
+            1
+            for router in routers
+            for route in router.routes
+            if getattr(route, "include_in_schema", True) and route.endpoint not in exclude
+            for method in getattr(route, "methods", ())
+            if method.lower() in verbs
+        )
+
+    openapi_paths = app.openapi()["paths"]
+    v1_ops = [
+        (verb, path)
+        for path, methods in openapi_paths.items()
+        if path.startswith("/v1/")
+        for verb in methods
+        if verb in verbs
+    ]
+    worker_ops = [(verb, path) for verb, path in v1_ops if path.startswith("/v1/workers")]
+    non_v1_ops = [
+        (verb, path)
+        for path, methods in openapi_paths.items()
+        if not path.startswith("/v1/")
+        for verb in methods
+        if verb in verbs
+    ]
+    tools = rpc(client, "tools/list")["result"]["tools"]
+
+    full_v1_count = count_router_ops(all_routers)
+    worker_count = count_router_ops((workers.router,))
+    full_non_worker_v1_count = full_v1_count - worker_count
+    native_v1_count = count_router_ops(
+        tuple(router for router in all_routers if router is not workers.router), exclude=archived
+    )
+    non_v1_count = len(non_v1_ops)
+
+    assert doc_v1_full == full_v1_count
+    assert doc_worker == worker_count
+    assert doc_non_worker_full == full_non_worker_v1_count
+    assert doc_v1_native == native_v1_count
+    assert doc_mcp_full == full_non_worker_v1_count + non_v1_count
+    assert doc_mcp_native == native_v1_count + non_v1_count
+
+    assert f"{doc_v1_native} `/v1` operations" in readme
+    assert f"{doc_v1_native} `/v1` operations" in mcp_doc
+
+    if settings().native_only:
+        assert len(v1_ops) == doc_v1_native
+        assert len(worker_ops) == 0
+        assert len(tools) == doc_mcp_native
+    else:
+        assert len(v1_ops) == doc_v1_full
+        assert len(worker_ops) == doc_worker
+        assert len(v1_ops) - len(worker_ops) == doc_non_worker_full
+        assert len(tools) == doc_mcp_full

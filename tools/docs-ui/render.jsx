@@ -55,8 +55,8 @@ function Side({ base, page, tree }) {
       <nav aria-label="Documentation">
         <div className="mobilehead">
           <Logo base={base} />
-          <button aria-label="Close navigation">
-            <X size={19} />
+          <button type="button" aria-label="Close navigation">
+            <X size={19} aria-hidden="true" />
           </button>
         </div>
         {group === 'Pipeline' || !page.url ? (
@@ -219,8 +219,8 @@ export function render({ page, tree, script, style, previous, next }) {
             </a>
             <ChevronRight size={14} />
             <span>{section}</span>
-            <button className="copy">
-              <Copy size={14} />
+            <button type="button" className="copy">
+              <Copy size={14} aria-hidden="true" />
               Copy link
             </button>
           </div>

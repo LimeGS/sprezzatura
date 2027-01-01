@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type InputHTMLAttributes } from "react";
 import { Tabs } from "radix-ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
@@ -27,6 +27,7 @@ import {
   formatDate,
   pretty,
   stateTone,
+  useFieldControl,
   useProject,
   useStudioView,
 } from "../ui";
@@ -46,6 +47,11 @@ import {
   RefreshCw,
   Search,
 } from "lucide-react";
+
+function FieldFileInput(props: InputHTMLAttributes<HTMLInputElement>) {
+  const fieldProps = useFieldControl(props);
+  return <input type="file" {...props} {...fieldProps} />;
+}
 
 const COMPONENT_ICONS = {
   fibres_afv: Network,
@@ -442,8 +448,7 @@ export function ResourcesScreen() {
           ) : null}
           {mode === "upload" ? (
             <Field label="File" hint="Large files upload in resumable parts and are verified automatically.">
-              <input
-                type="file"
+              <FieldFileInput
                 onChange={(event) => setFile(event.target.files?.[0] ?? null)}
                 className="block w-full cursor-pointer rounded-md border border-white/10 bg-black/30 px-3 py-2 text-xs text-stone-400 file:mr-3 file:rounded file:border-0 file:bg-white/10 file:px-2 file:py-1 file:text-xs file:text-stone-200"
               />
@@ -523,25 +528,30 @@ export function ResourcesScreen() {
             </label>
           ) : null}
           {mode === "remote" || mode === "lasagna_stream" ? (
-            <Field
-              label="Source URL"
-              hint={
-                mode === "lasagna_stream"
-                  ? "public Lasagna Fields .lasagna.json manifest"
-                  : "remote imports are disabled unless an admin allowlists the host"
-              }
-            >
-              <Input
-                value={sourceUrl}
-                onChange={(event) => {
-                  setSourceUrl(event.target.value);
-                  setMetadataOnly(false);
-                  setConfirmBinding(false);
-                }}
-                placeholder="https://example.org/volume.zarr"
-              />
+            <fieldset className="space-y-3">
+              <legend className="text-sm font-medium text-stone-200">
+                {mode === "lasagna_stream" ? "Lasagna stream source" : "Remote source"}
+              </legend>
+              <Field
+                label="Source URL"
+                hint={
+                  mode === "lasagna_stream"
+                    ? "public Lasagna Fields .lasagna.json manifest"
+                    : "remote imports are disabled unless an admin allowlists the host"
+                }
+              >
+                <Input
+                  value={sourceUrl}
+                  onChange={(event) => {
+                    setSourceUrl(event.target.value);
+                    setMetadataOnly(false);
+                    setConfirmBinding(false);
+                  }}
+                  placeholder="https://example.org/volume.zarr"
+                />
+              </Field>
               {mode === "remote" ? (
-                <label>
+                <label className="flex items-start gap-2 text-sm">
                   <input
                     type="checkbox"
                     checked={metadataOnly}
@@ -550,7 +560,7 @@ export function ResourcesScreen() {
                   Register metadata only. Studio will not download or verify the remote bytes.
                 </label>
               ) : null}
-            </Field>
+            </fieldset>
           ) : null}
           {needsCtBinding ? (
             <>

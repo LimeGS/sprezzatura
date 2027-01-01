@@ -280,50 +280,62 @@ export function PlanScreen() {
                     (item) =>
                       reference.producers.includes(item.operation_id) && ["COMPLETED", "PARTIAL"].includes(item.state),
                   );
+                  const hasSubpath = reference.producers.some(
+                    (producer) => producer === "wf.prepared_mesh" || producer in REFERENCE_FILES,
+                  );
+                  const subpathLabel = reference.producers.includes("wf.prepared_mesh")
+                    ? "Level folder"
+                    : "Output file path";
                   return (
-                    <Field
-                      key={reference.name}
-                      label={`${reference.name}${reference.required ? " *" : ""}`}
-                      hint={`output of a completed ${reference.producers.join(" or ")} run`}
-                    >
-                      <Select
-                        value={selected ?? ""}
-                        onChange={(event) =>
-                          setReference(
-                            reference.name,
-                            event.target.value,
-                            sub || reference.producers.map((producer) => REFERENCE_FILES[producer]).find(Boolean) || "",
-                          )
-                        }
+                    <fieldset key={reference.name} className="space-y-2">
+                      <legend className="text-sm font-medium text-stone-200">
+                        {reference.name}
+                        {reference.required ? " *" : ""}
+                      </legend>
+                      <Field
+                        label="Producer run"
+                        hint={`output of a completed ${reference.producers.join(" or ")} run`}
                       >
-                        <option value="">{reference.required ? "select a run…" : "not supplied"}</option>
-                        {candidates.map((item) => (
-                          <option key={item.id} value={item.id}>
-                            {item.name} · {item.state}
-                          </option>
-                        ))}
-                      </Select>
-                      {reference.producers.some(
-                        (producer) => producer === "wf.prepared_mesh" || producer in REFERENCE_FILES,
-                      ) ? (
-                        <Input
-                          className="mt-2"
-                          placeholder={
-                            reference.producers.includes("wf.prepared_mesh")
-                              ? "level folder, e.g. level-0000"
-                              : "file in the run output, e.g. counted.lasagna.json"
+                        <Select
+                          value={selected ?? ""}
+                          onChange={(event) =>
+                            setReference(
+                              reference.name,
+                              event.target.value,
+                              sub ||
+                                reference.producers.map((producer) => REFERENCE_FILES[producer]).find(Boolean) ||
+                                "",
+                            )
                           }
-                          value={sub}
-                          onChange={(event) => setReference(reference.name, selected ?? "", event.target.value)}
-                          disabled={!selected}
-                        />
+                        >
+                          <option value="">{reference.required ? "select a run…" : "not supplied"}</option>
+                          {candidates.map((item) => (
+                            <option key={item.id} value={item.id}>
+                              {item.name} · {item.state}
+                            </option>
+                          ))}
+                        </Select>
+                      </Field>
+                      {hasSubpath ? (
+                        <Field label={subpathLabel}>
+                          <Input
+                            placeholder={
+                              reference.producers.includes("wf.prepared_mesh")
+                                ? "level folder, e.g. level-0000"
+                                : "file in the run output, e.g. counted.lasagna.json"
+                            }
+                            value={sub}
+                            onChange={(event) => setReference(reference.name, selected ?? "", event.target.value)}
+                            disabled={!selected}
+                          />
+                        </Field>
                       ) : null}
                       {producerRuns.isSuccess && !candidates.length ? (
                         <p className="mt-2 text-sm text-amber-200">
                           No completed {reference.producers.join(" or ")} run in this project yet.
                         </p>
                       ) : null}
-                    </Field>
+                    </fieldset>
                   );
                 })}
               </div>

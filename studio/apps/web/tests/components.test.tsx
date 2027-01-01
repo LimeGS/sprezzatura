@@ -66,6 +66,7 @@ import {
   Stat,
   stateTone,
   Textarea,
+  useFieldControl,
   useProject,
   useStudioView,
 } from "../src/ui";
@@ -197,6 +198,7 @@ test("shadcn UI primitives render all exported slots and variants", () => {
   assert.ok(html.includes("width:100%"));
   assert.ok(html.includes('data-slot="radio-group-item"'));
   assert.ok(html.includes('data-slot="table-caption"'));
+  assert.ok(html.includes('data-slot="table-head" scope="col"'));
   assert.ok(html.includes('data-slot="toggle-group-item"'));
   assert.ok(html.includes('data-slot="sheet-trigger"'));
   assert.ok(!html.includes("outline-none"));
@@ -205,6 +207,105 @@ test("shadcn UI primitives render all exported slots and variants", () => {
   assert.ok(!html.includes("dark:focus-visible:ring-destructive/40"));
   assert.ok(!html.includes("dark:bg-input/30"));
   assert.ok(!html.includes("opacity-50 select-none"));
+});
+
+test("TableHead defaults to scope='col' and preserves explicit caller overrides", () => {
+  const html = renderToStaticMarkup(
+    <Table>
+      <TableHeader>
+        <TableRow>
+          <TableHead>Default Col</TableHead>
+          <TableHead scope="row">Row Header</TableHead>
+          <TableHead scope="colgroup">Col Group</TableHead>
+        </TableRow>
+      </TableHeader>
+    </Table>,
+  );
+  assert.ok(html.includes('<th data-slot="table-head" scope="col"'));
+  assert.ok(html.includes('<th data-slot="table-head" scope="row"'));
+  assert.ok(html.includes('<th data-slot="table-head" scope="colgroup"'));
+});
+
+test("Field binds label htmlFor, hint/error aria-describedby, role=alert, aria-invalid, and preserves caller props", () => {
+  const withHintAndError = renderToStaticMarkup(
+    <Field label="Field A" hint="Helpful hint" error="Required value">
+      <Input />
+    </Field>,
+  );
+  // Container is a <div>, never a wrapping <label>
+  assert.ok(withHintAndError.startsWith('<div class="block space-y-1.5">'));
+  const labelForMatch = withHintAndError.match(/<label for="([^"]+)"[^>]*>Field A<\/label>/);
+  assert.ok(labelForMatch, `Expected <label for="...">Field A</label> in ${withHintAndError}`);
+  const controlId = labelForMatch[1];
+  const hintId = `${controlId}-hint`;
+  const errorId = `${controlId}-error`;
+  assert.ok(withHintAndError.includes(`id="${controlId}"`));
+  assert.ok(withHintAndError.includes(`aria-describedby="${hintId} ${errorId}"`));
+  assert.ok(withHintAndError.includes('aria-invalid="true"'));
+  assert.ok(withHintAndError.includes(`<span id="${hintId}"`));
+  assert.ok(withHintAndError.includes(`<span id="${errorId}" role="alert"`));
+
+  // Valid field with hint only: no aria-invalid, no role="alert", only hintId in aria-describedby
+  const validSelect = renderToStaticMarkup(
+    <Field label="Choice" hint="Pick one">
+      <Select defaultValue="a">
+        <option value="a">A</option>
+      </Select>
+    </Field>,
+  );
+  const selectForMatch = validSelect.match(/<label for="([^"]+)"[^>]*>Choice<\/label>/);
+  assert.ok(selectForMatch);
+  const selectId = selectForMatch[1];
+  assert.ok(validSelect.includes(`<select data-slot="native-select" data-size="default"`));
+  assert.ok(validSelect.includes(`id="${selectId}"`));
+  assert.ok(validSelect.includes(`aria-describedby="${selectId}-hint"`));
+  assert.ok(!validSelect.includes("aria-invalid="));
+  assert.ok(!validSelect.includes('role="alert"'));
+
+  // Textarea with error only: aria-describedby has errorId and aria-invalid="true"
+  const invalidTextarea = renderToStaticMarkup(
+    <Field label="Notes" error="Too short">
+      <Textarea />
+    </Field>,
+  );
+  const textareaForMatch = invalidTextarea.match(/<label for="([^"]+)"[^>]*>Notes<\/label>/);
+  assert.ok(textareaForMatch);
+  const textareaId = textareaForMatch[1];
+  assert.ok(invalidTextarea.includes(`id="${textareaId}"`));
+  assert.ok(invalidTextarea.includes(`aria-describedby="${textareaId}-error"`));
+  assert.ok(invalidTextarea.includes('aria-invalid="true"'));
+
+  // Preserves caller-supplied id, merges caller aria-describedby, and preserves caller aria-invalid
+  const callerOverrides = renderToStaticMarkup(
+    <Field label="Custom" htmlFor="custom-input" hint="Hint text" error="Err text">
+      <Input id="custom-input" aria-describedby="extra-help" aria-invalid={false} />
+    </Field>,
+  );
+  assert.ok(callerOverrides.includes('<label for="custom-input"'));
+  assert.ok(callerOverrides.includes('id="custom-input"'));
+  assert.ok(callerOverrides.includes('aria-describedby="extra-help custom-input-hint custom-input-error"'));
+  assert.ok(callerOverrides.includes('aria-invalid="false"'));
+
+  // useFieldControl binds raw native controls such as <input type="file">
+  function RawFileInput() {
+    const fieldProps = useFieldControl();
+    return <input type="file" {...fieldProps} />;
+  }
+  const rawFileHtml = renderToStaticMarkup(
+    <Field label="File" hint="chunked at 8 MiB">
+      <RawFileInput />
+    </Field>,
+  );
+  const fileForMatch = rawFileHtml.match(/<label for="([^"]+)"[^>]*>File<\/label>/);
+  assert.ok(fileForMatch);
+  const fileId = fileForMatch[1];
+  assert.ok(rawFileHtml.includes(`<input type="file" id="${fileId}" aria-describedby="${fileId}-hint"/>`));
+
+  // Standalone controls outside Field do not receive injected Field attributes
+  const standalone = renderToStaticMarkup(<Input placeholder="solo" />);
+  assert.ok(!standalone.includes("aria-describedby="));
+  assert.ok(!standalone.includes("aria-invalid="));
+  assert.ok(!standalone.includes("id="));
 });
 
 /* --------------------------------------------------------------- src/ui.tsx */

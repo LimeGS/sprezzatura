@@ -176,7 +176,7 @@ def iter_download(
             return
 
 
-async def _dispatch(app, method, path, *, query, headers, body, correlation_id=None):
+async def _dispatch(app, method, path, *, query, headers, body, correlation_id=None, scheme="http"):
     """Bound response buffering before accepting each ASGI chunk, including files."""
     status, response_headers, chunks, size = 500, {}, [], 0
     complete = anyio.Event()
@@ -210,13 +210,13 @@ async def _dispatch(app, method, path, *, query, headers, body, correlation_id=N
         "asgi": {"version": "3.0", "spec_version": "2.3"},
         "http_version": "1.1",
         "method": method,
-        "scheme": "http",
+        "scheme": scheme,
         "path": unquote(path, errors="strict"),
         "raw_path": path.encode("ascii"),
         "root_path": "",
         "query_string": urlencode(query, doseq=True).encode(),
         "headers": [(k.lower().encode("ascii"), str(v).encode("latin-1")) for k, v in headers.items()],
-        "server": ("studio.internal", 80),
+        "server": ("studio.internal", 443 if scheme == "https" else 80),
         "client": ("127.0.0.1", 0),
         "state": {"correlation_id": correlation_id},
     }
@@ -350,6 +350,7 @@ class StudioMCP:
                     headers=headers,
                     body=body,
                     correlation_id=request.state.correlation_id,
+                    scheme=getattr(request.state, "effective_scheme", request.url.scheme),
                 )
                 result = {
                     "status": status,

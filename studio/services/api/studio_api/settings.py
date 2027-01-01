@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from ipaddress import IPv4Network, IPv6Network, ip_network
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
@@ -64,6 +65,7 @@ class Settings(BaseSettings):
     cors_origins: str = "http://127.0.0.1:5173,http://localhost:5173"
     worker_token: str = "dev-worker-token"
     require_https: bool = False
+    trusted_proxy_ips: str = "127.0.0.1,::1"
     run_heartbeat_seconds: float = 5.0
     run_stale_seconds: float = 60.0
     stop_grace_seconds: float = 120.0
@@ -80,6 +82,12 @@ class Settings(BaseSettings):
     @classmethod
     def _unset_when_blank(cls, value):
         return None if isinstance(value, str) and not value.strip() else value
+
+    @field_validator("trusted_proxy_ips", mode="after")
+    @classmethod
+    def _validate_trusted_proxy_ips(cls, value: str) -> str:
+        _parse_trusted_proxy_networks(value)
+        return value
 
     @field_validator("data_root", mode="after")
     @classmethod
@@ -159,12 +167,30 @@ class Settings(BaseSettings):
     def remote_allowlist(self) -> list[str]:
         return [item.strip().lower() for item in self.remote_import_allowlist.split(",") if item.strip()]
 
+    @property
+    def trusted_proxy_networks(self) -> tuple[IPv4Network | IPv6Network, ...]:
+        return _parse_trusted_proxy_networks(self.trusted_proxy_ips)
+
     def ensure_directories(self) -> None:
         self.data_root.mkdir(parents=True, exist_ok=True)
         for path in self.managed_root_paths:
             path.mkdir(parents=True, exist_ok=True)
         for path in self.import_root_paths:
             path.mkdir(parents=True, exist_ok=True)
+
+
+@lru_cache(maxsize=16)
+def _parse_trusted_proxy_networks(value: str) -> tuple[IPv4Network | IPv6Network, ...]:
+    networks: list[IPv4Network | IPv6Network] = []
+    for item in value.split(","):
+        entry = item.strip()
+        if not entry:
+            continue
+        try:
+            networks.append(ip_network(entry, strict=False))
+        except ValueError as error:
+            raise ValueError(f"Invalid STUDIO_TRUSTED_PROXY_IPS entry: {entry!r}") from error
+    return tuple(networks)
 
 
 @lru_cache(maxsize=1)

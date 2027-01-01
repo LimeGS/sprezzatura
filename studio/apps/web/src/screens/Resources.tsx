@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { resumeUpload } from "../api/uploads";
 import { listResources } from "../api/resources";
+import { ASSET_KIND_LABELS, IMPORT_MODE_LABELS, assetKindLabel } from "../copy";
 import { isNativeEngine, Link, replaceRoute, useSearchParam } from "../router";
 import { PUBLIC_SCANS, publicScanKey } from "../publicScans";
 import { componentKind } from "./screenHelpers";
@@ -71,24 +72,7 @@ const KINDS = [
   "receipt",
   "directory_bundle",
 ];
-const KIND_LABELS: Record<string, string> = {
-  ct: "CT",
-  image_volume: "Image volumes",
-  fibres_afv: "AFV files",
-  afv_descriptor: "AFV descriptors",
-  field_array: "Winding Fields",
-  field_blocks_checkpoint: "Field checkpoints",
-  mesh: "Meshes",
-  render: "Renders",
-  image_tiff: "TIFF images",
-  tifxyz_tiff: "Flattened sheets",
-  lasagna: "Lasagna",
-  other: "Other",
-  receipt: "Receipts (including Lasagna)",
-  bundle_manifest: "Bundle manifests (including Lasagna)",
-  directory_bundle: "Directory bundles (including Lasagna)",
-  run_bundle: "Run bundles",
-};
+const KIND_LABELS = ASSET_KIND_LABELS;
 const ASSET_TABS = [
   ["fibres_afv", "Fibers"],
   ["lasagna", "Lasagna"],
@@ -361,7 +345,7 @@ export function ResourcesScreen() {
   });
 
   const ingest = (
-    <Panel title="Ingest">
+    <Panel title="Import assets">
       {canOperate ? (
         <form
           className="space-y-3"
@@ -372,7 +356,7 @@ export function ResourcesScreen() {
           }}
         >
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Mode">
+            <Field label="Source">
               <Select
                 value={mode}
                 onChange={(event) => {
@@ -382,13 +366,13 @@ export function ResourcesScreen() {
                   setStreamCt("");
                 }}
               >
-                <option value="upload">Upload bytes</option>
-                <option value="register">Server path · no copy</option>
-                <option value="copy">Copy existing path</option>
-                <option value="remote">Remote reference</option>
-                <option value="lasagna_stream">Lasagna URL · stream with vc_reader</option>
+                <option value="upload">{IMPORT_MODE_LABELS.upload}</option>
+                <option value="register">{IMPORT_MODE_LABELS.register}</option>
+                <option value="copy">{IMPORT_MODE_LABELS.copy}</option>
+                <option value="remote">{IMPORT_MODE_LABELS.remote}</option>
+                <option value="lasagna_stream">{IMPORT_MODE_LABELS.lasagna_stream}</option>
                 {capabilities.data && capabilities.data.engine?.queue !== "native" ? (
-                  <option value="prepared_assets">Prepare AFV + Lasagna asset set</option>
+                  <option value="prepared_assets">{IMPORT_MODE_LABELS.prepared_assets}</option>
                 ) : null}
               </Select>
             </Field>
@@ -457,7 +441,7 @@ export function ResourcesScreen() {
             </div>
           ) : null}
           {mode === "upload" ? (
-            <Field label="File" hint="chunked at 8 MiB, SHA-256 verified">
+            <Field label="File" hint="Large files upload in resumable parts and are verified automatically.">
               <input
                 type="file"
                 onChange={(event) => setFile(event.target.files?.[0] ?? null)}
@@ -599,28 +583,27 @@ export function ResourcesScreen() {
                   checked={confirmBinding}
                   onChange={(event) => setConfirmBinding(event.target.checked)}
                 />
-                I confirm this Lasagna uses the selected CT's native base grid; record this as my binding assertion if
-                the producer omitted CT identity.
+                I confirm this Lasagna volume aligns with the selected CT scan&apos;s native grid.
               </label>
               <p className="text-xs text-muted-foreground">
                 {mode === "lasagna_stream"
-                  ? "Only metadata is imported. Channel chunks stream on demand with vc_reader and a bounded shared cache; no TAR download or ZeroGPU call. Channel scaledown and CT level remain separate."
-                  : "Studio preserves the original manifest and channels, saves a separate CT-bound manifest and verifies local dependencies. No channel data is copied. Wait until the download is complete before importing."}
+                  ? "Only volume metadata is imported now. Scan data streams on demand using a shared local cache without downloading the full archive."
+                  : "Studio keeps the original files in place, saves a separate CT-linked manifest, and checks that all linked files remain available. Wait until your download finishes before importing."}
               </p>
             </>
           ) : null}
 
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Kind hint" hint="optional">
+            <Field label="Asset type (optional)">
               <Select value={kind} onChange={(event) => setKind(event.target.value)}>
                 {KINDS.map((item) => (
                   <option key={item} value={item}>
-                    {item || "detect automatically"}
+                    {assetKindLabel(item)}
                   </option>
                 ))}
               </Select>
             </Field>
-            <Field label="Tags" hint="comma separated">
+            <Field label="Tags (optional)" hint="comma separated">
               <Input value={tags} onChange={(event) => setTags(event.target.value)} placeholder="calibration, ct" />
             </Field>
           </div>
@@ -642,10 +625,10 @@ export function ResourcesScreen() {
             {progress ? <span className="text-xs text-amber-200/80">{progress}</span> : null}
             {message ? <span className="text-xs text-teal-200/80">{message}</span> : null}
           </div>
-          {createImport.error ? <ErrorNotice error={createImport.error} /> : null}
+          {createImport.error ? <ErrorNotice error={createImport.error} onRetry={() => createImport.mutate()} /> : null}
         </form>
       ) : (
-        <Empty title="Read-only role">Only operators and admins can ingest resources.</Empty>
+        <Empty title="Read-only role">Only operators and admins can import assets.</Empty>
       )}
     </Panel>
   );
@@ -664,7 +647,7 @@ export function ResourcesScreen() {
       <Panel
         title={
           <span className="flex items-center gap-3">
-            {simple ? "Registered assets" : "Resources"}
+            Registered assets
             <span className="rounded-md bg-secondary px-2.5 py-1 text-sm font-medium">{registered.length}</span>
           </span>
         }
@@ -714,7 +697,7 @@ export function ResourcesScreen() {
           {resources.error ? <ErrorNotice error={resources.error} onRetry={() => void resources.refetch()} /> : null}
           {visible.length ? (
             <Table
-              aria-label={simple ? "Assets" : "Resources"}
+              aria-label="Assets"
               stickyHeader={!simple}
               containerClassName={simple ? undefined : "max-h-[28rem] overflow-auto"}
             >
@@ -802,10 +785,10 @@ export function ResourcesScreen() {
               </TableBody>
             </Table>
           ) : registered.length || query ? (
-            <Empty title="No matching assets">Try another kind or search.</Empty>
+            <Empty title="No matching assets">Try another asset type or search term.</Empty>
           ) : !resources.isPending && !resources.error ? (
             <Empty
-              title="No resources yet"
+              title="No assets yet"
               action={
                 canOperate ? (
                   <Button variant="primary" size="sm" onClick={focusImportForm}>
@@ -815,7 +798,7 @@ export function ResourcesScreen() {
                 ) : undefined
               }
             >
-              Upload a payload or register one inside an authorized root.
+              Upload a file or link a remote scan volume below to start.
             </Empty>
           ) : null}
           {cursor && <Button onClick={() => setCursor(null)}>First page</Button>}
@@ -899,8 +882,8 @@ export function ResourcesScreen() {
   return (
     <div className="space-y-6 pt-3">
       <PageHeader
-        eyebrow={simple ? undefined : "Resources · ingest"}
-        title={simple ? "Assets" : "Measured inputs, with provenance"}
+        eyebrow={simple ? undefined : "Assets · import"}
+        title="Assets"
         description={
           simple ? (
             <>
@@ -909,7 +892,7 @@ export function ResourcesScreen() {
               AFV files, Lasagna, winding fields, meshes, flattened sheets, and renders.
             </>
           ) : (
-            "Uploads are chunked and hashed. Registered paths stay read-only and are only accepted inside an authorized import root. Corrupt bundles are quarantined, never published."
+            "Uploads are chunked and verified. Registered server paths stay read-only inside an authorized import root. Corrupt bundles are quarantined, never published."
           )
         }
         actions={native ? <StudioViewToggle /> : undefined}
@@ -918,7 +901,7 @@ export function ResourcesScreen() {
       {!simple ? (
         <div className="grid gap-3 sm:grid-cols-3">
           <Stat
-            label="Resources"
+            label="Assets"
             value={resources.data?.resources.length ?? "—"}
             detail="latest revisions are immutable"
           />
@@ -926,7 +909,7 @@ export function ResourcesScreen() {
             label="Imports in flight"
             value={imports.data?.imports.filter((job) => !["COMPLETED", "FAILED"].includes(job.state)).length ?? "—"}
           />
-          <Stat label="Role" value={role} detail="viewer can inspect; operator can ingest" />
+          <Stat label="Role" value={role} detail="viewer can inspect; operator can import" />
         </div>
       ) : null}
 
@@ -940,9 +923,9 @@ export function ResourcesScreen() {
       )}
 
       {selected ? (
-        <div id="resource-detail" role="region" aria-label="Resource detail">
+        <div id="resource-detail" role="region" aria-label="Asset detail">
           <Panel
-            title="Resource detail"
+            title="Asset detail"
             actions={
               <div className="flex gap-2">
                 <Button

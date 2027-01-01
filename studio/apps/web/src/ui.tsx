@@ -15,6 +15,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, studioUser } from "./api/client";
 import type { Project } from "./api/types";
+import { DISCLOSURE_LABELS, NAV_LABELS } from "./copy";
 import { describeError } from "./errorRecovery";
 import { isNativeEngine, Link, navigate, NATIVE_REDIRECT_SCREENS, matchRoute, routeTitle, useLocation } from "./router";
 import { Button as ShadcnButton } from "./components/ui/button";
@@ -40,6 +41,9 @@ import {
   ChevronRight,
   FoldHorizontal,
   Plus,
+  AlertCircle,
+  Copy,
+  Check,
 } from "lucide-react";
 
 export type Tone = "good" | "warn" | "bad" | "info" | "neutral";
@@ -293,6 +297,74 @@ export function Loading({ label = "Loading" }: { label?: string }) {
   );
 }
 
+export function CopyButton({
+  text,
+  label = DISCLOSURE_LABELS.copyDetails,
+  className = "",
+}: {
+  text: string;
+  label?: string;
+  className?: string;
+}) {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = () => {
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(text).then(() => {
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 1800);
+      });
+    }
+  };
+
+  return (
+    <Button
+      size="sm"
+      variant="ghost"
+      className={`h-7 gap-1.5 px-2 text-xs text-stone-300 hover:text-white ${className}`}
+      onClick={handleCopy}
+    >
+      {copied ? (
+        <Check className="size-3.5 text-teal-300" aria-hidden="true" />
+      ) : (
+        <Copy className="size-3.5" aria-hidden="true" />
+      )}
+      {copied ? DISCLOSURE_LABELS.copied : label}
+    </Button>
+  );
+}
+
+export function RuntimeVerificationDisclosure({
+  entries,
+  className = "",
+}: {
+  entries: Array<{ label: string; value?: string | null }>;
+  className?: string;
+}) {
+  const items = entries.filter((entry): entry is { label: string; value: string } => Boolean(entry.value));
+  if (!items.length) return null;
+  const copyText = items.map((item) => `${item.label}: ${item.value}`).join("\n");
+  return (
+    <details className={`text-xs ${className}`}>
+      <summary className="cursor-pointer select-none py-1 font-medium text-muted-foreground hover:text-stone-200">
+        {DISCLOSURE_LABELS.runtimeVerification}
+      </summary>
+      <div className="mt-2 space-y-2 rounded-md border border-border/70 bg-black/30 p-3">
+        <div className="flex justify-end">
+          <CopyButton text={copyText} label={DISCLOSURE_LABELS.copyHashes} />
+        </div>
+        <div className="space-y-1 break-all font-mono text-[11px] text-muted-foreground">
+          {items.map((item) => (
+            <p key={item.label}>
+              {item.label} · {item.value}
+            </p>
+          ))}
+        </div>
+      </div>
+    </details>
+  );
+}
+
 export interface ErrorNoticeAction {
   label: string;
   onClick: () => void;
@@ -314,29 +386,33 @@ export function ErrorNotice({
   const presentation = describeError(error);
   const body = guidance ?? presentation.guidance;
   const hasRichLayout = Boolean(body || secondaryAction);
+  const detailsText = presentation.technicalDetails ?? (presentation.code ? `Code: ${presentation.code}` : undefined);
   return (
     <div role="alert" className="rounded-lg border border-rose-500/30 bg-rose-950/20 px-4 py-3 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          {presentation.code ? (
-            <span className="font-mono text-[11px] uppercase tracking-wide text-rose-300/80">{presentation.code}</span>
-          ) : null}
+        <div className="flex min-w-0 items-start gap-2.5">
+          <AlertCircle className="mt-0.5 size-4 shrink-0 text-rose-400" aria-hidden="true" />
           <p className="font-semibold text-rose-200">{presentation.title}</p>
         </div>
         {!hasRichLayout && onRetry ? (
-          <Button size="sm" variant="ghost" onClick={onRetry}>
+          <Button
+            size="sm"
+            variant="subtle"
+            className="border-rose-500/30 bg-rose-500/10 text-rose-100 hover:bg-rose-500/20"
+            onClick={onRetry}
+          >
             {retryLabel}
           </Button>
         ) : null}
       </div>
-      {body ? <p className="mt-1.5 text-xs leading-relaxed text-stone-300">{body}</p> : null}
+      {body ? <p className="mt-1.5 pl-6 text-xs leading-relaxed text-stone-300">{body}</p> : null}
       {hasRichLayout && (onRetry || secondaryAction) ? (
-        <div className="mt-3 flex flex-wrap items-center gap-2">
+        <div className="mt-3 flex flex-wrap items-center gap-2 pl-6">
           {onRetry ? (
             <Button
               size="sm"
               variant="subtle"
-              className="border-rose-500/30 bg-transparent text-rose-200 hover:bg-rose-500/10 hover:text-rose-100"
+              className="border-rose-500/30 bg-rose-500/10 text-rose-100 hover:bg-rose-500/20"
               onClick={onRetry}
             >
               {retryLabel}
@@ -349,12 +425,17 @@ export function ErrorNotice({
           ) : null}
         </div>
       ) : null}
-      {presentation.technicalDetails ? (
-        <details className="mt-2.5 text-xs">
-          <summary className="cursor-pointer text-rose-200/75 hover:text-rose-200">Technical details</summary>
-          <pre className="mt-1.5 max-h-48 overflow-auto rounded bg-black/30 p-2 font-mono text-[11px] text-rose-100/70">
-            {presentation.technicalDetails}
-          </pre>
+      {detailsText ? (
+        <details className="mt-2.5 pl-6 text-xs">
+          <summary className="cursor-pointer select-none font-medium text-rose-200/75 hover:text-rose-200">
+            {DISCLOSURE_LABELS.technicalDetails}
+          </summary>
+          <div className="mt-1.5 rounded border border-rose-500/20 bg-black/30 p-2">
+            <div className="mb-1.5 flex justify-end">
+              <CopyButton text={detailsText} label={DISCLOSURE_LABELS.copyDetails} />
+            </div>
+            <pre className="max-h-48 overflow-auto font-mono text-[11px] text-rose-100/70">{detailsText}</pre>
+          </div>
         </details>
       ) : null}
     </div>
@@ -693,41 +774,41 @@ export function StudioViewToggle({
 }
 
 const NATIVE_WORKSPACE_NAV = [
-  ["/engine", "C++ engine", Play],
-  ["/runs", "Runs", Layers],
-  ["/mesh-extractor", "Mesh extractor", Box],
-  ["/mesh-flattener", "Mesh flattener", FoldHorizontal],
-  ["/viewer", "Mesh viewer", Eye],
-  ["/resources", "Resources", Box],
+  ["/engine", NAV_LABELS.engine, Play],
+  ["/runs", NAV_LABELS.runs, Layers],
+  ["/mesh-extractor", NAV_LABELS.meshExtractor, Box],
+  ["/mesh-flattener", NAV_LABELS.meshFlattener, FoldHorizontal],
+  ["/viewer", NAV_LABELS.meshViewer, Eye],
+  ["/resources", NAV_LABELS.assets, Box],
 ] as const;
 
 const NATIVE_SYSTEM_NAV = [
-  ["/explorer", "Explorer", Compass],
-  ["/admin", "Admin & library", Settings],
+  ["/explorer", NAV_LABELS.explorer, Compass],
+  ["/admin", NAV_LABELS.admin, Settings],
 ] as const;
 
 const EXPERT_NAV = [
-  ["/", "Catalog", BookOpen],
-  ["/resources", "Resources", Box],
-  ["/plan", "Plan a run", SlidersHorizontal],
-  ["/engine", "C++ engine", Play],
-  ["/runs", "Runs", Layers],
-  ["/mesh-extractor", "Mesh extractor", Box],
-  ["/mesh-flattener", "Mesh flattener", FoldHorizontal],
-  ["/viewer", "Mesh viewer", Eye],
-  ["/explorer", "Explorer", Compass],
-  ["/experiments", "Experiments", FlaskConical],
-  ["/admin", "Admin & library", Settings],
+  ["/", NAV_LABELS.catalog, BookOpen],
+  ["/resources", NAV_LABELS.assets, Box],
+  ["/plan", NAV_LABELS.plan, SlidersHorizontal],
+  ["/engine", NAV_LABELS.engine, Play],
+  ["/runs", NAV_LABELS.runs, Layers],
+  ["/mesh-extractor", NAV_LABELS.meshExtractor, Box],
+  ["/mesh-flattener", NAV_LABELS.meshFlattener, FoldHorizontal],
+  ["/viewer", NAV_LABELS.meshViewer, Eye],
+  ["/explorer", NAV_LABELS.explorer, Compass],
+  ["/experiments", NAV_LABELS.experiments, FlaskConical],
+  ["/admin", NAV_LABELS.admin, Settings],
 ] as const;
 
 const SIMPLE_NAV = [
-  ["/simple", "WF Builder", Play],
-  ["/engine", "C++ engine", Play],
-  ["/runs", "Runs", Layers],
-  ["/mesh-extractor", "Mesh extractor", Box],
-  ["/mesh-flattener", "Mesh flattener", FoldHorizontal],
-  ["/viewer", "Mesh viewer", Eye],
-  ["/resources", "Assets", Box],
+  ["/simple", NAV_LABELS.workflowBuilder, Play],
+  ["/engine", NAV_LABELS.engine, Play],
+  ["/runs", NAV_LABELS.runs, Layers],
+  ["/mesh-extractor", NAV_LABELS.meshExtractor, Box],
+  ["/mesh-flattener", NAV_LABELS.meshFlattener, FoldHorizontal],
+  ["/viewer", NAV_LABELS.meshViewer, Eye],
+  ["/resources", NAV_LABELS.assets, Box],
 ] as const;
 
 export function Shell({ children }: { children: ReactNode }) {

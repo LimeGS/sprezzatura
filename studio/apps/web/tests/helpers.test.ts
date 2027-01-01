@@ -326,22 +326,22 @@ test("matchRoute matches all Studio screens, decodes runId, and returns null on 
   assert.equal(matchRoute("/unknown/path"), null);
   assert.equal(matchRoute("/runs/a/extra"), null);
 
-  assert.equal(routeTitle("/engine", { native: true }), "C++ engine");
+  assert.equal(routeTitle("/engine", { native: true }), "Engine");
   assert.equal(routeTitle("/runs", { native: true }), "Runs");
   assert.equal(routeTitle("/runs/run-1", { native: true }), "Run detail");
   assert.equal(routeTitle("/explorer", { native: true }), "Explorer");
   assert.equal(routeTitle("/admin", { native: true }), "Admin & library");
-  assert.equal(routeTitle("/resources", { native: true }), "Resources");
-  assert.equal(routeTitle("/", { native: true }), "C++ engine");
-  assert.equal(routeTitle("/simple", { native: true }), "C++ engine");
-  assert.equal(routeTitle("/plan", { native: true }), "C++ engine");
-  assert.equal(routeTitle("/experiments", { native: true }), "C++ engine");
+  assert.equal(routeTitle("/resources", { native: true }), "Assets");
+  assert.equal(routeTitle("/", { native: true }), "Engine");
+  assert.equal(routeTitle("/simple", { native: true }), "Engine");
+  assert.equal(routeTitle("/plan", { native: true }), "Engine");
+  assert.equal(routeTitle("/experiments", { native: true }), "Engine");
   assert.equal(routeTitle("/unknown/path", { native: true }), "Studio");
 
-  assert.equal(routeTitle("/", { native: false, view: "simple" }), "WF Builder");
+  assert.equal(routeTitle("/", { native: false, view: "simple" }), "Workflow builder");
   assert.equal(routeTitle("/", { native: false, view: "expert" }), "Catalog");
   assert.equal(routeTitle("/resources", { native: false, view: "simple" }), "Assets");
-  assert.equal(routeTitle("/resources", { native: false, view: "expert" }), "Resources");
+  assert.equal(routeTitle("/resources", { native: false, view: "expert" }), "Assets");
   assert.equal(routeTitle("/explorer", { native: false, view: "simple" }), "Explorer");
   assert.equal(routeTitle("/admin", { native: false, view: "simple" }), "Admin & library");
 });

@@ -48,8 +48,9 @@ test("shouldRetryQuery fast-fails on 4xx and 503 ENGINE_UNAVAILABLE while preser
 test("describeError maps common service, auth, network, and WebGL errors to plain language", () => {
   const engine = describeError(new ApiError(503, "ENGINE_UNAVAILABLE", "Configure worker", { hint: "no binary" }));
   assert.equal(engine.code, "ENGINE_UNAVAILABLE");
-  assert.equal(engine.title, "Native C++ worker is unavailable");
+  assert.equal(engine.title, "Engine worker is unavailable");
   assert.ok(engine.guidance?.includes("offline or not configured"));
+  assert.ok(engine.technicalDetails?.includes("Code: ENGINE_UNAVAILABLE"));
   assert.ok(engine.technicalDetails?.includes("Configure worker"));
   assert.ok(engine.technicalDetails?.includes("no binary"));
 
@@ -90,13 +91,17 @@ test("ErrorNotice renders guidance, secondaryAction, custom retryLabel, and coll
     />,
   );
   assert.ok(html.includes('role="alert"'));
-  assert.ok(html.includes("ENGINE_UNAVAILABLE"));
-  assert.ok(html.includes("Native C++ worker is unavailable"));
+  assert.ok(html.includes("Engine worker is unavailable"));
   assert.ok(html.includes("Custom flattener guidance"));
   assert.ok(html.includes("Retry"));
   assert.ok(html.includes("Switch to registered .obj asset"));
   assert.ok(html.includes("<details"));
   assert.ok(html.includes("Technical details"));
+  assert.ok(html.includes("Copy details"));
+  const detailsIdx = html.indexOf("<details");
+  assert.ok(detailsIdx > 0);
+  assert.ok(!html.slice(0, detailsIdx).includes("ENGINE_UNAVAILABLE"));
+  assert.ok(html.slice(detailsIdx).includes("ENGINE_UNAVAILABLE"));
 
   const webglHtml = renderToStaticMarkup(
     <ErrorNotice error={new Error("Graphics context lost")} retryLabel="Reload viewer" onRetry={() => {}} />,

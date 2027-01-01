@@ -551,7 +551,7 @@ export function SimpleScreen() {
   return (
     <div className="space-y-4">
       <PageHeader
-        title="WF Builder"
+        title="Workflow builder"
         description="Build a winding field: CT → Lasagna → Fibres → Field. Defaults work for most runs."
       />
 

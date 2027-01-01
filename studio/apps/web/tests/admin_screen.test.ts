@@ -1,12 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  adminQueryFlags,
   bookmarkHref,
   buildBookmarkOptions,
   defaultAdminTab,
   deriveHostPlatform,
   filterBookmarkOptions,
+  isTerminalRestoreState,
   resolveAdminTab,
+  restoresRefetchInterval,
   visibleAdminTabs,
 } from "../src/screens/adminHelpers";
 import type { Artifact, Resource, Run } from "../src/api/types";
@@ -112,4 +115,102 @@ test("bookmarkHref deep-links resources to /resources?resource=<id>", () => {
   assert.equal(bookmarkHref({ target_type: "resource", target_id: "res-123" }), "/resources?resource=res-123");
   assert.equal(bookmarkHref({ target_type: "run", target_id: "run-456" }), "/runs/run-456");
   assert.equal(bookmarkHref({ target_type: "artifact", target_id: "art-789" }), "/explorer?artifact=art-789");
+});
+
+test("adminQueryFlags limits admin mount queries on runtimes tab to 4 and gates hidden tabs", () => {
+  const adminRuntimes = adminQueryFlags("runtimes", true);
+  assert.deepEqual(adminRuntimes, {
+    capabilities: true,
+    runtimes: true,
+    workers: true,
+    roots: true,
+    pins: false,
+    reservations: false,
+    archives: false,
+    restores: false,
+    bookmarks: false,
+    modelTools: false,
+    audit: false,
+  });
+  const enabledCount = Object.values(adminRuntimes).filter(Boolean).length;
+  assert.equal(enabledCount, 4);
+
+  const adminStorage = adminQueryFlags("storage", true);
+  assert.equal(adminStorage.capabilities, false);
+  assert.equal(adminStorage.runtimes, true);
+  assert.equal(adminStorage.workers, true);
+  assert.equal(adminStorage.roots, true);
+  assert.equal(adminStorage.pins, true);
+  assert.equal(adminStorage.reservations, true);
+  assert.equal(adminStorage.archives, true);
+  assert.equal(adminStorage.restores, true);
+  assert.equal(adminStorage.bookmarks, false);
+  assert.equal(adminStorage.modelTools, false);
+  assert.equal(adminStorage.audit, false);
+
+  const adminBookmarks = adminQueryFlags("bookmarks", true);
+  assert.equal(adminBookmarks.bookmarks, true);
+  assert.equal(adminBookmarks.pins, false);
+  assert.equal(adminBookmarks.restores, false);
+  assert.equal(adminBookmarks.modelTools, false);
+  assert.equal(adminBookmarks.audit, false);
+
+  const adminRegistry = adminQueryFlags("registry", true);
+  assert.equal(adminRegistry.modelTools, true);
+  assert.equal(adminRegistry.audit, false);
+  assert.equal(adminRegistry.bookmarks, false);
+
+  const adminAudit = adminQueryFlags("audit", true);
+  assert.equal(adminAudit.audit, true);
+  assert.equal(adminAudit.modelTools, false);
+  assert.equal(adminAudit.restores, false);
+
+  // Non-admin KPI cards preserve bookmarks on storage tab and rely on usage.pin_count when storage is inactive.
+  const nonAdminStorage = adminQueryFlags("storage", false);
+  assert.deepEqual(nonAdminStorage, {
+    capabilities: false,
+    runtimes: false,
+    workers: false,
+    roots: true,
+    pins: true,
+    reservations: true,
+    archives: true,
+    restores: true,
+    bookmarks: true,
+    modelTools: false,
+    audit: false,
+  });
+
+  const nonAdminBookmarks = adminQueryFlags("bookmarks", false);
+  assert.deepEqual(nonAdminBookmarks, {
+    capabilities: false,
+    runtimes: false,
+    workers: false,
+    roots: true,
+    pins: false,
+    reservations: false,
+    archives: false,
+    restores: false,
+    bookmarks: true,
+    modelTools: false,
+    audit: false,
+  });
+});
+
+test("isTerminalRestoreState and restoresRefetchInterval gate polling on storage tab and active restore jobs", () => {
+  assert.equal(isTerminalRestoreState("COMPLETED"), true);
+  assert.equal(isTerminalRestoreState("FAILED"), true);
+  assert.equal(isTerminalRestoreState("QUEUED"), false);
+  assert.equal(isTerminalRestoreState("RUNNING"), false);
+  assert.equal(isTerminalRestoreState(null), false);
+  assert.equal(isTerminalRestoreState(undefined), false);
+
+  assert.equal(restoresRefetchInterval("storage", undefined), false);
+  assert.equal(restoresRefetchInterval("storage", []), false);
+  assert.equal(restoresRefetchInterval("storage", [{ state: "COMPLETED" }, { state: "FAILED" }]), false);
+  assert.equal(restoresRefetchInterval("storage", [{ state: "COMPLETED" }, { state: "QUEUED" }]), 8_000);
+  assert.equal(restoresRefetchInterval("runtimes", [{ state: "QUEUED" }]), false);
+  assert.equal(restoresRefetchInterval("bookmarks", [{ state: "QUEUED" }]), false);
+  assert.equal(restoresRefetchInterval("registry", [{ state: "QUEUED" }]), false);
+  assert.equal(restoresRefetchInterval("audit", [{ state: "QUEUED" }]), false);
 });

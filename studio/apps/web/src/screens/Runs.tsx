@@ -21,7 +21,7 @@ import {
 import { isNativeEngine, Link } from "../router";
 import { Table, TableHeader, TableHead, TableBody, TableRow, TableCell } from "../components/ui/table";
 import { Layers, Play, TriangleAlert, Plus, RefreshCw, Search, Check } from "lucide-react";
-import { displayState } from "./screenHelpers";
+import { displayState, isTerminalRunState, runsRefetchInterval, TERMINAL_RUN_STATES } from "./screenHelpers";
 
 const STATES = [
   "",
@@ -36,12 +36,10 @@ const STATES = [
   "CANCELLED",
 ];
 
-export const TERMINAL = ["COMPLETED", "FAILED", "CANCELLED", "EXITED_NO_RECEIPT"] as const;
+export const TERMINAL = TERMINAL_RUN_STATES;
 const ATTENTION = ["FAILED", "EXITED_NO_RECEIPT", "RECONCILIATION_REQUIRED"];
 
-export function isTerminalRunState(state: string | null | undefined): boolean {
-  return Boolean(state && (TERMINAL as readonly string[]).includes(state));
-}
+export { isTerminalRunState };
 
 function useRecentRuns() {
   const { project } = useProject();
@@ -52,7 +50,7 @@ function useRecentRuns() {
         path: { project_id: project.id },
         query: { limit: 100 },
       }),
-    refetchInterval: (query) => (query.state.data?.runs?.some((run) => !isTerminalRunState(run.state)) ? 4_000 : false),
+    refetchInterval: (query) => runsRefetchInterval(query.state.data?.runs),
   });
 }
 
@@ -223,12 +221,13 @@ export function RunsScreen({ embedded = false }: { embedded?: boolean }) {
         path: { project_id: project.id },
         query: { state: state || undefined, q: search || undefined, limit: 100 },
       }),
-    refetchInterval: 4_000,
+    refetchInterval: (query) => runsRefetchInterval(query.state.data?.runs),
   });
 
   const rows = useMemo(() => mergeRunsById(runs.data?.runs ?? [], extraRuns), [runs.data?.runs, extraRuns]);
   const nextCursor = extraNextCursor !== undefined ? extraNextCursor : (runs.data?.next_cursor ?? null);
   const active = rows.filter((run) => !isTerminalRunState(run.state)).length;
+  const autoRefreshActive = runsRefetchInterval(runs.data?.runs) !== false;
   const needsAttention = rows.filter((run) => ATTENTION.includes(run.state)).length;
 
   const loadMore = async () => {
@@ -327,7 +326,9 @@ export function RunsScreen({ embedded = false }: { embedded?: boolean }) {
           <RefreshCw />
           Refresh
         </Button>
-        <span className="ml-auto text-xs text-muted-foreground">Auto-refresh · 4s</span>
+        <span className="ml-auto text-xs text-muted-foreground">
+          {autoRefreshActive ? "Auto-refresh · 4s" : "Auto-refresh · paused"}
+        </span>
       </div>
 
       {runs.isPending ? <Loading label="Loading runs" /> : null}

@@ -5,11 +5,15 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sys
 import tempfile
 import threading
 import unittest
 from pathlib import Path
 from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "python/sprezzatura/src"))
 
 from sprezzatura import worker
 from sprezzatura._queue_catalogue import CATALOGUE_SHA256

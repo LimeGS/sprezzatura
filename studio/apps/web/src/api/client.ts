@@ -2,6 +2,18 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { endpoints, type OperationName } from "./schema";
 
+export function isAbortError(error: unknown): boolean {
+  return (error instanceof DOMException || error instanceof Error) && error.name === "AbortError";
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (!signal?.aborted) return;
+  if (signal.reason instanceof Error || signal.reason instanceof DOMException) {
+    throw signal.reason;
+  }
+  throw new DOMException("The operation was aborted.", "AbortError");
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -115,6 +127,7 @@ export async function uploadChunk(
   uploadId: string,
   offset: number,
   chunk: Blob,
+  signal?: AbortSignal,
 ): Promise<{ id: string; offset: number; state: string }> {
   const response = await studioFetch(
     apiUrl("append_chunk_v1_projects__project_id__uploads__upload_id__chunks_put", {
@@ -127,6 +140,7 @@ export async function uploadChunk(
         "Content-Type": "application/octet-stream",
       },
       body: chunk,
+      signal,
     },
   );
   if (!response.ok) throw await failure(response);
@@ -137,16 +151,33 @@ export type DownloadStage =
   | { phase: "downloading"; loaded: number; total: number | null }
   | { phase: "verifying"; loaded: number; total: number };
 
+export interface DigestOptions {
+  signal?: AbortSignal;
+  onProgress?: (hashedBytes: number, totalBytes: number) => void;
+}
+
 export async function digest(
   file: Blob,
-  onProgress?: (progress: { loaded: number; total: number }) => void,
+  options: DigestOptions | ((progress: { loaded: number; total: number }) => void) = {},
 ): Promise<string> {
+  const signal = typeof options === "function" ? undefined : options.signal;
+  const onProgress = typeof options === "function" ? undefined : options.onProgress;
+  const onProgressObj = typeof options === "function" ? options : undefined;
+  throwIfAborted(signal);
   const hash = sha256.create();
   const chunk = 8 * 1024 * 1024;
+  if (file.size === 0) {
+    onProgress?.(0, 0);
+    return bytesToHex(hash.digest());
+  }
   for (let offset = 0; offset < file.size; offset += chunk) {
+    throwIfAborted(signal);
     const end = Math.min(offset + chunk, file.size);
-    hash.update(new Uint8Array(await file.slice(offset, end).arrayBuffer()));
-    onProgress?.({ loaded: end, total: file.size });
+    const buffer = await file.slice(offset, end).arrayBuffer();
+    throwIfAborted(signal);
+    hash.update(new Uint8Array(buffer));
+    onProgress?.(end, file.size);
+    onProgressObj?.({ loaded: end, total: file.size });
   }
   return bytesToHex(hash.digest());
 }

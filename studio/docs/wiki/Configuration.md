@@ -45,7 +45,7 @@ Every CLI job uses the candidate image selected by `WINDING_FIELD_CLI_IMAGE`. Pr
 | `STUDIO_WORKER_CONTAINER_GPUS` | `all` (compose, `local_stack.sh`) | value for `--gpus`; Studio always runs CUDA |
 | `STUDIO_WORKER_CONTAINER_USER` | `1000:1000` | uid:gid of job containers |
 | `STUDIO_WORKER_CONTAINER_MEMORY` / `_MEMORY_SWAP` | no limit | Docker `--memory` / `--memory-swap` for each job, e.g. `21g` / `64g` |
-| `STUDIO_WORKER_CONTAINER_NETWORK` | `host` | job network |
+| `STUDIO_WORKER_CONTAINER_NETWORK` | `none` | job network |
 
 Other worker variables: `STUDIO_API_URL`, `STUDIO_WORKER_NAME`, `STUDIO_WORKER_POLL_SECONDS`,
 `STUDIO_WORKER_HEARTBEAT_SECONDS`, `STUDIO_WORKER_DOCKER`, `STUDIO_WORKER_CLAIM_TIMEOUT`.

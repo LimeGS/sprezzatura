@@ -250,8 +250,6 @@ def container_mounts(
         wanted.append((str(Path(output_path)), "rw"))
     for path, mode in _configured_mounts(env):
         wanted.append((path, mode))
-    if env.get("STUDIO_DATA_ROOT"):
-        wanted.append((str(Path(env["STUDIO_DATA_ROOT"]).expanduser().resolve()), "ro"))
     for root in _split_roots(env.get("WINDING_CT_ROOTS") or ""):
         if Path(root).is_absolute():
             wanted.append((root, "ro"))
@@ -321,7 +319,7 @@ def containerize(argv: list[str], env: Mapping[str, str], cwd: Path, *, output_p
         "--user",
         env.get("STUDIO_WORKER_CONTAINER_USER") or "1000:1000",
         "--network",
-        "none" if native else env.get("STUDIO_WORKER_CONTAINER_NETWORK") or "host",
+        "none" if native else env.get("STUDIO_WORKER_CONTAINER_NETWORK") or "none",
         "--security-opt",
         "no-new-privileges",
         "-e",

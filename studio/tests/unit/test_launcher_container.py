@@ -109,10 +109,32 @@ def test_mounts_are_derived_from_the_attempt(tmp_path):
     mounts = dict(container_mounts(tail, env, workspace, str(output)))
     assert mounts[str(workspace)] == "rw"
     assert str(output) not in mounts  # covered by the writable workspace
-    assert mounts[str(data)] == "ro"
-    assert str(config.parent) not in mounts  # covered by the read-only data root
+    assert str(data) not in mounts  # STUDIO_DATA_ROOT is not blanket-mounted
+    assert mounts[str(config.parent)] == "ro"
     assert mounts[str(ct)] == "ro"
     assert mounts[str(tmp_path / "bulk")] == "rw"
+
+
+def test_non_native_container_defaults_to_isolated_network_and_scoped_mounts(tmp_path):
+    data_root = tmp_path / "data"
+    workspace = data_root / "workspaces" / "run-1"
+    output_path = workspace / "cli-output"
+    output_path.mkdir(parents=True)
+    env = {"STUDIO_WORKER_CONTAINER_IMAGE": IMAGE, "STUDIO_DATA_ROOT": str(data_root)}
+    argv = ["winding-field", "plan", "--output", str(output_path)]
+
+    docker_argv = containerize(argv, env, workspace, output_path=str(output_path))
+    assert docker_argv[docker_argv.index("--network") + 1] == "none"
+    assert f"{data_root}:{data_root}:ro" not in docker_argv
+    assert f"{workspace}:{workspace}" in docker_argv
+
+    override = containerize(
+        argv,
+        {**env, "STUDIO_WORKER_CONTAINER_NETWORK": "bridge"},
+        workspace,
+        output_path=str(output_path),
+    )
+    assert override[override.index("--network") + 1] == "bridge"
 
 
 def test_argument_inputs_outside_known_roots_are_read_only(tmp_path):

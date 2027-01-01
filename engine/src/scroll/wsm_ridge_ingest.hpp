@@ -726,7 +726,7 @@ inline BandIngestResult ingest_winding_manifest_band_parsed(
     std::mutex err_mu;
     for (const auto& group : color_groups) {
         if (group.empty()) continue;
-        const bool par_tiles = (group.size() > 1);
+        [[maybe_unused]] const bool par_tiles = (group.size() > 1);
         #pragma omp parallel for schedule(dynamic, 1) if(par_tiles)
         for (size_t gi = 0; gi < group.size(); ++gi) {
             {

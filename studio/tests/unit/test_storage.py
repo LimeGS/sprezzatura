@@ -144,3 +144,93 @@ def test_import_alias_is_a_controlled_rejection_not_valueerror(tmp_path):
     with pytest.raises(ApiError) as error:
         storage.secure_import_path([root], str(alias / "data"))
     assert error.value.status_code in (403, 422)
+
+
+def _write_zarr_v2_level(level_dir, *, shape=(4, 5, 6), chunks=(2, 2, 2), dtype="<u2"):
+    level_dir.mkdir(parents=True, exist_ok=True)
+    (level_dir / ".zarray").write_text(
+        json.dumps(
+            {
+                "zarr_format": 2,
+                "shape": list(shape),
+                "chunks": list(chunks),
+                "dtype": dtype,
+                "compressor": None,
+                "filters": None,
+                "fill_value": 0,
+                "order": "C",
+                "dimension_separator": ".",
+            }
+        )
+    )
+
+
+def test_array_info_accepts_valid_single_segment_levels(tmp_path):
+    from studio_api.services import artifacts as artifacts_service
+
+    store = tmp_path / "vol.zarr"
+    _write_zarr_v2_level(store / "0", shape=(4, 5, 6), chunks=(2, 2, 2), dtype="<u2")
+    _write_zarr_v2_level(store / "s0", shape=(2, 3, 4), chunks=(1, 1, 1), dtype="<f4")
+
+    info_0 = artifacts_service.array_info(store, level="0")
+    assert info_0["level"] == "0"
+    assert info_0["shape_zyx"] == [4, 5, 6]
+    assert info_0["chunks_zyx"] == [2, 2, 2]
+    assert info_0["dtype"] == "<u2"
+    assert set(info_0["levels"]) == {"0", "s0"}
+
+    info_s0 = artifacts_service.array_info(store, level="s0")
+    assert info_s0["level"] == "s0"
+    assert info_s0["shape_zyx"] == [2, 3, 4]
+    assert info_s0["dtype"] == "<f4"
+
+
+def test_array_info_rejects_unsafe_levels_and_symlinks(tmp_path):
+    from studio_api.services import artifacts as artifacts_service
+
+    store = tmp_path / "store.zarr"
+    _write_zarr_v2_level(store / "0", shape=(4, 4, 4))
+    _write_zarr_v2_level(store / "a" / "b", shape=(2, 2, 2))
+    outside = tmp_path / "outside.zarr"
+    _write_zarr_v2_level(outside / "0", shape=(9, 8, 7), dtype="<f4")
+    os.symlink(outside / "0", store / "escape_link")
+    os.symlink(store / "0", store / "internal_link")
+
+    for bad_level in (
+        "",
+        ".",
+        "..",
+        "../outside.zarr/0",
+        str(outside / "0"),
+        "a/b",
+        "a\\b",
+        "..\\outside.zarr",
+        "0\x00",
+    ):
+        with pytest.raises(ApiError) as error:
+            artifacts_service.array_info(store, level=bad_level)
+        assert error.value.status_code == 422, bad_level
+        assert error.value.code == "UNSAFE_PATH", bad_level
+
+    with pytest.raises(ApiError) as escape_err:
+        artifacts_service.array_info(store, level="escape_link")
+    assert escape_err.value.status_code == 422
+    assert escape_err.value.code in {"UNSAFE_PATH", "SYMLINK_REJECTED"}
+
+    with pytest.raises(ApiError) as internal_err:
+        artifacts_service.array_info(store, level="internal_link")
+    assert internal_err.value.status_code == 422
+    assert internal_err.value.code == "SYMLINK_REJECTED"
+
+
+def test_array_info_missing_level_returns_not_a_zarr_store_without_raw_paths(tmp_path):
+    from studio_api.services import artifacts as artifacts_service
+
+    store = tmp_path / "store.zarr"
+    _write_zarr_v2_level(store / "0", shape=(4, 4, 4))
+
+    with pytest.raises(ApiError) as error:
+        artifacts_service.array_info(store, level="9")
+    assert error.value.status_code == 422
+    assert error.value.code == "NOT_A_ZARR_STORE"
+    assert str(tmp_path) not in error.value.message

@@ -221,3 +221,313 @@ def test_failed_restore_does_not_block_next_job(client, headers, project_id, fir
     assert [row["state"] for row in results] == ["FAILED", "COMPLETED"]
     assert [row["progress"]["status"] for row in results] == ["failed", "exited"]
     assert not failed_target.exists()
+
+
+def test_retention_preview_constant_sql_queries_and_lifecycle_equivalence(client, headers, project_id):
+    from datetime import datetime, timedelta, timezone
+
+    from sqlalchemy import event
+    from studio_api.models import Pin, Project, Resource, ResourceRevision, Run
+    from studio_api.services import storage_admin
+    from studio_api.services.paths import cache_root, published_root, run_output_path
+
+    storage_admin.invalidate_tree_bytes_cache()
+    old_ts = datetime.now(timezone.utc) - timedelta(days=30)
+    recent_ts = datetime.now(timezone.utc) - timedelta(days=1)
+
+    def seed_batch(session, target_pid, other_pid, *, expired_count: int, other_bundles: int, prefix: str):
+        expired_ids = []
+        for idx in range(expired_count):
+            run = Run(
+                project_id=target_pid,
+                name=f"{prefix}-exp-{idx}",
+                operation_id="wf.run",
+                workspace_rel=f"workspaces/{prefix}-exp-{idx}",
+                state="COMPLETED",
+                created_by="dev",
+                updated_at=old_ts,
+            )
+            session.add(run)
+            session.flush()
+            out = run_output_path(run.id)
+            out.mkdir(parents=True, exist_ok=True)
+            (out / "output.bin").write_bytes(b"e" * 128)
+            res = Resource(project_id=target_pid, name=f"{prefix}-bundle-{idx}", kind="run_bundle", created_by="dev")
+            session.add(res)
+            session.flush()
+            session.add(
+                ResourceRevision(
+                    resource_id=res.id,
+                    revision_no=1,
+                    content_sha256="a" * 64,
+                    bytes=128,
+                    scientific_meta={"run_id": run.id},
+                    created_by="dev",
+                )
+            )
+            expired_ids.append(run.id)
+        for idx in range(other_bundles):
+            res = Resource(project_id=other_pid, name=f"{prefix}-other-{idx}", kind="run_bundle", created_by="dev")
+            session.add(res)
+            session.flush()
+            session.add(
+                ResourceRevision(
+                    resource_id=res.id,
+                    revision_no=1,
+                    content_sha256="b" * 64,
+                    bytes=64,
+                    scientific_meta={"run_id": f"other-run-{prefix}-{idx}"},
+                    created_by="dev",
+                )
+            )
+        return expired_ids
+
+    with SessionLocal() as session:
+        other = Project(slug="other-ret-bench", name="Other", created_by="dev")
+        empty_pins_project = Project(slug="no-pins-proj", name="No Pins", created_by="dev")
+        session.add_all([other, empty_pins_project])
+        session.flush()
+
+        active_run = Run(
+            project_id=project_id,
+            name="active-run",
+            operation_id="wf.run",
+            workspace_rel="workspaces/active-run",
+            state="RUNNING",
+            created_by="dev",
+            updated_at=old_ts,
+        )
+        grace_run = Run(
+            project_id=project_id,
+            name="grace-run",
+            operation_id="wf.run",
+            workspace_rel="workspaces/grace-run",
+            state="COMPLETED",
+            created_by="dev",
+            updated_at=recent_ts,
+        )
+        pinned_run = Run(
+            project_id=project_id,
+            name="pinned-run",
+            operation_id="wf.run",
+            workspace_rel="workspaces/pinned-run",
+            state="COMPLETED",
+            created_by="dev",
+            updated_at=old_ts,
+        )
+        session.add_all([active_run, grace_run, pinned_run])
+        session.flush()
+        for run, size in ((active_run, 64), (grace_run, 96), (pinned_run, 112)):
+            out = run_output_path(run.id)
+            out.mkdir(parents=True, exist_ok=True)
+            (out / "data.bin").write_bytes(b"d" * size)
+
+        pinned_res = Resource(project_id=project_id, name="pinned-bundle", kind="run_bundle", created_by="dev")
+        session.add(pinned_res)
+        session.flush()
+        pinned_rev = ResourceRevision(
+            resource_id=pinned_res.id,
+            revision_no=1,
+            content_sha256="c" * 64,
+            bytes=112,
+            scientific_meta={"run_id": pinned_run.id},
+            created_by="dev",
+        )
+        session.add(pinned_rev)
+        session.flush()
+        session.add(Pin(revision_id=pinned_rev.id, project_id=project_id, reason="keep", created_by="dev"))
+
+        small_expired = seed_batch(session, project_id, other.id, expired_count=3, other_bundles=5, prefix="s")
+        seed_batch(session, empty_pins_project.id, other.id, expired_count=4, other_bundles=0, prefix="np")
+        (published_root(project_id) / "pub.bin").write_bytes(b"p" * 200)
+        (cache_root() / "cached.bin").write_bytes(b"k" * 300)
+        session.commit()
+        other_id = other.id
+        empty_pins_id = empty_pins_project.id
+        active_id, grace_id, pinned_id = active_run.id, grace_run.id, pinned_run.id
+
+    def count_preview_queries(pid: str, *, include_cache: bool = False):
+        queries: list[str] = []
+
+        def listener(conn, cursor, statement, parameters, context, executemany):
+            queries.append(statement)
+
+        with SessionLocal() as session:
+            bind = session.get_bind()
+            event.listen(bind, "before_cursor_execute", listener)
+            try:
+                result = storage_admin.retention_preview(
+                    session, project_id=pid, grace_days=10, include_cache=include_cache
+                )
+            finally:
+                event.remove(bind, "before_cursor_execute", listener)
+        return len(queries), result
+
+    # Project with zero pins skips the run_bundle query completely (only pins + runs)
+    q_no_pins, _ = count_preview_queries(empty_pins_id)
+    assert q_no_pins == 2
+
+    # Small scale: 3 SQL queries (pins, pinned run_bundles, runs)
+    q_small, prev_small = count_preview_queries(project_id)
+    assert q_small == 3
+
+    # Grow expired runs and cross-project run_bundles significantly; SQL query count stays constant
+    with SessionLocal() as session:
+        large_expired = seed_batch(session, project_id, other_id, expired_count=25, other_bundles=60, prefix="l")
+        session.commit()
+    all_expired = set(small_expired + large_expired)
+
+    q_large, prev_large = count_preview_queries(project_id)
+    assert q_large == q_small == 3
+
+    protected_by_run = {item["run_id"]: item["reason"] for item in prev_large["protected"]}
+    assert protected_by_run == {
+        active_id: "active run",
+        grace_id: "inside the retention grace window",
+        pinned_id: "a published revision is pinned",
+    }
+    assert prev_large["active_runs"] == [active_id]
+    candidate_ids = {item["run_id"] for item in prev_large["candidates"] if item["kind"] == "workspace"}
+    assert candidate_ids == all_expired
+    assert prev_large["candidate_bytes"] == len(all_expired) * 128
+
+    # Apply via HTTP and verify freed bytes and post-apply usage/preview consistency
+    apply_resp = client.post(
+        f"/v1/projects/{project_id}/storage/retention/apply",
+        headers=headers,
+        json={"dry_run": False, "grace_days": 10, "include_cache": True},
+    )
+    assert apply_resp.status_code == 200
+    applied = apply_resp.json()
+    assert applied["dry_run"] is False
+    assert applied["removed"] == len(all_expired) + 1
+    assert applied["freed_bytes"] == len(all_expired) * 128 + 300
+
+    usage_after = client.get(f"/v1/projects/{project_id}/storage/roots", headers=headers).json()["usage"]
+    assert usage_after["workspace_bytes"] == 64 + 96 + 112
+    assert usage_after["published_bytes"] == 200
+    assert usage_after["pin_count"] == 1
+
+    preview_after = client.post(
+        f"/v1/projects/{project_id}/storage/retention/preview",
+        headers=headers,
+        json={"dry_run": True, "grace_days": 10, "include_cache": True},
+    ).json()
+    assert preview_after["candidates"] == []
+    assert preview_after["candidate_bytes"] == 0
+
+
+def test_retention_preview_include_cache_false_skips_cache_walk(client, headers, project_id, monkeypatch):
+    import os
+
+    from studio_api.services import storage_admin
+    from studio_api.services.paths import cache_root
+
+    storage_admin.invalidate_tree_bytes_cache()
+    cache = cache_root()
+    (cache / "blob.bin").write_bytes(b"c" * 512)
+
+    walked: list[str] = []
+    real_walk = os.walk
+
+    def spy_walk(top, *args, **kwargs):
+        walked.append(os.path.abspath(os.fspath(top)))
+        return real_walk(top, *args, **kwargs)
+
+    monkeypatch.setattr(os, "walk", spy_walk)
+
+    resp_no_cache = client.post(
+        f"/v1/projects/{project_id}/storage/retention/preview",
+        headers=headers,
+        json={"dry_run": True, "grace_days": 10, "include_cache": False},
+    )
+    assert resp_no_cache.status_code == 200
+    assert all(item["kind"] != "cache" for item in resp_no_cache.json()["candidates"])
+    assert os.path.abspath(cache) not in walked
+
+    resp_with_cache = client.post(
+        f"/v1/projects/{project_id}/storage/retention/preview",
+        headers=headers,
+        json={"dry_run": True, "grace_days": 10, "include_cache": True},
+    )
+    assert resp_with_cache.status_code == 200
+    cache_items = [item for item in resp_with_cache.json()["candidates"] if item["kind"] == "cache"]
+    assert len(cache_items) == 1 and cache_items[0]["bytes"] == 512
+    assert os.path.abspath(cache) in walked
+
+
+def test_project_usage_caches_terminal_and_published_but_bypasses_active_runs(client, headers, project_id, monkeypatch):
+    import os
+    from datetime import datetime, timedelta, timezone
+
+    from studio_api.models import Run
+    from studio_api.services import storage_admin
+    from studio_api.services.paths import published_root, run_output_path
+
+    storage_admin.invalidate_tree_bytes_cache()
+    old_ts = datetime.now(timezone.utc) - timedelta(days=20)
+    with SessionLocal() as session:
+        active_run = Run(
+            project_id=project_id,
+            name="active-usage",
+            operation_id="wf.run",
+            workspace_rel="workspaces/active-usage",
+            state="RUNNING",
+            created_by="dev",
+            updated_at=old_ts,
+        )
+        terminal_run = Run(
+            project_id=project_id,
+            name="terminal-usage",
+            operation_id="wf.run",
+            workspace_rel="workspaces/terminal-usage",
+            state="COMPLETED",
+            created_by="dev",
+            updated_at=old_ts,
+        )
+        session.add_all([active_run, terminal_run])
+        session.flush()
+        active_out = run_output_path(active_run.id)
+        terminal_out = run_output_path(terminal_run.id)
+        active_out.mkdir(parents=True, exist_ok=True)
+        terminal_out.mkdir(parents=True, exist_ok=True)
+        (active_out / "live.bin").write_bytes(b"a" * 100)
+        (terminal_out / "done.bin").write_bytes(b"t" * 250)
+        pub = published_root(project_id)
+        (pub / "pub1.bin").write_bytes(b"p" * 400)
+        session.commit()
+
+    walked: list[str] = []
+    real_walk = os.walk
+
+    def spy_walk(top, *args, **kwargs):
+        walked.append(os.path.abspath(os.fspath(top)))
+        return real_walk(top, *args, **kwargs)
+
+    monkeypatch.setattr(os, "walk", spy_walk)
+
+    # Cold request walks active workspace, terminal workspace, and published root
+    u1 = client.get(f"/v1/projects/{project_id}/storage/roots", headers=headers).json()["usage"]
+    assert u1["workspace_bytes"] == 350
+    assert u1["published_bytes"] == 400
+    assert os.path.abspath(active_out) in walked
+    assert os.path.abspath(terminal_out) in walked
+    assert os.path.abspath(pub) in walked
+
+    # Warm request reuses cached terminal workspace and published root, but still walks active workspace
+    walked.clear()
+    u2 = client.get(f"/v1/projects/{project_id}/storage/roots", headers=headers).json()["usage"]
+    assert u2 == u1
+    assert walked == [os.path.abspath(active_out)]
+
+    # Overwriting an existing file in place inside the active workspace reports fresh bytes immediately
+    (active_out / "live.bin").write_bytes(b"a" * 600)
+    u3 = client.get(f"/v1/projects/{project_id}/storage/roots", headers=headers).json()["usage"]
+    assert u3["workspace_bytes"] == 850
+
+    # Adding a published artifact invalidates the published_root cache via directory mtime_ns
+    (pub / "pub2.bin").write_bytes(b"q" * 150)
+    st = pub.stat()
+    os.utime(pub, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+    u4 = client.get(f"/v1/projects/{project_id}/storage/roots", headers=headers).json()["usage"]
+    assert u4["published_bytes"] == 550

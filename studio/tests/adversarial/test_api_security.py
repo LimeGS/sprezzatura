@@ -145,9 +145,66 @@ def test_retention_requires_an_explicit_non_dry_run_and_admin(client, headers, p
         assert client.post(url, headers=headers, json=body).status_code == 422
     assert client.post(url, headers={"X-Studio-User": "staff"}, json={"dry_run": False}).status_code == 403
     assert candidate.read_bytes() == b"test"
-    applied = client.post(url, headers=headers, json={"dry_run": False})
+    # Default include_cache=False leaves the global cache untouched.
+    default_applied = client.post(url, headers=headers, json={"dry_run": False})
+    assert default_applied.status_code == 200 and default_applied.json()["dry_run"] is False
+    assert candidate.read_bytes() == b"test"
+    # Global admin with explicit include_cache=True clears the global cache.
+    applied = client.post(url, headers=headers, json={"dry_run": False, "include_cache": True})
     assert applied.status_code == 200 and applied.json()["dry_run"] is False
     assert not candidate.exists()
+
+
+def test_non_global_admin_cannot_preview_or_clear_global_cache(client, monkeypatch):
+    from studio_api.services.paths import cache_root
+
+    monkeypatch.setenv("STUDIO_DEV_ADMIN", "false")
+    settings.cache_clear()
+    try:
+        canary = cache_root() / "other-project" / "canary.txt"
+        canary.parent.mkdir(parents=True, exist_ok=True)
+        canary.write_bytes(b"canary-do-not-delete")
+
+        user_headers = {"X-Studio-User": "unprivileged-user"}
+        assert client.get("/v1/admin/runtimes", headers=user_headers).status_code == 403
+
+        created = client.post(
+            "/v1/projects",
+            headers=user_headers,
+            json={"slug": "user-own-proj", "name": "User Own Project"},
+        )
+        assert created.status_code == 201, created.text
+        own_project_id = created.json()["id"]
+
+        preview = client.post(
+            f"/v1/projects/{own_project_id}/storage/retention/preview",
+            headers=user_headers,
+            json={"dry_run": True, "include_cache": True},
+        )
+        assert preview.status_code == 200, preview.text
+        assert not any(c["kind"] == "cache" for c in preview.json()["candidates"])
+        assert preview.json()["candidate_bytes"] == 0
+
+        denied = client.post(
+            f"/v1/projects/{own_project_id}/storage/retention/apply",
+            headers=user_headers,
+            json={"dry_run": False, "include_cache": True},
+        )
+        assert denied.status_code == 403, denied.text
+        assert denied.json()["error"]["code"] == "FORBIDDEN"
+        assert canary.read_bytes() == b"canary-do-not-delete"
+
+        # Project-scoped retention without global cache still succeeds for the project admin.
+        allowed = client.post(
+            f"/v1/projects/{own_project_id}/storage/retention/apply",
+            headers=user_headers,
+            json={"dry_run": False},
+        )
+        assert allowed.status_code == 200, allowed.text
+        assert canary.read_bytes() == b"canary-do-not-delete"
+    finally:
+        monkeypatch.undo()
+        settings.cache_clear()
 
 
 def test_zip_bomb_npz_is_rejected(client, headers, project_id):

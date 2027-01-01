@@ -886,6 +886,27 @@ def test_storage_admin_edge_cases(client, project_id, tmp_path, monkeypatch):
             storage_admin.delete_pin(session, project_id=project_id, pin_id=pin1.id, actor="dev", correlation_id="")
         assert err.value.code == "PIN_NOT_FOUND"
 
+        # Defense in depth: storage_admin refuses global cache preview/deletion unless allow_global_cache=True
+        cache_canary = settings().data_root / "cache" / "defense-canary.txt"
+        cache_canary.parent.mkdir(parents=True, exist_ok=True)
+        cache_canary.write_bytes(b"keep-me")
+        preview_no_global = storage_admin.retention_preview(
+            session, project_id=project_id, grace_days=0, include_cache=True, allow_global_cache=False
+        )
+        assert not any(c["kind"] == "cache" for c in preview_no_global["candidates"])
+        with pytest.raises(ApiError) as err:
+            storage_admin.apply_retention(
+                session,
+                project_id=project_id,
+                actor="dev",
+                grace_days=0,
+                include_cache=True,
+                correlation_id="",
+                allow_global_cache=False,
+            )
+        assert err.value.code == "FORBIDDEN"
+        assert cache_canary.read_bytes() == b"keep-me"
+
         # apply_retention refuses path outside managed workspaces/cache and skips already-deleted candidate
         monkeypatch.setattr(
             storage_admin,
@@ -904,6 +925,32 @@ def test_storage_admin_edge_cases(client, project_id, tmp_path, monkeypatch):
                 session, project_id=project_id, actor="dev", grace_days=0, include_cache=False, correlation_id=""
             )
         assert err.value.code == "UNSAFE_RETENTION_PATH"
+
+        # Even if a cache path is returned by preview, apply_retention refuses it when allow_global_cache=False
+        monkeypatch.setattr(
+            storage_admin,
+            "retention_preview",
+            lambda *a, **kw: {
+                "dry_run": True,
+                "grace_days": 0,
+                "candidates": [{"kind": "cache", "path": str(cache_canary.parent), "bytes": 7}],
+                "protected": [],
+                "candidate_bytes": 7,
+                "active_runs": [],
+            },
+        )
+        with pytest.raises(ApiError) as err:
+            storage_admin.apply_retention(
+                session,
+                project_id=project_id,
+                actor="dev",
+                grace_days=0,
+                include_cache=False,
+                correlation_id="",
+                allow_global_cache=False,
+            )
+        assert err.value.code == "UNSAFE_RETENTION_PATH"
+        assert cache_canary.read_bytes() == b"keep-me"
 
         gone_ws = settings().data_root / "workspaces" / "already-gone"
         monkeypatch.setattr(

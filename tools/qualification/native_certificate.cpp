@@ -153,7 +153,7 @@ vector<Fixture> fixtures() {
     Model grid{{2, 2, 2}, {}, {}};
     const size_t links[][3] = {{0,4,3}, {0,2,2}, {0,1,1}, {1,5,3}, {1,3,2}, {2,6,3},
                                {2,3,1}, {3,7,3}, {4,6,2}, {4,5,1}, {5,7,2}, {6,7,1}};
-    for (auto [i, j, t] : links) grid.rows.push_back({2, double(t), {{i, -1}, {j, 1}}});
+    for (const auto& [i, j, t] : links) grid.rows.push_back({2, double(t), {{i, -1}, {j, 1}}});
     Row centre{64, 1.25, {}};
     for (size_t i = 0; i < 8; ++i) {
         if (i < 7) grid.anchors[i] = 1;

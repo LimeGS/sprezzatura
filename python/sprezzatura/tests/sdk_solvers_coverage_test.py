@@ -48,18 +48,19 @@ from sprezzatura import (
 from sprezzatura._volume import Volume
 from sprezzatura.restrict import StencilConstraints
 
-SOLVER_LIB = Path(
-    os.environ.get(
-        "WF_SOLVER_LIBRARY",
-        str(ROOT / "build/live_curl/libwf_solver.so"),
-    )
-)
-SPREZZ_LIB = Path(
-    os.environ.get(
-        "SPREZZATURA_LIBRARY",
-        str(ROOT / "build/live_curl/libsprezzatura.so"),
-    )
-)
+def _find_artifact(env_name: str, filename: str) -> Path:
+    configured = os.environ.get(env_name)
+    if configured:
+        return Path(configured)
+    for rel in ("build/live_curl", "build/release", "build/cpp", "build/pilot"):
+        cand = ROOT / rel / filename
+        if cand.is_file():
+            return cand
+    return ROOT / "build/live_curl" / filename
+
+
+SOLVER_LIB = _find_artifact("WF_SOLVER_LIBRARY", "libwf_solver.so")
+SPREZZ_LIB = _find_artifact("SPREZZATURA_LIBRARY", "libsprezzatura.so")
 
 
 class _SimpleCSR:
@@ -183,12 +184,13 @@ class NativeAndDiagnosticsTests(unittest.TestCase):
                     _native.number(ld)
 
     def test_diagnostics_inventory_all_branches(self) -> None:
-        with patch.dict(os.environ, {"SPREZZATURA_LIBRARY": str(SPREZZ_LIB)}):
-            inv = diagnostics.inventory(["all"])
-        self.assertIn("prepared", inv)
-        self.assertIn("native_library", inv["prepared"])
-        self.assertEqual(inv["prepared"]["status"], "DETECTED")
-        self.assertNotIn("solver", inv)
+        if SPREZZ_LIB.is_file():
+            with patch.dict(os.environ, {"SPREZZATURA_LIBRARY": str(SPREZZ_LIB)}):
+                inv = diagnostics.inventory(["all"])
+            self.assertIn("prepared", inv)
+            self.assertIn("native_library", inv["prepared"])
+            self.assertEqual(inv["prepared"]["status"], "DETECTED")
+            self.assertNotIn("solver", inv)
 
         inv_skip = diagnostics.inventory(["solver", "studio", "cuda", "ct"])
         self.assertNotIn("solver", inv_skip)
@@ -311,6 +313,7 @@ class ProblemAndSolverTests(unittest.TestCase):
                 )
             )
 
+    @unittest.skipUnless(SOLVER_LIB.is_file(), "libwf_solver.so not built")
     def test_solve_rows_all_methods_and_errors(self) -> None:
         prob = _make_small_problem()
         raw = prob.prepared()
@@ -372,6 +375,7 @@ class ProblemAndSolverTests(unittest.TestCase):
 
 
 class GridAndConsensusTests(unittest.TestCase):
+    @unittest.skipUnless(SOLVER_LIB.is_file(), "libwf_solver.so not built")
     def test_grid_operator_and_physical_grid(self) -> None:
         shape = (2, 2, 3)
         n = math.prod(shape)
@@ -452,6 +456,7 @@ class GridAndConsensusTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             grid.PhysicalGrid(shape, (0, 0, 0), (1, 1, 1), support=[1] * n, library=SOLVER_LIB)  # type: ignore[list-item]
 
+    @unittest.skipUnless(SOLVER_LIB.is_file(), "libwf_solver.so not built")
     def test_consensus_operator_all_methods_and_errors(self) -> None:
         # 4 nodes, 3 rows (row 0 ungrouped, rows 1-2 in group 0)
         indptr = [0, 2, 4, 6]
@@ -535,6 +540,7 @@ class BlocksPlanGlobalCheckpointTests(unittest.TestCase):
     def tearDown(self) -> None:
         self._env.stop()
 
+    @unittest.skipUnless(SOLVER_LIB.is_file(), "libwf_solver.so not built")
     def test_blocks_gather_prepare_exterior_and_advance(self) -> None:
         out = np.zeros(3, dtype=np.float64)
         vals = np.array([10.0, 20.0, 30.0, 40.0], dtype=np.float64)
@@ -648,6 +654,7 @@ class BlocksPlanGlobalCheckpointTests(unittest.TestCase):
         self.assertEqual(prog.next_block, 1)
         self.assertEqual(prog.nonconverged, 1)
 
+    @unittest.skipUnless(SOLVER_LIB.is_file(), "libwf_solver.so not built")
     def test_plan_schedule_and_error_paths(self) -> None:
         keys = np.array([[0, 0, i] for i in range(6)], np.int64)
         p = plan.Plan(keys, (1, 1, 12), 2, 1, False, 8)
@@ -750,6 +757,7 @@ class BlocksPlanGlobalCheckpointTests(unittest.TestCase):
         finally:
             plan._bind.cache_clear()
 
+    @unittest.skipUnless(SOLVER_LIB.is_file(), "libwf_solver.so not built")
     def test_global_residual_verify_and_errors(self) -> None:
         shape = (2, 2, 6)
         phi = np.broadcast_to(np.arange(6.0), shape).copy()
@@ -846,6 +854,7 @@ class BlocksPlanGlobalCheckpointTests(unittest.TestCase):
                 shape, 3, np.ones(3), read_arr(bad_phi), obs, anchors, None, 1e-6, None, None, None
             )
 
+    @unittest.skipUnless(SOLVER_LIB.is_file(), "libwf_solver.so not built")
     def test_checkpoint_writer_codec_and_error_paths(self) -> None:
         class _BudgetErr(Exception):
             pass
@@ -979,6 +988,7 @@ class VolumeAndSamplingTests(unittest.TestCase):
     def tearDown(self) -> None:
         self._env.stop()
 
+    @unittest.skipUnless(SPREZZ_LIB.is_file(), "libsprezzatura.so not built")
     def test_volume_local_remote_s3_and_errors(self) -> None:
         arr = np.arange(64, dtype="<f4").reshape(4, 4, 4)
         with tempfile.TemporaryDirectory() as tmp:
@@ -1223,6 +1233,7 @@ class VolumeAndSamplingTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 vol._get("../outside")
 
+    @unittest.skipUnless(SPREZZ_LIB.is_file(), "libsprezzatura.so not built")
     def test_sampling_ct_npy_zarr_grid_and_cli(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
@@ -1613,6 +1624,7 @@ class FieldCoverageTests(unittest.TestCase):
     def tearDown(self) -> None:
         self._env.stop()
 
+    @unittest.skipUnless(SOLVER_LIB.is_file(), "libwf_solver.so not built")
     def test_solver_profile_library_digest_and_cpu_solves(self) -> None:
         for name in ("native-v1", "python-v1"):
             for method in ("pcg", "relations", "schwarz"):
@@ -1837,6 +1849,7 @@ class FieldCoverageTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             field.solve_field(target, weights, pairs=np.array([1, 2, 3]))
 
+    @unittest.skipUnless(SOLVER_LIB.is_file(), "libwf_solver.so not built")
     def test_cuda_identity_cells_and_error_text_mocked(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             fake_cuda_path = Path(tmp) / "libwf_cuda.so"

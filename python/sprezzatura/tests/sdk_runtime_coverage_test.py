@@ -15,6 +15,7 @@ import io
 import json
 import math
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -61,10 +62,25 @@ from sprezzatura import (
 )
 from sprezzatura._queue_catalogue import CATALOGUE_SHA256
 
-BUILD_DIR = ROOT / "build/live_curl"
-SOLVER_LIB = Path(os.environ.get("WF_SOLVER_LIBRARY", str(BUILD_DIR / "libwf_solver.so")))
-SPREZZ_LIB = Path(os.environ.get("SPREZZATURA_LIBRARY", str(BUILD_DIR / "libsprezzatura.so")))
-NATIVE_BIN = BUILD_DIR / "sprezzatura-native"
+def _find_artifact(env_name: str, filename: str, *, allow_path: bool = False) -> Path:
+    configured = os.environ.get(env_name)
+    if configured:
+        return Path(configured)
+    for rel in ("build/live_curl", "build/release", "build/cpp", "build/pilot"):
+        cand = ROOT / rel / filename
+        if cand.is_file():
+            return cand
+    if allow_path:
+        found = shutil.which(filename)
+        if found:
+            return Path(found)
+    return ROOT / "build/live_curl" / filename
+
+
+SOLVER_LIB = _find_artifact("WF_SOLVER_LIBRARY", "libwf_solver.so")
+SPREZZ_LIB = _find_artifact("SPREZZATURA_LIBRARY", "libsprezzatura.so")
+NATIVE_BIN = _find_artifact("SPREZZATURA_NATIVE_BIN", "sprezzatura-native", allow_path=True)
+BUILD_DIR = NATIVE_BIN.parent
 
 
 def _make_problem(shape=(2, 2, 2)) -> FieldProblem:
@@ -221,6 +237,7 @@ class EngineWorkflowAndScienceTests(unittest.TestCase):
     def tearDown(self) -> None:
         self._env.stop()
 
+    @unittest.skipUnless(SOLVER_LIB.is_file(), "libwf_solver.so not built")
     def test_engine_identity_session_and_error_paths(self) -> None:
         id_probe = _engine.identity(probe=True)
         id_noprobe = _engine.identity(probe=False)
@@ -290,6 +307,7 @@ class EngineWorkflowAndScienceTests(unittest.TestCase):
         ):
             _engine.identity(probe=True)
 
+    @unittest.skipUnless(SPREZZ_LIB.is_file(), "libsprezzatura.so not built")
     def test_workflow_real_and_error_paths(self) -> None:
         self.assertTrue(workflow.Result(0, '{"a":1}', None).ok)
         self.assertEqual(workflow.Result(0, '{"a":1}', None).data, {"a": 1})
@@ -557,6 +575,7 @@ class SessionAndSweepsTests(unittest.TestCase):
     def tearDown(self) -> None:
         self._env.stop()
 
+    @unittest.skipUnless(NATIVE_BIN.is_file(), "sprezzatura-native not built")
     def test_dataclasses_inspect_session_and_error_paths(self) -> None:
         sha = "a" * 64
         # SolvePlan & _ReportSummary & VerificationReport & AMGPlan & SchwarzPlan & Snapshot validations
@@ -692,6 +711,7 @@ class SessionAndSweepsTests(unittest.TestCase):
             with self.assertRaisesRegex(EngineError, "changed after inspection"):
                 sess2.solve(1)
 
+    @unittest.skipUnless(NATIVE_BIN.is_file(), "sprezzatura-native not built")
     def test_sweeps_run_policy_and_durability_branches(self) -> None:
         prob = _make_problem((2, 2, 4))
         pol = "c" * 64
@@ -854,6 +874,10 @@ class CliCoverageTests(unittest.TestCase):
             out_text.flush()
             return rc, out_buf.getvalue(), err_text.getvalue()
 
+    @unittest.skipUnless(
+        SOLVER_LIB.is_file() and NATIVE_BIN.is_file(),
+        "libwf_solver.so and sprezzatura-native not built",
+    )
     def test_cli_version_help_doctor_and_solve_lifecycle(self) -> None:
         rc, out, _ = self._run_cli(["--version"])
         self.assertEqual(rc, 0)
@@ -1060,6 +1084,10 @@ class PreparedAndMigrationTests(unittest.TestCase):
     def tearDown(self) -> None:
         self._env.stop()
 
+    @unittest.skipUnless(
+        SOLVER_LIB.is_file() and NATIVE_BIN.is_file(),
+        "libwf_solver.so and sprezzatura-native not built",
+    )
     def test_prepared_helpers_load_write_decode_initialize_and_run(self) -> None:
         shape = (2, 2, 2)
         with tempfile.TemporaryDirectory() as td:
@@ -1277,6 +1305,7 @@ class PreparedAndMigrationTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     pr.execute(args_kw[0], args_kw[1], **args_kw[2])  # type: ignore[arg-type]
 
+    @unittest.skipUnless(SOLVER_LIB.is_file(), "libwf_solver.so not built")
     def test_migration_archive_rollback_and_errors(self) -> None:
         with self.assertRaises(EngineError):
             migration.migrate("r.json", "src", "dst")

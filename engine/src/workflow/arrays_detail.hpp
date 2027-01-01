@@ -49,6 +49,7 @@ public:
     File(const File&) = delete;
     File& operator=(const File&) = delete;
     [[nodiscard]] std::size_t size() const { return size_; }
+    void read_into(std::size_t offset, unsigned char* dst, std::size_t count) const;
     [[nodiscard]] Bytes read(std::size_t offset, std::size_t count) const;
 private:
     int fd_;

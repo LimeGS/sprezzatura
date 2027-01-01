@@ -39,16 +39,21 @@ File::File(const Path& path) {
 
 File::~File() { ::close(fd_); }
 
-Bytes File::read(std::size_t offset, std::size_t count) const {
+void File::read_into(std::size_t offset, unsigned char* dst, std::size_t count) const {
     require(offset <= size_ && count <= size_ - offset, "truncated array file");
-    Bytes result(count);
     for (std::size_t done = 0; done < count;) {
-        const auto n = ::pread(fd_, result.data() + done, count - done,
+        const auto n = ::pread(fd_, dst + done, count - done,
                                static_cast<off_t>(offset + done));
         if (n < 0 && errno == EINTR) continue;
         require(n > 0, "array read failed");
         done += static_cast<std::size_t>(n);
     }
+}
+
+Bytes File::read(std::size_t offset, std::size_t count) const {
+    require(offset <= size_ && count <= size_ - offset, "truncated array file");
+    Bytes result(count);
+    read_into(offset, result.data(), count);
     return result;
 }
 

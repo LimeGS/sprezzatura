@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -205,13 +206,12 @@ def artifact_path(artifact: Artifact, run: Run, *, allow_directory: bool = False
     return path
 
 
-def artifact_dict(session: Session, artifact: Artifact) -> dict:
-    run = session.get(Run, artifact.run_id) if artifact.run_id else None
+def _artifact_dict(artifact: Artifact, *, run_name: str | None) -> dict:
     return {
         "id": artifact.id,
         "project_id": artifact.project_id,
         "run_id": artifact.run_id,
-        "run_name": run.name if run else None,
+        "run_name": run_name,
         "kind": artifact.kind,
         "relative_path": artifact.relative_path,
         "sha256": artifact.sha256,
@@ -222,6 +222,25 @@ def artifact_dict(session: Session, artifact: Artifact) -> dict:
         "raw_preserved": artifact.raw is not None,
         "created_at": artifact.created_at.isoformat(),
     }
+
+
+def artifact_page(session: Session, artifacts: Sequence[Artifact]) -> list[dict]:
+    if not artifacts:
+        return []
+    run_ids = list(dict.fromkeys(artifact.run_id for artifact in artifacts if artifact.run_id))
+    run_names: dict[str, str] = {}
+    if run_ids:
+        run_names = {
+            run_id: name for run_id, name in session.execute(select(Run.id, Run.name).where(Run.id.in_(run_ids)))
+        }
+    return [
+        _artifact_dict(artifact, run_name=run_names.get(artifact.run_id) if artifact.run_id else None)
+        for artifact in artifacts
+    ]
+
+
+def artifact_dict(session: Session, artifact: Artifact) -> dict:
+    return artifact_page(session, [artifact])[0]
 
 
 def render_artifact(artifact: Artifact, run: Run) -> tuple[bytes, str]:

@@ -9,6 +9,7 @@ import { Link } from "../router";
 import {
   Badge,
   Button,
+  Disclosure,
   Empty,
   ErrorNotice,
   Field,
@@ -500,29 +501,26 @@ export function MeshExtractorScreen() {
                   ]}
                 />
               ) : null}
-              <details className="space-y-3 rounded border border-border p-3">
-                <summary className="cursor-pointer text-sm font-medium">Register Zarr stream</summary>
-                <div className="mt-3 space-y-3">
-                  <Field label="Public stream URL">
-                    <Input
-                      value={streamUrl}
-                      onChange={(event) => setStreamUrl(event.target.value)}
-                      placeholder="https://…/field.zarr"
-                    />
-                  </Field>
-                  <Field label="Stream name (optional)">
-                    <Input
-                      value={streamName}
-                      onChange={(event) => setStreamName(event.target.value)}
-                      placeholder="Public field"
-                    />
-                  </Field>
-                  <Button disabled={!canOperate || !streamUrl.trim() || registering} onClick={() => void register()}>
-                    {registering ? "Registering…" : "Register stream"}
-                  </Button>
-                  {streamError ? <ErrorNotice error={streamError} onRetry={() => void register()} /> : null}
-                </div>
-              </details>
+              <Disclosure summary="Register Zarr stream" variant="bordered" contentClassName="space-y-3">
+                <Field label="Public stream URL">
+                  <Input
+                    value={streamUrl}
+                    onChange={(event) => setStreamUrl(event.target.value)}
+                    placeholder="https://…/field.zarr"
+                  />
+                </Field>
+                <Field label="Stream name (optional)">
+                  <Input
+                    value={streamName}
+                    onChange={(event) => setStreamName(event.target.value)}
+                    placeholder="Public field"
+                  />
+                </Field>
+                <Button disabled={!canOperate || !streamUrl.trim() || registering} onClick={() => void register()}>
+                  {registering ? "Registering…" : "Register stream"}
+                </Button>
+                {streamError ? <ErrorNotice error={streamError} onRetry={() => void register()} /> : null}
+              </Disclosure>
             </div>
           </Panel>
 
@@ -661,48 +659,49 @@ export function MeshExtractorScreen() {
                       />
                     </Field>
                   </div>
-                  <details open={showCustom} onToggle={(e) => setShowCustom(e.currentTarget.open)}>
-                    <summary className="cursor-pointer text-xs text-muted-foreground">
-                      {windings.length} W levels selected
-                    </summary>
-                    <div className="mt-2 space-y-2">
-                      <Field label="Search W">
-                        <Input
-                          aria-label="Search W levels"
-                          value={wSearch}
-                          onChange={(e) => setWSearch(e.target.value)}
-                          placeholder="Filter W"
-                        />
-                      </Field>
-                      <div className="max-h-40 overflow-auto rounded border border-border p-2">
-                        <ul className="flex flex-wrap gap-2" aria-label="Winding levels">
-                          {wFiltered.slice(0, 200).map((value) => {
-                            const checked = !omittedW.has(value);
-                            return (
-                              <li key={value}>
-                                <label className="flex items-center gap-1 text-xs font-mono">
-                                  <input
-                                    type="checkbox"
-                                    checked={checked}
-                                    onChange={() => {
-                                      setWTouched(true);
-                                      setOmittedW((prev) => {
-                                        const next = new Set(prev);
-                                        if (next.has(value)) next.delete(value);
-                                        else next.add(value);
-                                        return next;
-                                      });
-                                    }}
-                                  />
-                                  {value}
-                                </label>
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      </div>
+                  <Disclosure
+                    open={showCustom}
+                    onOpenChange={setShowCustom}
+                    summary={`${windings.length} W levels selected`}
+                    variant="subtle"
+                    contentClassName="space-y-2"
+                  >
+                    <Field label="Search W">
+                      <Input
+                        aria-label="Search W levels"
+                        value={wSearch}
+                        onChange={(e) => setWSearch(e.target.value)}
+                        placeholder="Filter W"
+                      />
+                    </Field>
+                    <div className="max-h-40 overflow-auto rounded border border-border p-2">
+                      <ul className="flex flex-wrap gap-2" aria-label="Winding levels">
+                        {wFiltered.slice(0, 200).map((value) => {
+                          const checked = !omittedW.has(value);
+                          return (
+                            <li key={value}>
+                              <label className="flex items-center gap-1 text-xs font-mono">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => {
+                                    setWTouched(true);
+                                    setOmittedW((prev) => {
+                                      const next = new Set(prev);
+                                      if (next.has(value)) next.delete(value);
+                                      else next.add(value);
+                                      return next;
+                                    });
+                                  }}
+                                />
+                                {value}
+                              </label>
+                            </li>
+                          );
+                        })}
+                      </ul>
                     </div>
-                  </details>
+                  </Disclosure>
                 </div>
               ) : mode === "list" ? (
                 <Field label="Raw phi levels" hint="Comma or whitespace separated; 1–4096 finite, distinct values.">

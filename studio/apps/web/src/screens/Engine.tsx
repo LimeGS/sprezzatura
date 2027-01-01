@@ -17,10 +17,12 @@ import { navigate, useSearchParam, Link } from "../router";
 import {
   Badge,
   Button,
+  Disclosure,
   Empty,
   ErrorNotice,
   Field,
   Input,
+  KeyValue,
   PageHeader,
   Panel,
   Select,
@@ -133,12 +135,12 @@ export function EngineProducts({ project, run }: { project: string; run: EngineR
         </Button>
       )}
       {model && (
-        <details
-          onToggle={(e) => {
-            setExpanded(e.currentTarget.open);
-          }}
+        <Disclosure
+          open={expanded}
+          onOpenChange={setExpanded}
+          summary={`Mesh viewer (${activeMesh})`}
+          variant="bordered"
         >
-          <summary className="cursor-pointer py-2 text-sm text-stone-300">Mesh viewer ({activeMesh})</summary>
           {objNames.length > 1 && (
             <div className="mb-3 max-w-xs">
               <Field label="Mesh product">
@@ -162,7 +164,7 @@ export function EngineProducts({ project, run }: { project: string; run: EngineR
               nativeUrl={url(activeMesh)}
             />
           )}
-        </details>
+        </Disclosure>
       )}
     </section>
   );
@@ -251,8 +253,7 @@ export function AttemptHistory({
   const logPage = logs.data;
   const rep = report.data;
   return (
-    <details className="space-y-3 rounded-lg border border-border/70 p-3">
-      <summary className="cursor-pointer text-sm font-medium text-stone-200">Attempt history &amp; logs</summary>
+    <Disclosure summary="Attempt history & logs" variant="bordered" contentClassName="space-y-3">
       {history.error && <ErrorNotice error={history.error} onRetry={() => void history.refetch()} />}
       <div className="flex flex-wrap gap-2">
         {history.data?.attempts.map((item) => (
@@ -440,7 +441,7 @@ export function AttemptHistory({
           )}
         </>
       )}
-    </details>
+    </Disclosure>
   );
 }
 
@@ -1062,14 +1063,16 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
                   {selected?.budget && iterations}
                 </div>
 
-                <details className="border-t border-border/70 pt-3">
-                  <summary className="cursor-pointer text-xs font-medium text-muted-foreground hover:text-stone-200">
-                    Inspect generated JSON
-                  </summary>
-                  <pre className="mt-3 max-h-64 overflow-auto rounded-md border border-border bg-black/30 p-3 font-mono text-xs text-stone-300">
+                <Disclosure
+                  summary="Inspect generated JSON"
+                  variant="subtle"
+                  className="border-t border-border/70 pt-3"
+                  triggerClassName="font-medium"
+                >
+                  <pre className="max-h-64 overflow-auto rounded-md border border-border bg-black/30 p-3 font-mono text-xs text-stone-300">
                     {simpleRecipeJson}
                   </pre>
-                </details>
+                </Disclosure>
 
                 <div className="flex justify-end">
                   <Button type="submit" variant="primary" disabled={submit.isPending || !selected || unavailable}>
@@ -1254,12 +1257,11 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
                 )}
               </div>
               {selected?.inline_options && (
-                <details className="rounded-md border border-border/70 p-3">
-                  <summary className="cursor-pointer text-sm font-medium">Inline CT options</summary>
-                  <p className="mt-2 text-xs text-muted-foreground">
+                <Disclosure summary="Inline CT options" variant="bordered" contentClassName="space-y-3">
+                  <p className="text-xs text-muted-foreground">
                     Use the input filenames above. The worker reads the grid shape from the CT.
                   </p>
-                  <div className="mt-2">
+                  <div>
                     <Button
                       type="button"
                       size="sm"
@@ -1269,15 +1271,13 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
                       Load inline CT example
                     </Button>
                   </div>
-                  <dl className="mt-3 grid grid-cols-2 gap-2 text-xs">
-                    {Object.entries(selected.inline_options).map(([name, type]) => (
-                      <div key={name}>
-                        <dt className="font-mono text-stone-200">{name}</dt>
-                        <dd className="text-muted-foreground">{type}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                </details>
+                  <KeyValue
+                    rows={Object.entries(selected.inline_options).map(([name, type]) => [
+                      name,
+                      <span className="font-mono text-xs text-muted-foreground">{type}</span>,
+                    ])}
+                  />
+                </Disclosure>
               )}
               {operation === "scroll run" && (
                 <Field label="source.json">

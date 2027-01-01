@@ -5,8 +5,10 @@ import type { Artifact, Attempt, Logs, Run, RunState, RunMonitoring } from "../a
 import {
   Badge,
   Button,
+  Disclosure,
   Empty,
   ErrorNotice,
+  Field,
   KeyValue,
   Loading,
   PageHeader,
@@ -29,7 +31,12 @@ import { ParameterField, coerceParameters, type FormValue } from "./Plan";
 import { LasagnaProgress } from "../components/LasagnaProgress";
 import { FibreProgress } from "../components/FibreProgress";
 import { FieldActivity } from "../components/FieldProgress";
-import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "../components/ui/collapsible";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "../components/ui/dropdown-menu";
 import {
   ArrowLeft,
   Eye,
@@ -98,6 +105,8 @@ export function RunScreen({ runId }: { runId: string }) {
   const client = useQueryClient();
   const [stream, setStream] = useState<Logs["stream"]>("both");
   const [attemptId, setAttemptId] = useState("");
+  const [logsOpen, setLogsOpen] = useState<boolean | null>(null);
+  const [resultsOpen, setResultsOpen] = useState<boolean | null>(null);
   const [stageOperation, setStageOperation] = useState("");
   const [stageValues, setStageValues] = useState<Record<string, FormValue>>({});
   const [stageError, setStageError] = useState<string | null>(null);
@@ -364,7 +373,7 @@ export function RunScreen({ runId }: { runId: string }) {
           }
           description={`Created by ${detail.created_by} · ${formatDate(detail.created_at)} · revision ${current.revision}`}
           actions={
-            <div className="flex flex-wrap items-center gap-2 sm:-translate-y-2">
+            <div className="flex flex-wrap items-center gap-2">
               {native ? <StudioViewToggle /> : null}
               <Button variant="ghost" asChild>
                 <Link to="/runs">
@@ -380,15 +389,33 @@ export function RunScreen({ runId }: { runId: string }) {
               </Button>
               {canOperate ? primaryActions.map((action) => renderAction(action)) : null}
               {canOperate && otherActions.length ? (
-                <details className="relative">
-                  <summary className="flex h-8 cursor-pointer list-none items-center gap-1 rounded-md border border-border px-3 text-sm hover:bg-white/5">
-                    More actions
-                    <ChevronDown className="size-3.5" aria-hidden="true" />
-                  </summary>
-                  <div className="absolute right-0 z-20 mt-2 flex min-w-44 flex-col gap-2 rounded-md border border-border bg-popover p-2 shadow-lg">
-                    {otherActions.map((action) => renderAction(action))}
-                  </div>
-                </details>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button size="sm" variant="subtle">
+                      More actions
+                      <ChevronDown className="size-3.5" aria-hidden="true" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    {otherActions.map((action) => (
+                      <DropdownMenuItem
+                        key={action}
+                        variant={DESTRUCTIVE.has(action) ? "destructive" : "default"}
+                        disabled={act.isPending}
+                        onSelect={() => {
+                          if (
+                            DESTRUCTIVE.has(action) &&
+                            !window.confirm(`${ACTION_LABELS[action] ?? action} this run?`)
+                          )
+                            return;
+                          act.mutate(action);
+                        }}
+                      >
+                        {ACTION_LABELS[action] ?? action}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
               ) : null}
             </div>
           }
@@ -514,9 +541,16 @@ export function RunScreen({ runId }: { runId: string }) {
             icon={<Terminal className="size-5" />}
             className="self-stretch [&_[data-slot=card-header]]:border-b-0 [&_[data-slot=card-header]]:pb-0 [&>[data-slot=card-content]]:flex [&>[data-slot=card-content]]:flex-1 [&>[data-slot=card-content]]:flex-col [&>[data-slot=card-content]]:pt-3"
           >
-            <details open={Boolean(displayLogs) || current.state !== "RUNNING"}>
-              <summary className="cursor-pointer py-1 text-sm text-muted-foreground">Logs &amp; run history</summary>
-              <Tabs.Root value={activityTab} onValueChange={setActivityTab} className="mt-3 flex flex-1 flex-col">
+            <Disclosure
+              open={logsOpen ?? (Boolean(displayLogs) || current.state !== "RUNNING")}
+              onOpenChange={setLogsOpen}
+              summary="Logs & run history"
+              variant="subtle"
+              className="flex flex-1 flex-col"
+              triggerClassName="text-sm"
+              contentClassName="flex flex-1 flex-col pt-3"
+            >
+              <Tabs.Root value={activityTab} onValueChange={setActivityTab} className="flex flex-1 flex-col">
                 <Tabs.List aria-label="Run activity" className="mb-4 flex flex-wrap gap-1 border-b border-border pb-3">
                   {[
                     ["logs", "Logs"],
@@ -568,14 +602,11 @@ export function RunScreen({ runId }: { runId: string }) {
                               </span>
                             </div>
                             {Object.keys(event.payload ?? {}).length ? (
-                              <details className="mt-2">
-                                <summary className="cursor-pointer text-xs text-muted-foreground">
-                                  Event details
-                                </summary>
-                                <pre className="mt-2 overflow-auto whitespace-pre-wrap break-all font-mono text-xs text-stone-300">
+                              <Disclosure summary="Event details" variant="subtle" className="mt-2">
+                                <pre className="overflow-auto whitespace-pre-wrap break-all font-mono text-xs text-stone-300">
                                   {pretty(event.payload)}
                                 </pre>
-                              </details>
+                              </Disclosure>
                             ) : null}
                           </li>
                         ))}
@@ -607,16 +638,19 @@ export function RunScreen({ runId }: { runId: string }) {
                       <RefreshCw />
                       Refresh
                     </Button>
-                    <label className="flex min-w-36 flex-1 items-center gap-2 rounded-md border border-input bg-ink-900 px-2.5 py-2 text-sm">
-                      <Search className="size-4 shrink-0 text-muted-foreground" />
-                      <input
+                    <div className="relative min-w-36 flex-1">
+                      <Search
+                        className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
+                        aria-hidden="true"
+                      />
+                      <Input
                         aria-label="Search output"
                         placeholder="Search output…"
                         value={searchOutput}
                         onChange={(e) => setSearchOutput(e.target.value)}
-                        className="min-w-0 w-full bg-transparent"
+                        className="pl-9"
                       />
-                    </label>
+                    </div>
                     <Button size="sm" variant="subtle" onClick={() => setFollowing((value) => !value)}>
                       {following ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
                       {following ? "Pause output" : "Follow output"}
@@ -701,45 +735,48 @@ export function RunScreen({ runId }: { runId: string }) {
                     {detail.attempts.length ? (
                       <div className="space-y-2">
                         {detail.attempts.map((attempt) => (
-                          <details key={attempt.id} className="rounded-lg border border-border bg-black/20 px-4 py-3">
-                            <summary className="flex cursor-pointer flex-wrap items-center gap-2 text-sm">
-                              <span className="font-mono text-stone-300">#{attempt.attempt_no}</span>
-                              <Badge tone={stateTone(attempt.state)} title={attempt.state}>
-                                {displayState(attempt.state)}
-                              </Badge>
-                              <span className="text-muted-foreground">{attempt.action}</span>
-                              <span className="text-text-subtle">exit {attempt.exit_code ?? "—"}</span>
-                              <span className="ml-auto text-text-subtle">
-                                {attempt.worker_id?.slice(0, 8) ?? "no worker"}
-                              </span>
-                            </summary>
-                            <div className="mt-2 space-y-2 text-xs">
-                              {attempt.reason ? <p className="text-rose-200/80">{attempt.reason}</p> : null}
-                              {attempt.observation ? (
-                                <div className="flex flex-wrap gap-1">
-                                  {["execution_state", "publication_state", "numerical_state", "physical_review"].map(
-                                    (key) =>
-                                      attempt.observation?.[key] ? (
-                                        <Badge key={key} tone={stateTone(String(attempt.observation[key]))}>
-                                          {key.replace("_state", "")}: {String(attempt.observation[key])}
-                                        </Badge>
-                                      ) : null,
-                                  )}
-                                </div>
-                              ) : null}
-                              {attempt.compiled ? (
-                                <pre className="max-h-48 overflow-auto rounded bg-black/40 p-2 font-mono text-[10px] text-teal-100/70">
-                                  {attempt.compiled.argv.map((item) => JSON.stringify(item)).join(" ")}
-                                </pre>
-                              ) : null}
-                              <details>
-                                <summary className="cursor-pointer text-muted-foreground">Observation</summary>
-                                <pre className="mt-1 max-h-48 overflow-auto rounded bg-black/40 p-2 font-mono text-[10px] text-muted-foreground">
-                                  {pretty(attempt.observation)}
-                                </pre>
-                              </details>
-                            </div>
-                          </details>
+                          <Disclosure
+                            key={attempt.id}
+                            variant="bordered"
+                            summary={
+                              <>
+                                <span className="font-mono text-stone-300">#{attempt.attempt_no}</span>
+                                <Badge tone={stateTone(attempt.state)} title={attempt.state}>
+                                  {displayState(attempt.state)}
+                                </Badge>
+                                <span className="text-muted-foreground">{attempt.action}</span>
+                                <span className="text-text-subtle">exit {attempt.exit_code ?? "—"}</span>
+                                <span className="ml-auto text-text-subtle">
+                                  {attempt.worker_id?.slice(0, 8) ?? "no worker"}
+                                </span>
+                              </>
+                            }
+                            contentClassName="space-y-2 text-xs"
+                          >
+                            {attempt.reason ? <p className="text-rose-200/80">{attempt.reason}</p> : null}
+                            {attempt.observation ? (
+                              <div className="flex flex-wrap gap-1">
+                                {["execution_state", "publication_state", "numerical_state", "physical_review"].map(
+                                  (key) =>
+                                    attempt.observation?.[key] ? (
+                                      <Badge key={key} tone={stateTone(String(attempt.observation[key]))}>
+                                        {key.replace("_state", "")}: {String(attempt.observation[key])}
+                                      </Badge>
+                                    ) : null,
+                                )}
+                              </div>
+                            ) : null}
+                            {attempt.compiled ? (
+                              <pre className="max-h-48 overflow-auto rounded bg-black/40 p-2 font-mono text-[10px] text-teal-100/70">
+                                {attempt.compiled.argv.map((item) => JSON.stringify(item)).join(" ")}
+                              </pre>
+                            ) : null}
+                            <Disclosure summary="Observation" variant="subtle">
+                              <pre className="max-h-48 overflow-auto rounded bg-black/40 p-2 font-mono text-[10px] text-muted-foreground">
+                                {pretty(attempt.observation)}
+                              </pre>
+                            </Disclosure>
+                          </Disclosure>
                         ))}
                       </div>
                     ) : (
@@ -764,17 +801,11 @@ export function RunScreen({ runId }: { runId: string }) {
                       ["Updated", formatDate(detail.updated_at)],
                     ]}
                   />
-                  <Collapsible className="mt-4 rounded-lg border border-border">
-                    <CollapsibleTrigger className="flex w-full items-center justify-between px-3 py-3 text-sm [&[data-state=open]>svg]:rotate-180">
-                      View raw request
-                      <ChevronDown className="size-4" />
-                    </CollapsibleTrigger>
-                    <CollapsibleContent>
-                      <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all border-t border-border bg-black/20 p-3 font-mono text-xs text-stone-300">
-                        {pretty(detail.frozen_request)}
-                      </pre>
-                    </CollapsibleContent>
-                  </Collapsible>
+                  <Disclosure summary="View raw request" variant="bordered" className="mt-4" contentClassName="p-0">
+                    <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all bg-black/20 p-3 font-mono text-xs text-stone-300">
+                      {pretty(detail.frozen_request)}
+                    </pre>
+                  </Disclosure>
                 </Tabs.Content>
                 <Tabs.Content value="actions">
                   {detail.actions.length ? (
@@ -796,14 +827,18 @@ export function RunScreen({ runId }: { runId: string }) {
                   )}
                 </Tabs.Content>
               </Tabs.Root>
-            </details>
+            </Disclosure>
           </Panel>
 
           <Panel title="Results & validation" icon={<Layers className="size-5" />}>
-            <details open={current.state !== "RUNNING"}>
-              <summary className="cursor-pointer py-1 text-sm text-muted-foreground">
-                Artifacts &amp; validation details · {artifacts.data?.artifacts.length ?? 0} files
-              </summary>
+            <Disclosure
+              open={resultsOpen ?? current.state !== "RUNNING"}
+              onOpenChange={setResultsOpen}
+              summary={`Artifacts & validation details · ${artifacts.data?.artifacts.length ?? 0} files`}
+              variant="subtle"
+              triggerClassName="text-sm"
+              contentClassName="pt-3"
+            >
               <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold">
                 <FileBox className="size-4" />
                 Artifacts · {artifacts.data?.artifacts.length ?? 0}
@@ -917,90 +952,92 @@ export function RunScreen({ runId }: { runId: string }) {
                 ))}
               </dl>
               <p className="mt-3 text-xs text-muted-foreground">Numerical measurement requires a verified receipt.</p>
-            </details>
+            </Disclosure>
           </Panel>
           {showResumeOptions || showStage ? (
-            <Collapsible className="rounded-xl border border-border">
-              <CollapsibleTrigger className="flex min-h-12 w-full flex-wrap items-center gap-x-3 gap-y-1 px-5 py-3 text-left [&[data-state=open]>svg]:rotate-180">
-                <span className="font-semibold">Continue or change this run</span>
-                <span className="text-sm text-muted-foreground">
-                  {[showResumeOptions ? "resume with changed options" : null, showStage ? "CLI stages" : null]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </span>
-                <ChevronDown className="ml-auto size-4" aria-hidden="true" />
-              </CollapsibleTrigger>
-              <CollapsibleContent className="space-y-4 border-t border-border p-4">
-                {showResumeOptions ? (
-                  <Panel title="Resume with changed options">
-                    <form
-                      className="flex flex-wrap items-end gap-3"
-                      onSubmit={(event) => {
-                        event.preventDefault();
-                        let parameters: Record<string, unknown>;
-                        try {
-                          parameters = coerceParameters(Object.entries(detail.resume_parameters ?? {}), resumeValues);
-                        } catch (error) {
-                          setResumeError(error instanceof Error ? error.message : String(error));
-                          return;
-                        }
-                        setResumeError(null);
-                        act.mutate({ action: "resume", payload: { parameters } });
-                      }}
-                    >
-                      <div className="grid basis-full gap-4 sm:grid-cols-2">
-                        {Object.entries(detail.resume_parameters ?? {}).map(([name, schema]) => (
-                          <ParameterField
-                            key={name}
-                            name={name}
-                            schema={schema}
-                            required={false}
-                            value={resumeValues[name]}
-                            onChange={(value) => setResumeValues((current) => ({ ...current, [name]: value }))}
-                          />
-                        ))}
-                      </div>
-                      {resumeError ? <p className="basis-full text-sm text-rose-300">{resumeError}</p> : null}
-                      <Button type="submit" size="sm" disabled={act.isPending}>
-                        Resume with these options
-                      </Button>
-                      <p className="basis-full text-sm text-muted-foreground">
-                        Empty fields keep the run&apos;s own values. API and MCP: <code>run_action</code> with{" "}
-                        <code>resume</code> and <code>payload.parameters</code>.
-                      </p>
-                    </form>
-                  </Panel>
-                ) : null}
-                {showStage ? (
-                  <Panel title="Run a CLI stage on this run">
-                    <form
-                      className="flex flex-wrap items-end gap-3"
-                      onSubmit={(event) => {
-                        event.preventDefault();
-                        const operation = stageOperation || detail.stage_operations![0];
-                        let parameters: Record<string, unknown>;
-                        try {
-                          parameters = coerceParameters(
-                            Object.entries(detail.stage_parameters?.[operation] ?? {}),
-                            stageValues,
-                          );
-                        } catch (error) {
-                          setStageError(error instanceof Error ? error.message : String(error));
-                          return;
-                        }
-                        setStageError(null);
-                        if (
-                          !window.confirm(`Run ${STAGE_LABELS[operation] ?? operation} on this run's output directory?`)
-                        )
-                          return;
-                        act.mutate({ action: "stage", payload: { operation_id: operation, parameters } });
-                      }}
-                    >
-                      <label className="block text-sm">
-                        Command
-                        <select
+            <Disclosure
+              variant="card"
+              summary={
+                <>
+                  <span className="font-semibold">Continue or change this run</span>
+                  <span className="text-sm font-normal text-muted-foreground">
+                    {[showResumeOptions ? "resume with changed options" : null, showStage ? "CLI stages" : null]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </span>
+                </>
+              }
+              contentClassName="space-y-4 p-4"
+            >
+              {showResumeOptions ? (
+                <Panel title="Resume with changed options">
+                  <form
+                    className="flex flex-wrap items-end gap-3"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      let parameters: Record<string, unknown>;
+                      try {
+                        parameters = coerceParameters(Object.entries(detail.resume_parameters ?? {}), resumeValues);
+                      } catch (error) {
+                        setResumeError(error instanceof Error ? error.message : String(error));
+                        return;
+                      }
+                      setResumeError(null);
+                      act.mutate({ action: "resume", payload: { parameters } });
+                    }}
+                  >
+                    <div className="grid basis-full gap-4 sm:grid-cols-2">
+                      {Object.entries(detail.resume_parameters ?? {}).map(([name, schema]) => (
+                        <ParameterField
+                          key={name}
+                          name={name}
+                          schema={schema}
+                          required={false}
+                          value={resumeValues[name]}
+                          onChange={(value) => setResumeValues((current) => ({ ...current, [name]: value }))}
+                        />
+                      ))}
+                    </div>
+                    {resumeError ? <p className="basis-full text-sm text-rose-300">{resumeError}</p> : null}
+                    <Button type="submit" size="sm" disabled={act.isPending}>
+                      Resume with these options
+                    </Button>
+                    <p className="basis-full text-sm text-muted-foreground">
+                      Empty fields keep the run&apos;s own values. API and MCP: <code>run_action</code> with{" "}
+                      <code>resume</code> and <code>payload.parameters</code>.
+                    </p>
+                  </form>
+                </Panel>
+              ) : null}
+              {showStage ? (
+                <Panel title="Run a CLI stage on this run">
+                  <form
+                    className="flex flex-wrap items-end gap-3"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      const operation = stageOperation || detail.stage_operations![0];
+                      let parameters: Record<string, unknown>;
+                      try {
+                        parameters = coerceParameters(
+                          Object.entries(detail.stage_parameters?.[operation] ?? {}),
+                          stageValues,
+                        );
+                      } catch (error) {
+                        setStageError(error instanceof Error ? error.message : String(error));
+                        return;
+                      }
+                      setStageError(null);
+                      if (
+                        !window.confirm(`Run ${STAGE_LABELS[operation] ?? operation} on this run's output directory?`)
+                      )
+                        return;
+                      act.mutate({ action: "stage", payload: { operation_id: operation, parameters } });
+                    }}
+                  >
+                    <div className="min-w-52">
+                      <Field label="Command">
+                        <Select
                           aria-label="Stage command"
-                          className="mt-2 block h-9 rounded-md border border-border bg-background px-2 text-sm"
                           value={stageOperation || detail.stage_operations![0]}
                           onChange={(event) => {
                             setStageOperation(event.target.value);
@@ -1014,38 +1051,38 @@ export function RunScreen({ runId }: { runId: string }) {
                               {STAGE_LABELS[operation] ?? operation}
                             </option>
                           ))}
-                        </select>
-                      </label>
-                      {Object.entries(detail.stage_parameters?.[stageOperation || detail.stage_operations![0]] ?? {})
-                        .length ? (
-                        <div className="grid basis-full gap-4 sm:grid-cols-2">
-                          {Object.entries(
-                            detail.stage_parameters?.[stageOperation || detail.stage_operations![0]] ?? {},
-                          ).map(([name, schema]) => (
-                            <ParameterField
-                              key={name}
-                              name={name}
-                              schema={schema}
-                              required={false}
-                              value={stageValues[name]}
-                              onChange={(value) => setStageValues((current) => ({ ...current, [name]: value }))}
-                            />
-                          ))}
-                        </div>
-                      ) : null}
-                      {stageError ? <p className="basis-full text-sm text-rose-300">{stageError}</p> : null}
-                      <Button type="submit" size="sm" disabled={act.isPending}>
-                        Run stage
-                      </Button>
-                      <p className="basis-full text-sm text-muted-foreground">
-                        Runs the CLI command on this run's output as a new attempt, like resume. The same action is
-                        available through the API and MCP (<code>run_action</code> with <code>stage</code>).
-                      </p>
-                    </form>
-                  </Panel>
-                ) : null}
-              </CollapsibleContent>
-            </Collapsible>
+                        </Select>
+                      </Field>
+                    </div>
+                    {Object.entries(detail.stage_parameters?.[stageOperation || detail.stage_operations![0]] ?? {})
+                      .length ? (
+                      <div className="grid basis-full gap-4 sm:grid-cols-2">
+                        {Object.entries(
+                          detail.stage_parameters?.[stageOperation || detail.stage_operations![0]] ?? {},
+                        ).map(([name, schema]) => (
+                          <ParameterField
+                            key={name}
+                            name={name}
+                            schema={schema}
+                            required={false}
+                            value={stageValues[name]}
+                            onChange={(value) => setStageValues((current) => ({ ...current, [name]: value }))}
+                          />
+                        ))}
+                      </div>
+                    ) : null}
+                    {stageError ? <p className="basis-full text-sm text-rose-300">{stageError}</p> : null}
+                    <Button type="submit" size="sm" disabled={act.isPending}>
+                      Run stage
+                    </Button>
+                    <p className="basis-full text-sm text-muted-foreground">
+                      Runs the CLI command on this run's output as a new attempt, like resume. The same action is
+                      available through the API and MCP (<code>run_action</code> with <code>stage</code>).
+                    </p>
+                  </form>
+                </Panel>
+              ) : null}
+            </Disclosure>
           ) : null}
         </div>
       </div>

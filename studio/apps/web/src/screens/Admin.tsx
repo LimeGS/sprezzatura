@@ -19,6 +19,7 @@ import type {
 import {
   Badge,
   Button,
+  Disclosure,
   Empty,
   ErrorNotice,
   Field,
@@ -901,12 +902,11 @@ export function AdminScreen() {
                     </TableCell>
                     <TableCell className="text-muted-foreground">{event.actor}</TableCell>
                     <TableCell className="max-w-72">
-                      <details>
-                        <summary className="cursor-pointer text-sm text-stone-300">detail</summary>
-                        <pre className="mt-3 overflow-auto font-mono text-xs text-muted-foreground">
+                      <Disclosure summary="detail" variant="subtle" triggerClassName="text-sm text-stone-300">
+                        <pre className="overflow-auto font-mono text-xs text-muted-foreground">
                           {pretty(event.detail)}
                         </pre>
-                      </details>
+                      </Disclosure>
                     </TableCell>
                     <TableCell className="text-muted-foreground">{formatDate(event.created_at)}</TableCell>
                   </TableRow>
@@ -918,20 +918,17 @@ export function AdminScreen() {
       ) : null}
 
       {isAdmin ? (
-        <details className="panel p-5">
-          <summary className="cursor-pointer text-sm font-medium text-stone-200">Runtime resolution reference</summary>
-          <div className="mt-3">
-            <KeyValue
-              rows={[
-                ["CLI binary", <code className="text-stone-300">WINDING_FIELD_CLI_BIN</code>],
-                ["Python", <code className="text-stone-300">WINDING_FIELD_CLI_PYTHON</code>],
-                ["Cuda claim", <code className="text-stone-300">STUDIO_CUDA_AVAILABLE=1</code>],
-                ["Precedence", "environment → registered profile → frozen contract candidates"],
-                ["Qualification", "resolution makes a plan READY; numerical qualification is separate evidence"],
-              ]}
-            />
-          </div>
-        </details>
+        <Disclosure variant="card" summary="Runtime resolution reference">
+          <KeyValue
+            rows={[
+              ["CLI binary", <code className="text-stone-300">WINDING_FIELD_CLI_BIN</code>],
+              ["Python", <code className="text-stone-300">WINDING_FIELD_CLI_PYTHON</code>],
+              ["Cuda claim", <code className="text-stone-300">STUDIO_CUDA_AVAILABLE=1</code>],
+              ["Precedence", "environment → registered profile → frozen contract candidates"],
+              ["Qualification", "resolution makes a plan READY; numerical qualification is separate evidence"],
+            ]}
+          />
+        </Disclosure>
       ) : null}
     </div>
   );

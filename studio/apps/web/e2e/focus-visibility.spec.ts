@@ -255,7 +255,7 @@ test.describe("Focus visibility and sticky header scroll offsets", () => {
 
     for (const { path, tableLabel, rowControlSelector } of [
       { path: "/resources", tableLabel: "Resources", rowControlSelector: "tbody button" },
-      { path: "/admin", tableLabel: "Audit events", rowControlSelector: "tbody summary" },
+      { path: "/admin", tableLabel: "Audit events", rowControlSelector: "tbody button" },
     ]) {
       await page.goto(path);
       const table = page.getByRole("table", { name: tableLabel });

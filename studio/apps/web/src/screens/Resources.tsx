@@ -11,6 +11,7 @@ import type { ImportJob, Resource, ResourceDetail } from "../api/types";
 import {
   Badge,
   Button,
+  Disclosure,
   Empty,
   ErrorNotice,
   Field,
@@ -29,22 +30,8 @@ import {
   useProject,
   useStudioView,
 } from "../ui";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../components/ui/collapsible";
 import { Table, TableHeader, TableHead, TableBody, TableRow, TableCell } from "../components/ui/table";
-import {
-  Box,
-  Layers,
-  Waves,
-  Network,
-  Image,
-  File,
-  Database,
-  Upload,
-  Clock,
-  ChevronDown,
-  RefreshCw,
-  Search,
-} from "lucide-react";
+import { Box, Layers, Waves, Network, Image, File, Database, Upload, Clock, RefreshCw, Search } from "lucide-react";
 
 const COMPONENT_ICONS = {
   fibres_afv: Network,
@@ -956,24 +943,33 @@ export function ResourcesScreen() {
 
       {simple ? (
         <>
-          <Collapsible className="panel overflow-hidden">
-            <CollapsibleTrigger className="flex w-full items-center gap-5 px-6 py-5 text-base font-semibold [&[data-state=open]>svg:last-child]:rotate-180">
-              <Upload className="size-6" aria-hidden="true" />
-              Import assets
-              <ChevronDown className="ml-auto size-4" aria-hidden="true" />
-            </CollapsibleTrigger>
-            <CollapsibleContent forceMount className="p-4 pt-0 data-[state=closed]:hidden">
-              {ingest}
-            </CollapsibleContent>
-          </Collapsible>
-          <Collapsible className="panel overflow-hidden">
-            <CollapsibleTrigger className="flex w-full items-center gap-5 px-6 py-5 text-base font-semibold [&[data-state=open]>svg:last-child]:rotate-180">
-              <Clock className="size-6" aria-hidden="true" />
-              Import history
-              <ChevronDown className="ml-auto size-4" aria-hidden="true" />
-            </CollapsibleTrigger>
-            <CollapsibleContent className="p-4 pt-0">{importHistory}</CollapsibleContent>
-          </Collapsible>
+          <Disclosure
+            variant="card"
+            forceMount
+            summary={
+              <span className="flex items-center gap-5 text-base font-semibold">
+                <Upload className="size-6" aria-hidden="true" />
+                Import assets
+              </span>
+            }
+            triggerClassName="px-6 py-5"
+            contentClassName="border-t-0 p-4 pt-0"
+          >
+            {ingest}
+          </Disclosure>
+          <Disclosure
+            variant="card"
+            summary={
+              <span className="flex items-center gap-5 text-base font-semibold">
+                <Clock className="size-6" aria-hidden="true" />
+                Import history
+              </span>
+            }
+            triggerClassName="px-6 py-5"
+            contentClassName="border-t-0 p-4 pt-0"
+          >
+            {importHistory}
+          </Disclosure>
         </>
       ) : (
         importHistory
@@ -1108,12 +1104,11 @@ function ResourceBody({
             </form>
           ) : null}
 
-          <details>
-            <summary className="cursor-pointer text-xs text-muted-foreground">Scientific metadata (raw)</summary>
-            <pre className="mt-2 max-h-64 overflow-auto rounded bg-black/30 p-3 font-mono text-[11px] text-stone-400">
+          <Disclosure summary="Scientific metadata (raw)" variant="subtle">
+            <pre className="max-h-64 overflow-auto rounded bg-black/30 p-3 font-mono text-[11px] text-stone-400">
               {pretty(revision.scientific_metadata)}
             </pre>
-          </details>
+          </Disclosure>
         </>
       )}
     </div>

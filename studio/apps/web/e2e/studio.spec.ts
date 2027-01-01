@@ -448,7 +448,7 @@ test("project history opens the completed native execution", async ({ page }) =>
 
 test("mesh viewer shows native geometry without starting processing", async ({ page }) => {
   await page.goto("/engine?run=" + runId);
-  await page.locator("summary").filter({ hasText: "Mesh viewer" }).click();
+  await page.getByRole("button", { name: /Mesh viewer/ }).click();
   const canvas = page.getByLabel("Interactive mesh");
   await expect(canvas).toBeVisible({ timeout: 60_000 });
   const painted = await canvas.evaluate((element) => {

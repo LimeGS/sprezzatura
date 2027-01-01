@@ -47,6 +47,7 @@ It performs inference, super-band packing with `--align-sign`, multi-GPU 2-level
 Use `sprezzatura scroll whole-extract` to run Phase B (multi-level `extract-sheet` and optional `audit-surface`).
 Both commands run natively without Bash or `jq`. Use `--output` to select the destination directory and `--no-sheet-lock` to disable CT sheet locking during extraction.
 When you omit `--checkpoint-sha256`, `scroll whole-solve` reads `SPREZZATURA_NN_CHECKPOINT_SHA256` (not the retired script variable `SPREZZATURA_WINDING_SHA256`).
+Additional tuning flags include `--superband-halo`, `--prob-peaks`, `--vram-util`, `--layout`, `--algorithms`, `--grad-fp32`, `--batch`, `--readers`, and `--writers` on `scroll whole-solve`, and `--pitch-um`, `--offsets-um`, `--sheet-step`, `--max-error-sheets`, and `--max-stretch` on `scroll whole-extract` (see the [command reference](../../ref/commands.md)).
 
 ```sh
 build/release/sprezzatura scroll whole-solve \

@@ -73,6 +73,15 @@ This applies even with `--guards safe`. Examine the [mask and the surface](../..
 
 ## Coordinate conventions and limits
 
+- **`--device` vs `--solver-device`:** `--device auto` controls *inference* (`WSM v3` and `Qual V2` fibres) only. **`--solver-device` defaults to `cpu`.** Pass `--solver-device cuda:0` to run the 3D field solve on GPU.
+- **Inference & export performance flags:**
+  - `--wsm-batch` defaults to `1` (increase when VRAM allows).
+  - `--fibres-batch` defaults to `4` and `--fibres-precision` defaults to `bf16` on non-CPU devices (`1` and `fp32` on CPU).
+  - `--tracer` defaults to `ridge` (accepts `ridge` or `qual`).
+  - `--tiff-compression-level` defaults to `6` (pass `1` for faster batch exports).
+  - `--no-write-npy` skips bulk FP64 `xyz`/`normals`/`mask` NPY writes on the `extract-sheet` route.
+  - `--pixel-lock`, `--surface-side` (`mid`, `recto`, `verso`), `--level-range`, and `--batch-size` control `extract-sheet` locking and waved multi-level batches.
+- **Full scrolls:** For whole 21 cm scrolls, prefer [`sprezzatura scroll whole-solve` and `scroll whole-extract`](native-whole-scroll-cuda.md) (`SPZOBS1` compact packing, multi-GPU 2-level Schwarz, and `--delete-raw-npz`).
 - `--z-range` uses half-open `Z0:Z1` voxel indices. `--crop` uses half-open
   `Z0:Z1,Y0:Y1,X0:X1` voxel indices. You cannot pass both.
 - `--origin` sets the XYZ origin of the full CT volume in micrometres.

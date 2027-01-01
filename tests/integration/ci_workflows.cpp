@@ -27,13 +27,11 @@ void keys(const Json& object, Strings names) {
 }
 
 void includes(const std::string& text, Strings probes) {
-    for (const auto& probe : probes)
-        require(text.find(probe) != std::string::npos, "missing " + probe);
+    for (const auto& probe : probes) require(text.find(probe) != std::string::npos, "missing " + probe);
 }
 
 void excludes(const std::string& text, Strings probes) {
-    for (const auto& probe : probes)
-        require(text.find(probe) == std::string::npos, "unexpected " + probe);
+    for (const auto& probe : probes) require(text.find(probe) == std::string::npos, "unexpected " + probe);
 }
 
 std::string steps(const Json& list, bool allow_local_deps = false) {
@@ -69,8 +67,8 @@ void sanitizers(const Json& list) {
     includes(tsan.at("env").at("TSAN_OPTIONS"), {"halt_on_error=1"});
     includes(asan.at("run"), {"-DWF_SANITIZE=ON", "ctest --test-dir \"$RUNNER_TEMP/sanitized\""});
     includes(tsan.at("run"), {"-DWF_TSAN=ON", "ctest --test-dir \"$RUNNER_TEMP/tsan\"",
-        "-R '^(grid-operators|field-solver|workflow-events|workflow-afv|workflow-stream_verify|"
-        "workflow-safe_io|workflow-worker|workflow-queue|workflow-sdk|nn)$'"});
+                              "-R '^(grid-operators|field-solver|workflow-events|workflow-afv|workflow-stream_verify|"
+                              "workflow-safe_io|workflow-worker|workflow-queue|workflow-sdk|nn)$'"});
 }
 
 void job(const std::string& name, const Json& config) {
@@ -95,12 +93,13 @@ void job(const std::string& name, const Json& config) {
     const auto& checkout = list.at(0);
     const auto& setup = list.at(1);
     require(checkout.at("uses").get<std::string>().starts_with("actions/checkout@") &&
-            checkout.at("with").at("persist-credentials") == "false", "unsafe checkout");
+                checkout.at("with").at("persist-credentials") == "false",
+            "unsafe checkout");
     if (name == "native-arm64") {
         require(config.at("runs-on") == Json::array({"self-hosted", "macOS", "ARM64", "sprezzatura-ci"}),
                 "unexpected Mac runner");
-        includes(predicate, {"github.event_name == 'workflow_dispatch'",
-                             "vars.SPREZZATURA_MACOS_READY == 'true'", "inputs.target == 'macos'"});
+        includes(predicate, {"github.event_name == 'workflow_dispatch'", "vars.SPREZZATURA_MACOS_READY == 'true'",
+                             "inputs.target == 'macos'"});
         return;
     }
     if (!hosted) {
@@ -111,30 +110,35 @@ void job(const std::string& name, const Json& config) {
         require(setup.value("with", Json::object()).value("docker", "false") == (docker ? "true" : "false"),
                 "wrong Docker guard");
         includes(predicate, {"github.event_name == 'workflow_dispatch'"});
-        if (name == "preflight")
-            includes(predicate, {"inputs.target == 'preflight'"});
-        else
-            includes(predicate, {"vars.SPREZZATURA_CI_READY == 'true'", "inputs.reviewed_sha == github.sha"});
+        if (name == "preflight") includes(predicate, {"inputs.target == 'preflight'"});
+        else includes(predicate, {"vars.SPREZZATURA_CI_READY == 'true'", "inputs.reviewed_sha == github.sha"});
         return;
     }
     require(config.at("runs-on") == "ubuntu-latest", "expected ubuntu-latest runner");
     require(setup.at("uses") == ubuntu_deps, "missing ubuntu-deps action");
-    if (name == "fast" || name == "site")
-        includes(commands, {"python -m pip install --require-hashes -r docs/requirements.txt",
-                            "make docs-ste PYTHON=python", "npm ci --prefix tools/docs-ui --ignore-scripts",
-                            "make docs-site PYTHON=python"});
+    if (name == "fast" || name == "site") {
+        includes(commands,
+                 {"python -m pip install --require-hashes -r docs/requirements.txt", "make docs-ste PYTHON=python",
+                  "npm ci --prefix tools/docs-ui --ignore-scripts", "make docs-site PYTHON=python"});
+        excludes(commands, {"::warning::docs-ste", "docs-ste PYTHON=python ||"});
+    }
     if (name == "site") {
         require(config.at("permissions") == Json{{"contents", "read"}, {"pages", "write"}, {"id-token", "write"}} &&
-                config.at("environment").at("name") == "github-pages" &&
-                list.back().at("if") == "vars.SPREZZATURA_PAGES_READY == 'true'", "unsafe Pages deployment");
+                    config.at("environment").at("name") == "github-pages" &&
+                    list.back().at("if") == "vars.SPREZZATURA_PAGES_READY == 'true'",
+                "unsafe Pages deployment");
     } else if (name == "fast") {
         require(std::stoul(timeout) <= 30, "fast budget exceeded");
-        includes(commands, {"make -j4 docs-audit build/repo/specs pilot-tools\n",
-            "make check-fast", "make docs-check", "make docs-browser-test", "-DCMAKE_BUILD_TYPE=Release",
-            "-DWF_WERROR=ON", "-DWF_WORKFLOW=OFF", "-DWF_CT=ON", "-DWF_NN=ON",
-            "make verify-pilot PYTHON=python BINARY=\"$RUNNER_TEMP/fast/sprezzatura-native\"",
-            "\nctest --test-dir \"$RUNNER_TEMP/fast\" --parallel 4 --output-on-failure --no-tests=error\n"});
+        includes(commands,
+                 {"make -j4 docs-audit build/repo/specs pilot-tools\n", "make check-fast", "make docs-check",
+                  "make docs-browser-test", "-DCMAKE_BUILD_TYPE=Release", "-DWF_WERROR=ON", "-DWF_WORKFLOW=OFF",
+                  "-DWF_CT=ON", "-DWF_NN=ON", "shellcheck", "clang-format --dry-run --Werror",
+                  "npm --prefix tools/docs-ui run format:check",
+                  "make verify-pilot PYTHON=python BINARY=\"$RUNNER_TEMP/fast/sprezzatura-native\"",
+                  "\nctest --test-dir \"$RUNNER_TEMP/fast\" --parallel 4 --output-on-failure --no-tests=error\n"});
         excludes(commands, {"WF_SANITIZE", "WF_TSAN", "clang-tidy", "pytest"});
+    } else if (name == "studio-web") {
+        includes(commands, {"npm run format:check", "npm run lint", "npm run build"});
     } else if (name == "pilot" || name == "native-sanitizers" || name == "installed-science") {
         includes(predicate, {"github.event_name == 'schedule'", "inputs.target == 'linux'"});
         if (name == "pilot") {
@@ -144,12 +148,14 @@ void job(const std::string& name, const Json& config) {
             includes(commands, {"-DWF_FUZZ=ON"});
             sanitizers(list);
         } else {
-            includes(commands, {"-DCMAKE_BUILD_TYPE=Release", "-DWF_WORKFLOW=ON", "-DWF_CT=ON",
-                "-DWF_WERROR=ON", "-DWF_FUZZ=ON", "uv sync --frozen", "npm run build", "tools/ci/native_studio.sh",
-                "bash tools/ci/run_clang_tidy.sh", "clang-tidy-19", "clang-tidy-17", "ruff check", "ruff format", "pytest",
-                "\nctest --test-dir \"$RUNNER_TEMP/grid\" --output-on-failure --no-tests=error "
-                "--output-junit \"$RUNNER_TEMP/native.xml\"\n"});
-            excludes(commands, {"components/cli", "components/core", "core-reference", "WINDING_FIELD_CLI"});
+            includes(commands, {"-DCMAKE_BUILD_TYPE=Release", "-DWF_WORKFLOW=ON", "-DWF_CT=ON", "-DWF_WERROR=ON",
+                                "-DWF_FUZZ=ON", "uv sync --frozen", "npm run build", "tools/ci/native_studio.sh",
+                                "bash tools/ci/run_clang_tidy.sh --build \"$RUNNER_TEMP/grid\" --jobs 4", "ruff check",
+                                "ruff format", "pytest",
+                                "\nctest --test-dir \"$RUNNER_TEMP/grid\" --output-on-failure --no-tests=error "
+                                "--output-junit \"$RUNNER_TEMP/native.xml\"\n"});
+            excludes(commands, {"components/cli", "components/core", "core-reference", "WINDING_FIELD_CLI",
+                                "clang-tidy not installed"});
             std::ifstream studio("tools/ci/native_studio.sh");
             includes({std::istreambuf_iterator<char>(studio), {}},
                      {"native_queue.py", "generate_client.py --check", "playwright.engine.config.ts", "worker --root"});
@@ -162,8 +168,7 @@ void workflow(const Json& docs, const std::string& name, Strings events, Strings
     const auto& doc = docs.at(name);
     const auto& on = doc.at("on");
     keys(on, events);
-    if (on.contains("push"))
-        require(on.at("push").at("branches") == Json::array({"main"}), "unexpected push branches");
+    if (on.contains("push")) require(on.at("push").at("branches") == Json::array({"main"}), "unexpected push branches");
     require(doc.at("permissions") == Json{{"contents", "read"}}, "workflow permissions");
     const auto& concurrency = doc.at("concurrency");
     if (name == "gpu-qualification") {
@@ -175,8 +180,7 @@ void workflow(const Json& docs, const std::string& name, Strings events, Strings
         includes(concurrency.at("group"), {"pull_request.number || github.ref"});
         require(concurrency.at("cancel-in-progress") == "true", "fast cancellation");
     } else {
-        require(concurrency.at("queue") == "max" && concurrency.at("cancel-in-progress") == "false",
-                "workflow queue");
+        require(concurrency.at("queue") == "max" && concurrency.at("cancel-in-progress") == "false", "workflow queue");
     }
     const auto& env = doc.at("env");
     require(env.at("CUDA_VISIBLE_DEVICES") == "", "CUDA must be hidden");
@@ -209,9 +213,7 @@ void pins(const char* file) {
         require(std::regex_match(package, match, pinned), "invalid pin: " + package);
         require(names.insert(match[1]).second, "duplicate pin: " + package);
         require(bool(fields >> hash), "missing hash: " + package);
-        do {
-            require(std::regex_match(hash, digest), "invalid hash: " + package);
-        } while (fields >> hash);
+        do { require(std::regex_match(hash, digest), "invalid hash: " + package); } while (fields >> hash);
     }
     for (auto name : {"torch", "triton", "nvidia-cudss-cu12"}) require(names.contains(name), name);
 }
@@ -230,10 +232,11 @@ int main(int argc, char** argv) try {
     context = "dispatch";
     const auto& gpu = docs.at("gpu-qualification").at("on").at("workflow_dispatch").at("inputs");
     require(gpu.at("profile").at("default") == "extended" &&
-            gpu.at("profile").at("options") == Json::array({"native", "extended"}) &&
-            gpu.at("multi_gpu").at("type") == "boolean" && gpu.at("multi_gpu").at("default") == "false",
+                gpu.at("profile").at("options") == Json::array({"native", "extended"}) &&
+                gpu.at("multi_gpu").at("type") == "boolean" && gpu.at("multi_gpu").at("default") == "false",
             "GPU defaults");
-    require(docs.at("migration").at("on").at("workflow_dispatch").at("inputs").at("target").at("default") == "preflight",
+    require(docs.at("migration").at("on").at("workflow_dispatch").at("inputs").at("target").at("default") ==
+                "preflight",
             "migration default");
     context = guard;
     const auto& action = docs.at("action").at("runs").at("steps");
@@ -242,6 +245,7 @@ int main(int argc, char** argv) try {
     context = ubuntu_deps;
     const auto& deps_action = docs.at("ubuntu-deps").at("runs").at("steps");
     static const std::regex pinned(R"(^actions/[-\w/]+@[a-f0-9]{40}$)");
+    std::string deps_commands = "\n";
     for (const auto& step : deps_action) {
         if (step.contains("uses")) {
             const auto u = step.at("uses").get<std::string>();
@@ -251,8 +255,10 @@ int main(int argc, char** argv) try {
             static const std::regex expression(R"(\$\{\{.*?\}\})");
             const auto cmd = step.at("run").get<std::string>();
             std::cout << std::regex_replace(cmd, expression, "placeholder") << '\0';
+            deps_commands += cmd + '\n';
         }
     }
+    includes(deps_commands, {"clang-tidy", "clang-format", "shellcheck"});
     pins(argv[1]);
     return !std::cout.flush();
 } catch (const std::exception& error) {

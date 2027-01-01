@@ -1,8 +1,8 @@
-import React, { useState, useRef, useEffect } from 'react'
-import { createPortal } from 'react-dom'
-import { Menu, X, Search, Sun, Moon, ArrowUpRight, FileText, ArrowRight } from 'lucide-react'
-import { rank } from './search.mjs'
-import { trapModalFocus } from './modalFocus.js'
+import React, { useState, useRef, useEffect } from "react";
+import { createPortal } from "react-dom";
+import { Menu, X, Search, Sun, Moon, ArrowUpRight, FileText, ArrowRight } from "lucide-react";
+import { rank } from "./search.mjs";
+import { trapModalFocus } from "./modalFocus.js";
 export function Logo({ base }) {
   return (
     <a className="brand" href={base}>
@@ -10,71 +10,65 @@ export function Logo({ base }) {
         {[0, 7, 14].map((s, i) => (
           <path
             key={i}
-            fill={['#15b8a5', '#009888', '#087468'][i]}
-            transform={'translate(0 ' + s + ')'}
+            fill={["#15b8a5", "#009888", "#087468"][i]}
+            transform={"translate(0 " + s + ")"}
             d="M1 10 13 3Q17 1 21 3L35 9 23 16Q19 18 15 16Z"
           />
         ))}
       </svg>
       Sprezzatura
     </a>
-  )
+  );
 }
 export function IconButton({ icon: Icon, label, active, ...props }) {
   return (
-    <button
-      type="button"
-      className={'icon ' + (active ? 'active' : '')}
-      title={label}
-      aria-label={label}
-      {...props}
-    >
+    <button type="button" className={"icon " + (active ? "active" : "")} title={label} aria-label={label} {...props}>
       <Icon size={17} aria-hidden="true" />
     </button>
-  )
+  );
 }
 
-let index
+let index;
 function Find({ base, close, trigger }) {
-  const [term, set] = useState('')
+  const [term, set] = useState("");
   const [entries, update] = useState(index),
-    [error, fail] = useState(false)
-  const dialog = useRef()
-  const closed = useRef(false)
+    [error, fail] = useState(false);
+  const dialog = useRef();
+  const closed = useRef(false);
   function finish(restoreFocus = true) {
-    if (closed.current) return
-    closed.current = true
-    if (dialog.current?.open) dialog.current.close()
+    if (closed.current) return;
+    closed.current = true;
+    if (dialog.current?.open) dialog.current.close();
     if (
       restoreFocus &&
       trigger &&
       trigger.isConnected &&
-      typeof trigger.focus === 'function' &&
+      typeof trigger.focus === "function" &&
       trigger.getClientRects().length > 0
     ) {
-      trigger.focus()
+      trigger.focus();
     }
-    close()
+    close();
   }
   useEffect(() => {
-    dialog.current.showModal()
+    dialog.current.showModal();
     if (!index)
-      fetch(base + 'assets/search.json')
+      fetch(base + "assets/search.json")
         .then((r) => {
-          if (!r.ok) throw Error()
-          return r.json()
+          if (!r.ok) throw Error();
+          return r.json();
         })
         .then((items) => update((index = items)))
-        .catch(() => fail(true))
-  }, [base])
-  const links = rank(entries || [], term).map(({ name, url, info }) => [name, base + url, info])
-  const status = !error && !links.length ? (!entries ? 'Loading…' : 'No matches. Try a different term.') : ''
+        .catch(() => fail(true));
+  }, [base]);
+  const links = rank(entries || [], term).map(({ name, url, info }) => [name, base + url, info]);
+  const status = !error && !links.length ? (!entries ? "Loading…" : "No matches. Try a different term.") : "";
   return (
     <dialog
       ref={dialog}
       onClose={() => finish(true)}
       onClick={(e) => {
-        if (e.target === dialog.current) finish(true)
+        if (e.target === dialog.current) finish(true);
       }}
       aria-label="Search documentation"
     >
@@ -91,9 +85,9 @@ function Find({ base, close, trigger }) {
             value={term}
             onChange={(e) => set(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && links.length) {
-                finish(false)
-                location.href = links[0][1]
+              if (e.key === "Enter" && links.length) {
+                finish(false);
+                location.href = links[0][1];
               }
             }}
           />
@@ -121,79 +115,79 @@ function Find({ base, close, trigger }) {
         </div>
       </div>
     </dialog>
-  )
+  );
 }
 
 export function Header({ base, section }) {
   const [menu, toggle] = useState(false),
     [dark, theme] = useState(true),
-    [search, find] = useState(false)
-  const menuBtn = useRef(null)
-  const searchTrigger = useRef(null)
+    [search, find] = useState(false);
+  const menuBtn = useRef(null);
+  const searchTrigger = useRef(null);
   function openSearch() {
-    if (document.querySelector('.viewer.large')) return
-    searchTrigger.current = document.activeElement
-    toggle(false)
-    find(true)
+    if (document.querySelector(".viewer.large")) return;
+    searchTrigger.current = document.activeElement;
+    toggle(false);
+    find(true);
   }
   useEffect(() => {
     const key = (e) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault()
-        openSearch()
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        openSearch();
       }
-    }
-    const closeNav = () => toggle(false)
-    window.addEventListener('keydown', key)
-    window.addEventListener('docs:close-nav', closeNav)
-    theme(document.documentElement.dataset.theme === 'dark')
+    };
+    const closeNav = () => toggle(false);
+    window.addEventListener("keydown", key);
+    window.addEventListener("docs:close-nav", closeNav);
+    theme(document.documentElement.dataset.theme === "dark");
     return () => {
-      window.removeEventListener('keydown', key)
-      window.removeEventListener('docs:close-nav', closeNav)
-    }
-  }, [])
+      window.removeEventListener("keydown", key);
+      window.removeEventListener("docs:close-nav", closeNav);
+    };
+  }, []);
   useEffect(() => {
-    const sidebar = document.querySelector('.sidebar')
-    if (!sidebar) return
-    const mobile = window.matchMedia('(max-width: 840px)')
+    const sidebar = document.querySelector(".sidebar");
+    if (!sidebar) return;
+    const mobile = window.matchMedia("(max-width: 840px)");
     if (!menu || !mobile.matches) {
-      sidebar.classList.remove('open')
-      sidebar.removeAttribute('role')
-      sidebar.removeAttribute('aria-modal')
-      sidebar.removeAttribute('aria-label')
-      return
+      sidebar.classList.remove("open");
+      sidebar.removeAttribute("role");
+      sidebar.removeAttribute("aria-modal");
+      sidebar.removeAttribute("aria-label");
+      return;
     }
-    sidebar.classList.add('open')
-    sidebar.setAttribute('role', 'dialog')
-    sidebar.setAttribute('aria-modal', 'true')
-    sidebar.setAttribute('aria-label', 'Navigation')
+    sidebar.classList.add("open");
+    sidebar.setAttribute("role", "dialog");
+    sidebar.setAttribute("aria-modal", "true");
+    sidebar.setAttribute("aria-label", "Navigation");
     const release = trapModalFocus(sidebar, {
       onClose: () => toggle(false),
       returnFocusTo: menuBtn.current,
-      exclude: ['.scrim'],
-    })
+      exclude: [".scrim"],
+    });
     const onMediaChange = (e) => {
       if (!e.matches) {
-        release({ restoreFocus: false })
-        toggle(false)
+        release({ restoreFocus: false });
+        toggle(false);
       }
-    }
-    mobile.addEventListener('change', onMediaChange)
+    };
+    mobile.addEventListener("change", onMediaChange);
     return () => {
-      mobile.removeEventListener('change', onMediaChange)
-      sidebar.classList.remove('open')
-      sidebar.removeAttribute('role')
-      sidebar.removeAttribute('aria-modal')
-      sidebar.removeAttribute('aria-label')
-      release()
-    }
-  }, [menu])
+      mobile.removeEventListener("change", onMediaChange);
+      sidebar.classList.remove("open");
+      sidebar.removeAttribute("role");
+      sidebar.removeAttribute("aria-modal");
+      sidebar.removeAttribute("aria-label");
+      release();
+    };
+  }, [menu]);
   function switchTheme() {
-    const name = dark ? 'light' : 'dark'
-    document.documentElement.dataset.theme = name
-    theme(!dark)
+    const name = dark ? "light" : "dark";
+    document.documentElement.dataset.theme = name;
+    theme(!dark);
     try {
-      localStorage.spzTheme = name
+      localStorage.spzTheme = name;
     } catch {}
   }
   return (
@@ -212,13 +206,13 @@ export function Header({ base, section }) {
         </button>
         <Logo base={base} />
         <nav aria-label="Main">
-          <a href={base} className={section !== 'Reference' && section !== 'Notebooks' ? 'current' : ''}>
+          <a href={base} className={section !== "Reference" && section !== "Notebooks" ? "current" : ""}>
             Documentation
           </a>
-          <a href={base + 'ref/'} className={section === 'Reference' ? 'current' : ''}>
+          <a href={base + "ref/"} className={section === "Reference" ? "current" : ""}>
             API Reference
           </a>
-          <a href={base + 'notebooks/'} className={section === 'Notebooks' ? 'current' : ''}>
+          <a href={base + "notebooks/"} className={section === "Notebooks" ? "current" : ""}>
             Notebooks
             <ArrowUpRight size={13} aria-hidden="true" />
           </a>
@@ -228,23 +222,15 @@ export function Header({ base, section }) {
           <span>Search docs…</span>
           <kbd>⌘ K</kbd>
         </button>
-        <a
-          className="github"
-          aria-label="Sprezzatura on GitHub"
-          href="https://github.com/LimeGS/sprezzatura"
-        >
+        <a className="github" aria-label="Sprezzatura on GitHub" href="https://github.com/LimeGS/sprezzatura">
           <svg width="20" height="20" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M12 .7a11.6 11.6 0 0 0-3.67 22.61c.58.1.8-.25.8-.56v-2.2c-3.24.71-3.92-1.38-3.92-1.38-.53-1.35-1.29-1.7-1.29-1.7-1.05-.73.08-.72.08-.72 1.17.09 1.78 1.21 1.78 1.21 1.03 1.79 2.72 1.27 3.39.97.1-.76.4-1.27.73-1.56-2.59-.29-5.31-1.29-5.31-5.74 0-1.27.46-2.31 1.2-3.12-.12-.3-.52-1.47.12-3.07 0 0 .97-.31 3.2 1.19a11.3 11.3 0 0 1 5.8 0c2.22-1.5 3.2-1.19 3.2-1.19.64 1.6.24 2.77.12 3.07.75.81 1.2 1.85 1.2 3.12 0 4.46-2.73 5.45-5.32 5.74.42.36.8 1.07.8 2.16v3.22c0 .31.21.67.8.56A11.6 11.6 0 0 0 12 .7Z" />
           </svg>
         </a>
-        <IconButton
-          label={dark ? 'Light mode' : 'Dark mode'}
-          icon={dark ? Sun : Moon}
-          onClick={() => switchTheme()}
-        />
+        <IconButton label={dark ? "Light mode" : "Dark mode"} icon={dark ? Sun : Moon} onClick={() => switchTheme()} />
       </div>
       {menu && createPortal(<div className="scrim" aria-hidden="true" onClick={() => toggle(false)} />, document.body)}
       {search && <Find base={base} trigger={searchTrigger.current} close={() => find(false)} />}
     </>
-  )
+  );
 }

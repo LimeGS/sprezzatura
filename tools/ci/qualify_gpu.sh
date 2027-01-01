@@ -23,7 +23,8 @@ if [[ ! ${SCIENCE_PYTHON:-} =~ ^/[a-zA-Z0-9_./+-]+$ || ! -x $SCIENCE_PYTHON ||
 fi
 unset PYTHONPATH PYTHONHOME WINDING_SLIM_BACKEND MAKEFLAGS GNUMAKEFLAGS MAKEFILES PLAN
 export PYTHON="$SCIENCE_PYTHON"
-export PATH="$(dirname "$SCIENCE_PYTHON"):$PATH"
+PATH="$(dirname "$SCIENCE_PYTHON"):$PATH"
+export PATH
 
 # Parse the final revision check before starting long operations.
 run_campaigns() {

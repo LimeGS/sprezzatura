@@ -1,59 +1,59 @@
-import React, { useState, useRef, useEffect } from 'react'
-import { Play, Pause, Grid3X3, Minimize, Maximize, RotateCcw, Plus, Minus, Mouse } from 'lucide-react'
-import { IconButton } from './Header.jsx'
-import { createSurface } from './surface.js'
-import { trapModalFocus } from './modalFocus.js'
-const colors = ['#ff909e', '#63e6a6', '#80b6ff']
+import React, { useState, useRef, useEffect } from "react";
+import { Play, Pause, Grid3X3, Minimize, Maximize, RotateCcw, Plus, Minus, Mouse } from "lucide-react";
+import { IconButton } from "./Header.jsx";
+import { createSurface } from "./surface.js";
+import { trapModalFocus } from "./modalFocus.js";
+const colors = ["#ff909e", "#63e6a6", "#80b6ff"];
 export default function Viewer({ mode, measured }) {
   const host = useRef(),
     engine = useRef(),
     viewer = useRef(),
-    expandBtn = useRef()
-  const [position, set] = useState(mode === 'fail' ? 100 : 0),
+    expandBtn = useRef();
+  const [position, set] = useState(mode === "fail" ? 100 : 0),
     [playing, play] = useState(false),
     [wire, grid] = useState(false),
     [big, expand] = useState(false),
-    [error, fail] = useState('')
+    [error, fail] = useState("");
   useEffect(() => {
-    engine.current = createSurface(host.current, mode, fail, measured)
-    return () => engine.current.dispose()
-  }, [])
+    engine.current = createSurface(host.current, mode, fail, measured);
+    return () => engine.current.dispose();
+  }, []);
   useEffect(() => {
-    engine.current.morph(position / 100)
-  }, [position])
+    engine.current.morph(position / 100);
+  }, [position]);
   useEffect(() => {
-    if (!playing) return
+    if (!playing) return;
     const start = performance.now(),
-      from = position === 100 ? 0 : position
-    let frame
+      from = position === 100 ? 0 : position;
+    let frame;
     const tick = (now) => {
-      const v = Math.min(100, from + (now - start) / 38)
-      set(v)
-      if (v < 100) frame = requestAnimationFrame(tick)
-      else play(false)
-    }
-    frame = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(frame)
-  }, [playing])
+      const v = Math.min(100, from + (now - start) / 38);
+      set(v);
+      if (v < 100) frame = requestAnimationFrame(tick);
+      else play(false);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [playing]);
   useEffect(() => {
-    if (!big) return
-    document.body.style.overflow = 'hidden'
+    if (!big) return;
+    document.body.style.overflow = "hidden";
     const release = trapModalFocus(viewer.current, {
       onClose: () => expand(false),
       returnFocusTo: expandBtn.current,
-    })
+    });
     return () => {
-      release()
-      document.body.style.overflow = ''
-    }
-  }, [big])
+      release();
+      document.body.style.overflow = "";
+    };
+  }, [big]);
   return (
     <div
       ref={viewer}
-      className={'viewer ' + (big ? 'large' : '')}
-      role={big ? 'dialog' : undefined}
-      aria-modal={big ? 'true' : undefined}
-      aria-label={big ? 'Full-screen 3D viewer' : undefined}
+      className={"viewer " + (big ? "large" : "")}
+      role={big ? "dialog" : undefined}
+      aria-modal={big ? "true" : undefined}
+      aria-label={big ? "Full-screen 3D viewer" : undefined}
     >
       <div className="viewport">
         <div ref={host} className="host">
@@ -62,12 +62,12 @@ export default function Viewer({ mode, measured }) {
         <div className="chip">
           <i />
           {!measured
-            ? mode === 'fail'
-              ? 'Synthetic · U × 2'
-              : 'Synthetic mesh'
-            : mode === 'fail'
-              ? 'PHerc0139 · U × 2'
-              : 'PHerc0139 · w035'}
+            ? mode === "fail"
+              ? "Synthetic · U × 2"
+              : "Synthetic mesh"
+            : mode === "fail"
+              ? "PHerc0139 · U × 2"
+              : "PHerc0139 · w035"}
         </div>
         <div className="tools">
           <IconButton
@@ -76,24 +76,24 @@ export default function Viewer({ mode, measured }) {
             active={wire}
             aria-pressed={wire}
             onClick={() => {
-              engine.current.wire(!wire)
-              grid(!wire)
+              engine.current.wire(!wire);
+              grid(!wire);
             }}
           />
           <IconButton
             icon={RotateCcw}
             label="Reset view"
             onClick={() => {
-              play(false)
-              set(mode === 'fail' ? 100 : 0)
-              grid(false)
-              engine.current.wire(false)
-              engine.current.reset()
+              play(false);
+              set(mode === "fail" ? 100 : 0);
+              grid(false);
+              engine.current.wire(false);
+              engine.current.reset();
             }}
           />
           <IconButton
             ref={expandBtn}
-            label={big ? 'Exit full screen' : 'Full screen'}
+            label={big ? "Exit full screen" : "Full screen"}
             icon={big ? Minimize : Maximize}
             onClick={() => expand(!big)}
           />
@@ -107,7 +107,7 @@ export default function Viewer({ mode, measured }) {
             <g key={i}>
               <line x1="36" y1="36" strokeWidth="1.8" stroke={color} />
               <text fill={color} fontSize="10" fontWeight={600} textAnchor="middle">
-                {'XYZ'[i]}
+                {"XYZ"[i]}
               </text>
             </g>
           ))}
@@ -120,10 +120,10 @@ export default function Viewer({ mode, measured }) {
       <div className="timeline">
         <button
           className="play"
-          aria-label={playing ? 'Pause animation' : 'Play flattening'}
+          aria-label={playing ? "Pause animation" : "Play flattening"}
           onClick={() => {
-            if (!playing) engine.current.reset()
-            play(!playing)
+            if (!playing) engine.current.reset();
+            play(!playing);
           }}
         >
           {playing ? <Pause size={14} fill="currentColor" /> : <Play size={14} fill="currentColor" />}
@@ -137,14 +137,14 @@ export default function Viewer({ mode, measured }) {
           step="1"
           value={Math.round(position)}
           onChange={(e) => {
-            play(false)
-            set(+e.target.value)
+            play(false);
+            set(+e.target.value);
           }}
-          style={{ '--value': position + '%' }}
+          style={{ "--value": position + "%" }}
         />
         <span>2D chart</span>
         <output>{Math.round(position)}%</output>
       </div>
     </div>
-  )
+  );
 }

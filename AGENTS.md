@@ -40,6 +40,8 @@ Use Python 3.12 at the root. Follow the [build and isolation instructions](READM
 
 - Run `make check-fast` for specifications, source integrity and unit checks.
 - Run `make verify-pilot` for native tests and the rational oracle.
+- Run `make docs-ste PYTHON=python` for controlled English checks against `records/ste-review.json`.
+- Run `shellcheck -S warning $(git ls-files '*.sh')`, `clang-format --dry-run --Werror <files>`, `npm --prefix tools/docs-ui run format:check`, and `npm --prefix studio/apps/web run lint` for local lint and formatting checks.
 - Run `make test-packages OUT=<new-path>` for distributions.
 - Inspect the release campaign with `make qualify PLAN=1`.
 

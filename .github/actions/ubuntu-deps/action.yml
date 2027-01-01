@@ -24,6 +24,7 @@ runs:
           jq ruby pkg-config libssl-dev libicu-dev libxml2-dev zlib1g-dev liblapack3 libblosc-dev
           libzstd-dev liblz4-dev libsqlite3-dev libcurl4-openssl-dev nlohmann-json3-dev libboost-dev
           libtiff-dev libpng-dev libjpeg-dev liblapack-dev liblapacke-dev libminizip-dev doxygen
+          clang-tidy clang-format shellcheck
         )
         if [[ "$INSTALL_BROWSER" == true ]]; then
           packages+=(

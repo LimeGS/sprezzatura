@@ -16,11 +16,11 @@ html {
   --left: clamp(238px, 20vw, 287px);
   --right: clamp(196px, 17vw, 246px);
   --pad: clamp(32px, 4.35vw, 78px);
-  --mono: 'IBM Plex Mono', monospace;
+  --mono: "IBM Plex Mono", monospace;
   scroll-padding-top: calc(var(--head) + 25px);
   color-scheme: light;
 }
-html[data-theme='dark'] {
+html[data-theme="dark"] {
   --paper: #12161c;
   --sub: #161b23;
   --ink: #eff3fc;
@@ -36,7 +36,7 @@ html[data-theme='dark'] {
 body {
   margin: 0;
   font:
-    14px/1.5 'Inter Variable',
+    14px/1.5 "Inter Variable",
     sans-serif;
   background: var(--paper);
   color: var(--ink);
@@ -161,7 +161,7 @@ header {
   color: var(--accent) !important;
 }
 .bar .current:after {
-  content: '';
+  content: "";
   position: absolute;
   height: 2px;
   bottom: -1px;
@@ -187,7 +187,7 @@ header {
 }
 kbd {
   margin-left: auto;
-  font: 550 11px/18px 'Inter Variable';
+  font: 550 11px/18px "Inter Variable";
   border: 1px solid var(--line);
   border-radius: 4px;
   background: var(--paper);
@@ -338,11 +338,11 @@ p {
   letter-spacing: -0.12px;
 }
 .tabs button:hover,
-.tabs button[data-state='active'] {
+.tabs button[data-state="active"] {
   color: var(--accent);
 }
-.tabs button[data-state='active']:after {
-  content: '';
+.tabs button[data-state="active"]:after {
+  content: "";
   height: 2px;
   position: absolute;
   bottom: -1px;
@@ -371,13 +371,13 @@ p {
 .viewport:before {
   position: absolute;
   inset: 0;
-  content: '';
+  content: "";
   background: radial-gradient(#a2bcdb29 0.8px, transparent 0.95px) center center/18px 18px;
   opacity: 0.72;
   z-index: -1;
 }
 .viewport:after {
-  content: '';
+  content: "";
   position: absolute;
   bottom: 7%;
   left: 18%;
@@ -1105,7 +1105,7 @@ dialog::backdrop,
 }
 .sidebar .sidegroup .sidegroup summary {
   padding: 5px 11px;
-  font: 600 13px/1.5 'Inter Variable';
+  font: 600 13px/1.5 "Inter Variable";
   letter-spacing: 0;
   text-transform: none;
   margin-bottom: 3px;

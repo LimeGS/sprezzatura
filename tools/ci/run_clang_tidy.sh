@@ -2,7 +2,7 @@
 # Audit the selected translation units without executing compilation database text.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd -P)
-build= scope=hardened tidy=
+build='' scope=hardened tidy=''
 jobs=$(getconf _NPROCESSORS_ONLN)
 if ((jobs > 4)); then jobs=4; fi
 files=()

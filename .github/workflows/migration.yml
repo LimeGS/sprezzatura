@@ -229,6 +229,7 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           npm run format:check
+          npm run lint
           npm run build
       - name: Exercise browser requests against the reference API fixtures
         run: |
@@ -298,13 +299,7 @@ jobs:
           ctest --test-dir "$RUNNER_TEMP/grid" --output-on-failure --no-tests=error --output-junit "$RUNNER_TEMP/native.xml"
           bash tests/integration/colab_workflow.sh "$RUNNER_TEMP/grid/sprezzatura"
       - name: Run clang-tidy static analysis
-        run: |
-          for tidy in clang-tidy clang-tidy-18 clang-tidy-19 clang-tidy-17; do
-            if command -v "$tidy" >/dev/null; then
-              exec bash tools/ci/run_clang_tidy.sh --clang-tidy "$tidy" --build "$RUNNER_TEMP/grid" --jobs 4
-            fi
-          done
-          echo "clang-tidy not installed on runner; skipping"
+        run: bash tools/ci/run_clang_tidy.sh --build "$RUNNER_TEMP/grid" --jobs 4
       - name: Install locked control and browser dependencies
         run: |
           python -m pip install uv==0.13.13

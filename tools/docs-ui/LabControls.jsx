@@ -1,4 +1,4 @@
-import React from 'react'
+import React from "react";
 
 export function Range({ label, min, max, step = 1, value, set, display }) {
   return (
@@ -16,7 +16,7 @@ export function Range({ label, min, max, step = 1, value, set, display }) {
       />
       <output>{display ?? value}</output>
     </label>
-  )
+  );
 }
 
 export function Result({ children, summary, note }) {
@@ -28,7 +28,7 @@ export function Result({ children, summary, note }) {
       </div>
       <div className="lab-note">{note}</div>
     </div>
-  )
+  );
 }
 
-export const fmt = (n, digits = 3) => Number(n.toFixed(digits)).toString()
+export const fmt = (n, digits = 3) => Number(n.toFixed(digits)).toString();

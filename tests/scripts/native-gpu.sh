@@ -8,7 +8,7 @@ usage() {
 }
 fail() { echo "$*" >&2; exit 1; }
 
-build= output= recipe= cuda=
+build='' output='' recipe='' cuda=''
 cpu_only=0
 cudss=false
 while (($#)); do
@@ -32,6 +32,7 @@ build=$(realpath -e -- "$build")
 mkdir -- "$output"
 out=$(realpath -e -- "$output")
 stage=preflight
+# shellcheck disable=SC2154
 trap 'rc=$?; if ((rc)); then echo "Failed during $stage (exit $rc)" | tee "$out/FAILED" >&2; fi' EXIT
 exec 2> >(tee "$out/stderr.log" >&2)
 unset WF_CUDA_LIBRARY WF_SLIM_LIBRARY STUDIO_ENGINE_CUDA_SHA256
@@ -175,7 +176,7 @@ run_case cpu cpu
 worker_case cpu cpu
 status=CPU_ONLY
 if ((!cpu_only)); then
-    stage=cuda-recipe
+    stage='cuda-recipe'
     "$out/probe" retarget "$out/cpu.json" cuda:0 > "$out/cuda.json"
     run_case cuda cuda:0
     worker_case cuda cuda:0
@@ -187,7 +188,7 @@ if ((!cpu_only)); then
     if [[ $cudss == true ]]; then
         stage=cudss
         "$slim" --cudss "$lib" > "$out/cudss.log" 2>&1
-        stage=cudss-volume
+        stage='cudss-volume'
         bash "$root/tests/scripts/native-slim-volume.sh" "$cli" "$lib" "$out/cudss-volume"
     fi
     status=GPU_SMOKE_PASS

@@ -11,6 +11,7 @@ if [[ $py != /* ]]; then py=$PWD/$py; fi
 fail() { echo "$*" >&2; exit 1; }
 
 inventory() {
+    # shellcheck disable=SC2034
     local name=$1 scope=$2 revision=HEAD path rel directory package
     local -a paths=(src)
     local -A packages=()
@@ -108,6 +109,7 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
     [[ -f python/sprezzatura/pyproject.toml ]] || fail "missing python/sprezzatura/pyproject.toml"
     work=$(mktemp -d)
     trap 'rm -rf -- "$work"' EXIT
+    # shellcheck disable=SC2043
     for name in sdk; do
         inventory "$name" installed
         "$py" -I -B "$probes/installed_identity.py" --installed < "$work/request" | check_receipt installed

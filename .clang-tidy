@@ -13,7 +13,7 @@ Checks: >
 
 WarningsAsErrors: '*'
 HeaderFilterRegex: '^(.*/)?(engine|apps)/.*\.(h|hpp)$'
-FormatStyle: none
+FormatStyle: file
 CheckOptions:
   - key: cppcoreguidelines-special-member-functions.AllowSoleDefaultDtor
     value: 'true'

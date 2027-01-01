@@ -1012,11 +1012,44 @@ std::string reconstruct(const ReconstructOptions& o, const RunOptions& run) {
     if (o.audit || run.until == "audit") {
         if (o.spiral) {
             List turns_json;
-            for (std::size_t i = 0; i < eff_levels.size(); ++i) {
-                turns_json.push_back(Json(Object{
-                    {"turn", num(eff_levels[i])},
-                    {"tifxyz", Json((products_dir / format_sheet_dir(i) / "render" / "data" / "tifxyz").string())},
-                }));
+            if (use_extract_sheet) {
+                if (o.level_range) {
+                    const std::int64_t lo_i = (*o.level_range)[0];
+                    const std::int64_t hi_i = (*o.level_range)[1];
+                    const std::uint64_t span = (hi_i >= lo_i)
+                        ? (static_cast<std::uint64_t>(hi_i) - static_cast<std::uint64_t>(lo_i))
+                        : (static_cast<std::uint64_t>(lo_i) - static_cast<std::uint64_t>(hi_i));
+                    for (std::uint64_t k = 0; k <= span; ++k) {
+                        const std::int64_t val = (hi_i >= lo_i)
+                            ? (lo_i + static_cast<std::int64_t>(k))
+                            : (lo_i - static_cast<std::int64_t>(k));
+                        turns_json.push_back(Json(Object{
+                            {"turn", Json(Json::Number{std::to_string(val)})},
+                            {"tifxyz", Json((products_dir / format_sheet_dir(static_cast<std::size_t>(k)) / "tifxyz").string())},
+                        }));
+                    }
+                } else if (!eff_levels.empty()) {
+                    for (std::size_t i = 0; i < eff_levels.size(); ++i) {
+                        const auto turn_i = static_cast<std::int64_t>(std::llround(eff_levels[i]));
+                        turns_json.push_back(Json(Object{
+                            {"turn", Json(Json::Number{std::to_string(turn_i)})},
+                            {"tifxyz", Json((products_dir / format_sheet_dir(i) / "tifxyz").string())},
+                        }));
+                    }
+                } else {
+                    const auto turn_i = static_cast<std::int64_t>(std::llround(*eff_level));
+                    turns_json.push_back(Json(Object{
+                        {"turn", Json(Json::Number{std::to_string(turn_i)})},
+                        {"tifxyz", Json((products_dir / "tifxyz").string())},
+                    }));
+                }
+            } else {
+                for (std::size_t i = 0; i < eff_levels.size(); ++i) {
+                    turns_json.push_back(Json(Object{
+                        {"turn", num(eff_levels[i])},
+                        {"tifxyz", Json((products_dir / format_sheet_dir(i) / "render" / "data" / "tifxyz").string())},
+                    }));
+                }
             }
             List axis_json;
             for (const auto& p : axis) axis_json.push_back(vec3(p));

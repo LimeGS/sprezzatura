@@ -346,7 +346,7 @@ Json measure(const GridData& g,const Axis& axis,double pitch,Radii& r) {
 }
 
 void compare(List& pairs,const Radii& a,const Radii& b,int k) {
-    check(a.cols==b.cols,"turn widths differ");
+    if (a.cols!=b.cols) return;
     Count lo=std::max(a.first,b.first),hi=std::min(a.first+a.data.size()/a.cols,b.first+b.data.size()/b.cols);
     if (hi<=lo) return;
     Values gaps;

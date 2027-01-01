@@ -59,6 +59,8 @@ files. Install LP64 LAPACK for Qual. Install SQLite 3 for AFV.
 
 For the Zarr codecs, install the runtime libraries for Blosc and Zstandard. The shell tests
 use Bash, coreutils, findutils, awk, sed, grep, cmp, flock and mkfifo.
+Running CTest on a full checkout also requires Python 3.
+To build without Python, pass `-DBUILD_TESTING=OFF` to CMake and skip the `ctest` step.
 The standalone archive includes the needed component C++ sources and
 notices. See [packaging](../guides/operations/native-package.md).
 

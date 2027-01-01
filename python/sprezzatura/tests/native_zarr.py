@@ -347,7 +347,9 @@ def check_remote_zarr_session(root: Path) -> None:
                         raise ValueError(f"unexpected download count: {vol.stats}")
                     vol.confirm()
                 if vol._session is not None:
-                    raise ValueError("Volume context manager did not close native handle")
+                    raise ValueError(
+                        "Volume context manager did not close native handle"
+                    )
                 with np.testing.assert_raises_regex(ValueError, "closed"):
                     vol.read((0, 0, 0), (2, 2, 2))
             finally:
@@ -356,9 +358,7 @@ def check_remote_zarr_session(root: Path) -> None:
 
         # Offline cache-only read after server shutdown.
         with Volume(url, level=0, cache=cache, offline=True) as off:
-            np.testing.assert_array_equal(
-                off.read((0, 0, 0), shape), data, strict=True
-            )
+            np.testing.assert_array_equal(off.read((0, 0, 0), shape), data, strict=True)
             if off.stats["chunks_downloaded"] != 0:
                 raise ValueError("offline cache read reported downloads")
             off.confirm()
@@ -369,11 +369,13 @@ def check_remote_zarr_session(root: Path) -> None:
             cached_chunk.write_bytes(bytes(len(original_chunk)))
             with np.testing.assert_raises_regex(ValueError, "^source chunk changed$"):
                 off.confirm()
-            with Volume(url, level=0, cache=cache, offline=True) as fresh:
-                with np.testing.assert_raises_regex(
+            with (
+                Volume(url, level=0, cache=cache, offline=True) as fresh,
+                np.testing.assert_raises_regex(
                     ValueError, "^cached CT object changed$"
-                ):
-                    fresh.read((0, 0, 0), (2, 2, 2))
+                ),
+            ):
+                fresh.read((0, 0, 0), (2, 2, 2))
             cached_chunk.write_bytes(original_chunk)
 
             # Tamper with cached .zarray -> confirm and fresh offline open fail closed.
@@ -426,7 +428,10 @@ def check_remote_zarr_session(root: Path) -> None:
                                         {
                                             "path": "0",
                                             "coordinateTransformations": [
-                                                {"type": "scale", "scale": [4.0, 4.0, 4.0]}
+                                                {
+                                                    "type": "scale",
+                                                    "scale": [4.0, 4.0, 4.0],
+                                                }
                                             ],
                                         }
                                     ],
@@ -456,7 +461,9 @@ def check_remote_zarr_session(root: Path) -> None:
                         "configuration": {"separator": "/"},
                     },
                     "fill_value": 9,
-                    "codecs": [{"name": "bytes", "configuration": {"endian": "little"}}],
+                    "codecs": [
+                        {"name": "bytes", "configuration": {"endian": "little"}}
+                    ],
                 }
             )
         )
@@ -473,12 +480,16 @@ def check_remote_zarr_session(root: Path) -> None:
             try:
                 with Volume(v3_url, level=0, cache=v3_cache, offline=False) as v3_vol:
                     if v3_vol.format != "v3":
-                        raise ValueError(f"expected Zarr v3 format, got {v3_vol.format}")
+                        raise ValueError(
+                            f"expected Zarr v3 format, got {v3_vol.format}"
+                        )
                     np.testing.assert_array_equal(
                         v3_vol.read((0, 0, 0), v3_shape), v3_data, strict=True
                     )
                     if v3_vol.stats["chunks_absent"] != 1:
-                        raise ValueError(f"expected 1 sparse absent chunk: {v3_vol.stats}")
+                        raise ValueError(
+                            f"expected 1 sparse absent chunk: {v3_vol.stats}"
+                        )
                     v3_vol.confirm()
             finally:
                 v3_server.shutdown()

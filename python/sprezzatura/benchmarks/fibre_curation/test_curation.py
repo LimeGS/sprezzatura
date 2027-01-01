@@ -7,13 +7,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-import numpy as np
-
 import audit
 import controls
 import dataset
-from detector import classify, score_window, Scores, UNKNOWN, REVIEW, KEEP
+import numpy as np
 import wsm
+from detector import KEEP, REVIEW, UNKNOWN, Scores, classify, score_window
 
 
 class CurationTests(unittest.TestCase):
@@ -73,7 +72,7 @@ class CurationTests(unittest.TestCase):
             ET.SubElement(tree, "node", id=str(i), x=str(x), y=str(y), z="2")
         for u, v in [(1, 0), (2, 1), (2, 3), (1, 4), (5, 3)]:
             ET.SubElement(tree, "edge", source=str(u), target=str(v))
-        stats = dict(branches=0, zero_links=0, source_um=0.0)
+        stats = {"branches": 0, "zero_links": 0, "source_um": 0.0}
         chains = list(dataset.paths(tree, np.zeros(3), 10, stats))
         self.assertEqual(
             (stats["branches"], stats["zero_links"], len(chains)), (1, 1, 4)
@@ -129,15 +128,15 @@ class CurationTests(unittest.TestCase):
     def test_wrong_provenance_and_grid_centres(self):
         with TemporaryDirectory() as d, patch.object(wsm, "SIDE", 4):
             f = Path(d) / "volume.npz"
-            meta = dict(
-                band=np.ones((4,) * 3),
-                phase=np.indices((4,) * 3)[2].astype("f"),
-                source="ct_only",
-                wsm_sha256=wsm.PIN,
-                ct_sha256="abc",
-                origin=(0, 0, 0),
-                width=8,
-            )
+            meta = {
+                "band": np.ones((4,) * 3),
+                "phase": np.indices((4,) * 3)[2].astype("f"),
+                "source": "ct_only",
+                "wsm_sha256": wsm.PIN,
+                "ct_sha256": "abc",
+                "origin": (0, 0, 0),
+                "width": 8,
+            }
             np.savez(f, **meta)
             b, p = wsm.tile(f, (0, 0, 0), 8, "abc")
             strength, values = wsm.sample_local(
@@ -150,11 +149,11 @@ class CurationTests(unittest.TestCase):
             np.testing.assert_allclose(values, [1, 2.5, np.nan], equal_nan=True)
             self.assertEqual(strength[-1], 0)
             for wrong in (
-                dict(source="wsm_fibres"),
-                dict(ct_sha256="wrong"),
-                dict(origin=(0, 1, 0)),
-                dict(wsm_sha256="wrong"),
-                dict(width=7),
+                {"source": "wsm_fibres"},
+                {"ct_sha256": "wrong"},
+                {"origin": (0, 1, 0)},
+                {"wsm_sha256": "wrong"},
+                {"width": 7},
             ):
                 np.savez(f, **(meta | wrong))
                 with self.assertRaises(ValueError):
@@ -165,16 +164,16 @@ class CurationTests(unittest.TestCase):
         for i in range(3):
             for kind in ("switched", "original"):
                 cases.append(
-                    dict(
-                        cube="test",
-                        first_index=i,
-                        second_index=4,
-                        kind=kind,
-                        tile=int(i == 1 and kind == "original"),
-                        assessed=int(i != 2 or kind == "original"),
-                        alert=int(kind == "switched"),
-                        priority=0,
-                    )
+                    {
+                        "cube": "test",
+                        "first_index": i,
+                        "second_index": 4,
+                        "kind": kind,
+                        "tile": int(i == 1 and kind == "original"),
+                        "assessed": int(i != 2 or kind == "original"),
+                        "alert": int(kind == "switched"),
+                        "priority": 0,
+                    }
                 )
         paired = controls.paired(cases)
         self.assertEqual(
@@ -185,7 +184,7 @@ class CurationTests(unittest.TestCase):
             controls.paired(cases[:-1])
 
     def test_3d_bridge_control(self):
-        z, y, x = np.indices((64,) * 3)
+        _z, y, _x = np.indices((64,) * 3)
         field = (y - 24) / 12
         ct = np.where((y == 24) | (y == 36), 2.0, -1.0)
         path = np.column_stack([np.full(60, 32.0), np.full(60, 24.0), np.arange(60)])

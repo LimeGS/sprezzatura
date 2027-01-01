@@ -87,3 +87,79 @@ jobs:
       - name: Compare the native solver with the rational oracle
         if: steps.plan.outputs.native == 'true'
         run: make verify-pilot PYTHON=python BINARY="$RUNNER_TEMP/fast/sprezzatura-native" -j4
+
+  python-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ubuntu-deps
+        with:
+          python-version: '3.12'
+          apt: 'false'
+      - name: Install pinned Ruff
+        run: python -m pip install ruff==0.17.6
+      - name: Lint and check formatting for root, SDK, and Studio Python
+        run: |
+          ruff check tools tests benchmarks python/sprezzatura deploy/native studio/tools studio/tests/standalone
+          ruff format --check tools tests benchmarks python/sprezzatura deploy/native studio/tools studio/tests/standalone
+          (cd studio && ruff check . && ruff format --check .)
+
+  studio-web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: studio/apps/web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ubuntu-deps
+        with:
+          apt: 'false'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Install locked frontend and run format, typecheck, unit tests, and build
+        run: |
+          npm ci --no-audit --no-fund
+          npm run format:check
+          npm run typecheck
+          npm run test:unit
+          npm run build
+
+  studio-backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ubuntu-deps
+        with:
+          python-version: '3.12'
+      - name: Build native engine target for Studio tests
+        run: |
+          cmake -S . -B "$RUNNER_TEMP/studio-engine" -DCMAKE_BUILD_TYPE=Release -DWF_WORKFLOW=ON -DWF_CT=ON
+          cmake --build "$RUNNER_TEMP/studio-engine" --target sprezzatura wf_solver --parallel 4
+      - name: Install locked Studio Python environment
+        run: |
+          python -m pip install uv==0.13.13
+          (cd studio && uv sync --frozen --extra test --extra dev)
+      - name: Check Studio client, environment docs, and pytest suite
+        env:
+          PYTHONPYCACHEPREFIX: ''
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          make -C studio client-check env-docs-check
+          (cd studio && STUDIO_TEST_ENGINE="$RUNNER_TEMP/studio-engine/sprezzatura" PYTHONPATH= .venv/bin/python -m pytest -q --tb=short)

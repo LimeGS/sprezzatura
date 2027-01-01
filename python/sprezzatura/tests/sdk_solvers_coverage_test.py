@@ -51,6 +51,7 @@ from sprezzatura import (
 from sprezzatura._volume import Volume
 from sprezzatura.restrict import StencilConstraints
 
+
 def _find_artifact(env_name: str, filename: str) -> Path:
     configured = os.environ.get(env_name)
     if configured:
@@ -79,7 +80,9 @@ class _SimpleCSR:
 
 
 class _SimpleConstraints:
-    def __init__(self, shape, indptr, indices, data, weights, targets, groups, *, gauge=False):
+    def __init__(
+        self, shape, indptr, indices, data, weights, targets, groups, *, gauge=False
+    ):
         self.matrix = _SimpleCSR(shape, indptr, indices, data)
         self.weights = np.asarray(weights, dtype=np.float64)
         self.targets = np.asarray(targets, dtype=np.float64)
@@ -279,7 +282,13 @@ class ProblemAndSolverTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             FieldProblem((2, 2, 2), (1, 0, 1), g8, w8, ((0, 0.0),))
         with self.assertRaises(ValueError):
-            FieldProblem((2, 2, 2), (1, 1, 1), tuple((0.0, 0.0) for _ in range(8)), w8, ((0, 0.0),))  # type: ignore[arg-type]
+            FieldProblem(
+                (2, 2, 2),
+                (1, 1, 1),
+                tuple((0.0, 0.0) for _ in range(8)),
+                w8,
+                ((0, 0.0),),
+            )  # type: ignore[arg-type]
         with self.assertRaises(ValueError):
             FieldProblem((2, 2, 2), (1, 1, 1), g8, (0.0,) + w8[1:], ((0, 0.0),))
         with self.assertRaises(ValueError):
@@ -287,9 +296,13 @@ class ProblemAndSolverTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             FieldProblem((2, 2, 2), (1, 1, 1), g8, w8, ((0, 0.0), (0, 1.0)))
         with self.assertRaises(ValueError):
-            FieldProblem((2, 2, 2), (1, 1, 1), g8, w8, ((0, 0.0),), pairs=((0, 0, 1.0),))
+            FieldProblem(
+                (2, 2, 2), (1, 1, 1), g8, w8, ((0, 0.0),), pairs=((0, 0, 1.0),)
+            )
         with self.assertRaises(ValueError):
-            FieldProblem((2, 2, 2), (1, 1, 1), g8, w8, ((0, 0.0),), pairs=((0, 1, 0.0),))
+            FieldProblem(
+                (2, 2, 2), (1, 1, 1), g8, w8, ((0, 0.0),), pairs=((0, 1, 0.0),)
+            )
 
         # Exceed prepared row limit in both from_observations and __post_init__
         with (
@@ -297,13 +310,20 @@ class ProblemAndSolverTests(unittest.TestCase):
             self.assertRaises(ValueError),
         ):
             FieldProblem.from_observations(
-                g8, w8, shape_zyx=(2, 2, 2), spacing_xyz_um=(1, 1, 1), anchors=[(0, 0.0)], pairs=[(0, 1, 1.0)]
+                g8,
+                w8,
+                shape_zyx=(2, 2, 2),
+                spacing_xyz_um=(1, 1, 1),
+                anchors=[(0, 0.0)],
+                pairs=[(0, 1, 1.0)],
             )
         with (
             patch.object(problem, "_grid_budget", return_value=(12, 0)),
             self.assertRaises(ValueError),
         ):
-            FieldProblem((2, 2, 2), (1, 1, 1), g8, w8, ((0, 0.0),), pairs=((0, 1, 1.0),))
+            FieldProblem(
+                (2, 2, 2), (1, 1, 1), g8, w8, ((0, 0.0),), pairs=((0, 1, 1.0),)
+            )
 
         # edge_rows unrepresentable target: mean != 0 and mean * spacing == 0
         with self.assertRaises(ValueError):
@@ -323,7 +343,9 @@ class ProblemAndSolverTests(unittest.TestCase):
         grads = tuple(
             (
                 big if i in (0, 1) else (i % 7) * 0.125 - 0.375,
-                -1.0 if i == 2 else (1.0 if i == 2 + shape[2] else ((i // 7) % 5) * 0.25),
+                -1.0
+                if i == 2
+                else (1.0 if i == 2 + shape[2] else ((i // 7) % 5) * 0.25),
                 ((i // 35) % 3) * 0.5 - 0.25,
             )
             for i in range(n)
@@ -517,7 +539,9 @@ class GridAndConsensusTests(unittest.TestCase):
         shape = (2, 2, 3)
         n = math.prod(shape)
         weights = [1.0 + 0.1 * i for i in range(n)]
-        op = grid.GridOperator(shape, weights, pairs=[(0, n - 1)], pair_weight=0.5, library=SOLVER_LIB)
+        op = grid.GridOperator(
+            shape, weights, pairs=[(0, n - 1)], pair_weight=0.5, library=SOLVER_LIB
+        )
         ew = op.edge_weights
         self.assertEqual(len(ew), op._edges)
         f = [float(i) for i in range(n)]
@@ -564,7 +588,9 @@ class GridAndConsensusTests(unittest.TestCase):
         # PhysicalGrid with and without support
         support = [True] * n
         support[0] = False
-        pg = grid.PhysicalGrid(shape, (0.0, 0.0, 0.0), (1.0, 1.0, 1.0), library=SOLVER_LIB)
+        pg = grid.PhysicalGrid(
+            shape, (0.0, 0.0, 0.0), (1.0, 1.0, 1.0), library=SOLVER_LIB
+        )
         st = pg.point_stencil((0.5, 0.5, 0.5))
         self.assertIsNotNone(st)
         self.assertEqual(len(st), 8)
@@ -589,9 +615,13 @@ class GridAndConsensusTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             grid.PhysicalGrid(shape, (math.nan, 0, 0), (1, 1, 1), library=SOLVER_LIB)
         with self.assertRaises(ValueError):
-            grid.PhysicalGrid(shape, (0, 0, 0), (1, 1, 1), support=[True], library=SOLVER_LIB)
+            grid.PhysicalGrid(
+                shape, (0, 0, 0), (1, 1, 1), support=[True], library=SOLVER_LIB
+            )
         with self.assertRaises(ValueError):
-            grid.PhysicalGrid(shape, (0, 0, 0), (1, 1, 1), support=[1] * n, library=SOLVER_LIB)  # type: ignore[list-item]
+            grid.PhysicalGrid(
+                shape, (0, 0, 0), (1, 1, 1), support=[1] * n, library=SOLVER_LIB
+            )  # type: ignore[list-item]
 
     @unittest.skipUnless(SOLVER_LIB.is_file(), "libwf_solver.so not built")
     def test_consensus_operator_all_methods_and_errors(self) -> None:
@@ -641,19 +671,41 @@ class GridAndConsensusTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             consensus._integer(-1)
         with self.assertRaises(ValueError):
-            consensus.ConsensusOperator(4, [0, 2], indices, data, weights, targets, groups, library=SOLVER_LIB)
+            consensus.ConsensusOperator(
+                4, [0, 2], indices, data, weights, targets, groups, library=SOLVER_LIB
+            )
         with self.assertRaises(ValueError):
-            consensus.ConsensusOperator(4, indptr, indices, data, weights, targets, [0], library=SOLVER_LIB)
+            consensus.ConsensusOperator(
+                4, indptr, indices, data, weights, targets, [0], library=SOLVER_LIB
+            )
         bad_cs = SimpleNamespace(
             matrix=SimpleNamespace(format="csc", shape=(3, 4)), weights=weights
         )
         with self.assertRaises(ValueError):
             consensus.ConsensusOperator.from_constraints(bad_cs, library=SOLVER_LIB)
         with self.assertRaises(EngineError):
-            consensus.ConsensusOperator(4, indptr, indices, data, weights, targets, groups, library=ROOT / "bad.so")
+            consensus.ConsensusOperator(
+                4,
+                indptr,
+                indices,
+                data,
+                weights,
+                targets,
+                groups,
+                library=ROOT / "bad.so",
+            )
         # Native creation failure (negative weight)
         with self.assertRaises(EngineError):
-            consensus.ConsensusOperator(4, indptr, indices, data, [-1.0, 1.0, 1.0], targets, groups, library=SOLVER_LIB)
+            consensus.ConsensusOperator(
+                4,
+                indptr,
+                indices,
+                data,
+                [-1.0, 1.0, 1.0],
+                targets,
+                groups,
+                library=SOLVER_LIB,
+            )
         # Native eval failure (wrong field length)
         with self.assertRaises(EngineError):
             op.apply([1.0])
@@ -778,14 +830,23 @@ class BlocksPlanGlobalCheckpointTests(unittest.TestCase):
 
         # advance()
         prog = blocks.advance(
-            {"sweep": 1, "next_block": 0, "nonconverged_solves": 0, "sweep_max_update": 0.0},
+            {
+                "sweep": 1,
+                "next_block": 0,
+                "nonconverged_solves": 0,
+                "sweep_max_update": 0.0,
+            },
             sweep=1,
             block=0,
             blocks=2,
             first_exact=1,
             anchors_checked=True,
             stats={"damped": 0, "minimum": 1.0},
-            solved={"solver": {"converged": False, "reason": "maxiter"}, "change": 0.5, "step": 0.5},
+            solved={
+                "solver": {"converged": False, "reason": "maxiter"},
+                "change": 0.5,
+                "step": 0.5,
+            },
             policy="continue",
         )
         self.assertEqual(prog.next_block, 1)
@@ -813,7 +874,14 @@ class BlocksPlanGlobalCheckpointTests(unittest.TestCase):
             stop=lambda: False,
             policy=lambda: (pol_calls.append(1), False)[1],
             begin=lambda s, i: True,
-            prepare=lambda s, i, st, reads: (reads.append(np.array([0], np.int64)) if reads is not None and i == 1 else None) or True,
+            prepare=lambda s, i, st, reads: (
+                (
+                    reads.append(np.array([0], np.int64))
+                    if reads is not None and i == 1
+                    else None
+                )
+                or True
+            ),
             refresh=lambda i: None,
             submit=lambda i: None,
             collect=lambda i: None,
@@ -881,10 +949,19 @@ class BlocksPlanGlobalCheckpointTests(unittest.TestCase):
             p.coupled(bad_stencil)
         with self.assertRaises(ValueError):
             p.run(
-                1, 1, 0, 1, 300,
-                stop=lambda: False, policy=None, begin=lambda s, i: True,
-                prepare=lambda s, i, st, r: True, refresh=lambda i: None,
-                submit=lambda i: None, collect=lambda i: None, commit=lambda s, i: None,
+                1,
+                1,
+                0,
+                1,
+                300,
+                stop=lambda: False,
+                policy=None,
+                begin=lambda s, i: True,
+                prepare=lambda s, i, st, r: True,
+                refresh=lambda i: None,
+                submit=lambda i: None,
+                collect=lambda i: None,
+                commit=lambda s, i: None,
             )
         # Missing symbol in _bind
         plan._bind.cache_clear()
@@ -904,10 +981,17 @@ class BlocksPlanGlobalCheckpointTests(unittest.TestCase):
         observed = np.ones(shape, bool)
 
         def read_arr(arr):
-            return lambda lo, hi: arr[tuple(slice(a, b) for a, b in zip(lo, hi, strict=True))]
+            return lambda lo, hi: arr[
+                tuple(slice(a, b) for a, b in zip(lo, hi, strict=True))
+            ]
 
         def obs(lo, hi):
-            return (read_arr(target)(lo, hi), read_arr(weights)(lo, hi), read_arr(observed)(lo, hi), {"a": "0" * 64})
+            return (
+                read_arr(target)(lo, hi),
+                read_arr(weights)(lo, hi),
+                read_arr(observed)(lo, hi),
+                {"a": "0" * 64},
+            )
 
         def anchors(lo, hi):
             out = np.full(tuple(hi - lo), np.nan)
@@ -918,7 +1002,17 @@ class BlocksPlanGlobalCheckpointTests(unittest.TestCase):
         rows = StencilConstraints([[0, 5]], [[1, -1]], shape, targets=[-5.0])
         regions: list = []
         res = global_residual.verify(
-            shape, 3, np.ones(3), read_arr(phi), obs, anchors, rows.restrict, 1e-6, None, 0.25, regions
+            shape,
+            3,
+            np.ones(3),
+            read_arr(phi),
+            obs,
+            anchors,
+            rows.restrict,
+            1e-6,
+            None,
+            0.25,
+            regions,
         )
         self.assertEqual(res["status"], "VERIFIED")
         self.assertTrue(regions)
@@ -936,14 +1030,34 @@ class BlocksPlanGlobalCheckpointTests(unittest.TestCase):
 
         bad_regions = _BadList()
         res2 = global_residual.verify(
-            shape, 3, np.ones(3), read_arr(phi), obs, anchors, _NativeProv(), 1e-6, None, None, bad_regions
+            shape,
+            3,
+            np.ones(3),
+            read_arr(phi),
+            obs,
+            anchors,
+            _NativeProv(),
+            1e-6,
+            None,
+            None,
+            bad_regions,
         )
         self.assertEqual(res2["status"], "VERIFIED")
         self.assertEqual(len(bad_regions), 0)
 
         # Early stop
         paused = global_residual.verify(
-            shape, 3, np.ones(3), read_arr(phi), obs, anchors, None, 1e-6, lambda: True, None, None
+            shape,
+            3,
+            np.ones(3),
+            read_arr(phi),
+            obs,
+            anchors,
+            None,
+            1e-6,
+            lambda: True,
+            None,
+            None,
         )
         self.assertEqual(paused["status"], "PAUSED")
 
@@ -977,18 +1091,42 @@ class BlocksPlanGlobalCheckpointTests(unittest.TestCase):
                 (_FakeTensor(target, "torch.float64"), weights, observed, {}), shape
             )
         with self.assertRaises(ValueError):
-            global_residual._observations((target, np.zeros_like(weights), observed, {}), shape)
+            global_residual._observations(
+                (target, np.zeros_like(weights), observed, {}), shape
+            )
         with self.assertRaises(ValueError):
-            global_residual._observations((target, weights, observed, {"k": "not-sha"}), shape)
+            global_residual._observations(
+                (target, weights, observed, {"k": "not-sha"}), shape
+            )
         with self.assertRaises(ValueError):
             global_residual.verify(
-                (1, 2, 2), 2, np.ones(3), read_arr(phi), obs, anchors, None, 1e-6, None, None, None
+                (1, 2, 2),
+                2,
+                np.ones(3),
+                read_arr(phi),
+                obs,
+                anchors,
+                None,
+                1e-6,
+                None,
+                None,
+                None,
             )
         bad_phi = phi.copy()
         bad_phi[0, 0, 0] = np.nan
         with self.assertRaises(ValueError):
             global_residual.verify(
-                shape, 3, np.ones(3), read_arr(bad_phi), obs, anchors, None, 1e-6, None, None, None
+                shape,
+                3,
+                np.ones(3),
+                read_arr(bad_phi),
+                obs,
+                anchors,
+                None,
+                1e-6,
+                None,
+                None,
+                None,
             )
 
     @unittest.skipUnless(SOLVER_LIB.is_file(), "libwf_solver.so not built")
@@ -1207,7 +1345,9 @@ class VolumeAndSamplingTests(unittest.TestCase):
             cache_dir = Path(tmp) / "remote_cache"
             with patch("sprezzatura._volume.urlopen", side_effect=fake_urlopen):
                 rvol = Volume("s3://test-bucket/vol.zarr", 0, cache_dir, False)
-                self.assertTrue(rvol.source.startswith("https://test-bucket.s3.amazonaws.com"))
+                self.assertTrue(
+                    rvol.source.startswith("https://test-bucket.s3.amazonaws.com")
+                )
                 rcrop = rvol.read([0, 0, 0], [2, 2, 2])
                 self.assertEqual(rcrop.shape, (2, 2, 2))
                 rvol.confirm()
@@ -1249,7 +1389,9 @@ class VolumeAndSamplingTests(unittest.TestCase):
                         "multiscales": [
                             {
                                 "axes": [{"name": "x", "unit": "m"}],
-                                "datasets": [{"path": "0", "coordinateTransformations": []}],
+                                "datasets": [
+                                    {"path": "0", "coordinateTransformations": []}
+                                ],
                             }
                         ]
                     }
@@ -1297,7 +1439,9 @@ class VolumeAndSamplingTests(unittest.TestCase):
                                 "datasets": [
                                     {
                                         "path": "0",
-                                        "coordinateTransformations": [{"type": "identity"}],
+                                        "coordinateTransformations": [
+                                            {"type": "identity"}
+                                        ],
                                     }
                                 ],
                             }
@@ -1357,7 +1501,14 @@ class VolumeAndSamplingTests(unittest.TestCase):
             )
             (bad / "0").mkdir()
             (bad / "0" / ".zarray").write_text(
-                json.dumps({"zarr_format": 3, "shape": [2, 2, 2], "chunks": [2, 2, 2], "dtype": "<f4"})
+                json.dumps(
+                    {
+                        "zarr_format": 3,
+                        "shape": [2, 2, 2],
+                        "chunks": [2, 2, 2],
+                        "dtype": "<f4",
+                    }
+                )
             )
             with self.assertRaises(ValueError):
                 Volume(str(bad), 0, cache2, False)
@@ -1488,8 +1639,14 @@ class VolumeAndSamplingTests(unittest.TestCase):
 
             with patch.object(ct, "CDLL", side_effect=_cdll_dispatch):
                 st, mk, rec = sampling.sample_ct_stack(
-                    ct_vol, {**meta, "support": sup_vol}, pts, nrms, offsets,
-                    frame="scroll-1", voxel_um=2.0, library=fake_lib_path,
+                    ct_vol,
+                    {**meta, "support": sup_vol},
+                    pts,
+                    nrms,
+                    offsets,
+                    frame="scroll-1",
+                    voxel_um=2.0,
+                    library=fake_lib_path,
                 )
                 self.assertEqual(st.shape, (2, 2, 2))
                 self.assertTrue(mk.all())
@@ -1497,8 +1654,14 @@ class VolumeAndSamplingTests(unittest.TestCase):
 
                 fake_ct.cover_all = False
                 _, _, rec_no = sampling.sample_ct_stack(
-                    ct_vol, meta, pts, nrms, offsets,
-                    frame="scroll-1", voxel_um=2.0, library=fake_lib_path,
+                    ct_vol,
+                    meta,
+                    pts,
+                    nrms,
+                    offsets,
+                    frame="scroll-1",
+                    voxel_um=2.0,
+                    library=fake_lib_path,
                 )
                 self.assertEqual(rec_no["status"], "NO_COVERAGE")
                 fake_ct.cover_all = True
@@ -1509,8 +1672,15 @@ class VolumeAndSamplingTests(unittest.TestCase):
                 np.save(ct_path, ct_vol)
                 np.save(sup_path, sup_vol)
                 st2, _, _ = sampling.sample_npy(
-                    ct_path, meta, pts, nrms, offsets,
-                    frame="scroll-1", voxel_um=2.0, library=fake_lib_path, support=sup_path,
+                    ct_path,
+                    meta,
+                    pts,
+                    nrms,
+                    offsets,
+                    frame="scroll-1",
+                    voxel_um=2.0,
+                    library=fake_lib_path,
+                    support=sup_path,
                 )
                 self.assertEqual(st2.shape, (2, 2, 2))
 
@@ -1523,38 +1693,80 @@ class VolumeAndSamplingTests(unittest.TestCase):
                 # Validation errors in sample_ct_stack & _request
                 with self.assertRaises(ValueError):
                     sampling.sample_ct_stack(
-                        np.zeros((4, 4), np.float32), meta, pts, nrms, offsets,
-                        frame="scroll-1", voxel_um=2.0, library=fake_lib_path,
+                        np.zeros((4, 4), np.float32),
+                        meta,
+                        pts,
+                        nrms,
+                        offsets,
+                        frame="scroll-1",
+                        voxel_um=2.0,
+                        library=fake_lib_path,
                     )
                 with self.assertRaises(ValueError):
                     sampling.sample_ct_stack(
-                        ct_vol, {**meta, "support": np.ones((2, 2, 2), bool)}, pts, nrms, offsets,
-                        frame="scroll-1", voxel_um=2.0, library=fake_lib_path,
+                        ct_vol,
+                        {**meta, "support": np.ones((2, 2, 2), bool)},
+                        pts,
+                        nrms,
+                        offsets,
+                        frame="scroll-1",
+                        voxel_um=2.0,
+                        library=fake_lib_path,
                     )
                 with self.assertRaises(ValueError):
                     sampling.sample_ct_stack(
-                        ct_vol, {**meta, "shape_zyx": [2, 2, 2]}, pts, nrms, offsets,
-                        frame="scroll-1", voxel_um=2.0, library=fake_lib_path,
+                        ct_vol,
+                        {**meta, "shape_zyx": [2, 2, 2]},
+                        pts,
+                        nrms,
+                        offsets,
+                        frame="scroll-1",
+                        voxel_um=2.0,
+                        library=fake_lib_path,
                     )
                 with self.assertRaises(ValueError):
                     sampling.sample_ct_stack(
-                        ct_vol, meta, pts, nrms, offsets,
-                        frame="wrong", voxel_um=2.0, library=fake_lib_path,
+                        ct_vol,
+                        meta,
+                        pts,
+                        nrms,
+                        offsets,
+                        frame="wrong",
+                        voxel_um=2.0,
+                        library=fake_lib_path,
                     )
                 with self.assertRaises(ValueError):
                     sampling.sample_ct_stack(
-                        ct_vol, meta, pts, nrms, offsets,
-                        frame="scroll-1", voxel_um=9.0, library=fake_lib_path,
+                        ct_vol,
+                        meta,
+                        pts,
+                        nrms,
+                        offsets,
+                        frame="scroll-1",
+                        voxel_um=9.0,
+                        library=fake_lib_path,
                     )
                 with self.assertRaises(ValueError):
                     sampling.sample_ct_stack(
-                        ct_vol, {**meta, "spacing_xyz": [0.0, 1.0, 1.0]}, pts, nrms, offsets,
-                        frame="scroll-1", voxel_um=2.0, library=fake_lib_path,
+                        ct_vol,
+                        {**meta, "spacing_xyz": [0.0, 1.0, 1.0]},
+                        pts,
+                        nrms,
+                        offsets,
+                        frame="scroll-1",
+                        voxel_um=2.0,
+                        library=fake_lib_path,
                     )
                 with self.assertRaises(ValueError):
                     sampling.sample_ct_stack(
-                        ct_vol, meta, pts, nrms, [],
-                        frame="scroll-1", voxel_um=2.0, library=fake_lib_path,
+                        ct_vol,
+                        meta,
+                        pts,
+                        nrms,
+                        [],
+                        frame="scroll-1",
+                        voxel_um=2.0,
+                        library=fake_lib_path,
                     )
                 with self.assertRaises(ValueError):
                     sampling._vector([1.0, 2.0])
@@ -1562,26 +1774,48 @@ class VolumeAndSamplingTests(unittest.TestCase):
                 fake_ct.dense_rc = 1
                 with self.assertRaises(ValueError):
                     sampling.sample_ct_stack(
-                        ct_vol, meta, pts, nrms, offsets,
-                        frame="scroll-1", voxel_um=2.0, library=fake_lib_path,
+                        ct_vol,
+                        meta,
+                        pts,
+                        nrms,
+                        offsets,
+                        frame="scroll-1",
+                        voxel_um=2.0,
+                        library=fake_lib_path,
                     )
                 fake_ct.dense_rc = 0
 
                 # sample_zarr with native_crops=True and native_crops=False (including singleton crop pad)
-                zroot = _write_local_zarr(t / "z.zarr", ct_vol, chunks=(2, 2, 2), scale=[2.0, 2.0, 2.0])
+                zroot = _write_local_zarr(
+                    t / "z.zarr", ct_vol, chunks=(2, 2, 2), scale=[2.0, 2.0, 2.0]
+                )
                 _, mk_z1, rec_z1 = sampling.sample_zarr(
-                    zroot, meta, pts, nrms, [0.0],
-                    frame="scroll-1", voxel_um=2.0, library=fake_lib_path,
-                    cache=t / "zcache", native_crops=True,
+                    zroot,
+                    meta,
+                    pts,
+                    nrms,
+                    [0.0],
+                    frame="scroll-1",
+                    voxel_um=2.0,
+                    library=fake_lib_path,
+                    cache=t / "zcache",
+                    native_crops=True,
                 )
                 self.assertIn("zarr", rec_z1)
                 self.assertTrue(mk_z1.all())
 
                 # native_crops=False exercises _sample_blocks including exact integer singleton axis pad!
                 st_z2, mk_z2, _ = sampling.sample_zarr(
-                    zroot, meta, pts, nrms, [0.0, 100.0],
-                    frame="scroll-1", voxel_um=2.0, library=fake_lib_path,
-                    cache=t / "zcache", native_crops=False,
+                    zroot,
+                    meta,
+                    pts,
+                    nrms,
+                    [0.0, 100.0],
+                    frame="scroll-1",
+                    voxel_um=2.0,
+                    library=fake_lib_path,
+                    cache=t / "zcache",
+                    native_crops=False,
                 )
                 self.assertEqual(st_z2.shape, (2, 2, 2))
                 self.assertTrue(mk_z2[0].any())
@@ -1591,52 +1825,103 @@ class VolumeAndSamplingTests(unittest.TestCase):
                 fake_ct.crop_rc = 3
                 with self.assertRaises(MemoryError):
                     sampling.sample_zarr(
-                        zroot, meta, pts, nrms, [0.0],
-                        frame="scroll-1", voxel_um=2.0, library=fake_lib_path,
-                        cache=t / "zcache", native_crops=True,
+                        zroot,
+                        meta,
+                        pts,
+                        nrms,
+                        [0.0],
+                        frame="scroll-1",
+                        voxel_um=2.0,
+                        library=fake_lib_path,
+                        cache=t / "zcache",
+                        native_crops=True,
                     )
                 fake_ct.crop_rc = 1
                 with self.assertRaises(ValueError):
                     sampling.sample_zarr(
-                        zroot, meta, pts, nrms, [0.0],
-                        frame="scroll-1", voxel_um=2.0, library=fake_lib_path,
-                        cache=t / "zcache", native_crops=True,
+                        zroot,
+                        meta,
+                        pts,
+                        nrms,
+                        [0.0],
+                        frame="scroll-1",
+                        voxel_um=2.0,
+                        library=fake_lib_path,
+                        cache=t / "zcache",
+                        native_crops=True,
                     )
                 fake_ct.crop_rc = 0
 
                 # sample_zarr validation errors
                 with self.assertRaises(ValueError):
                     sampling.sample_zarr(
-                        "ftp://bad/url", meta, pts, nrms, [0.0],
-                        frame="scroll-1", voxel_um=2.0, library=fake_lib_path, cache=t / "zcache",
+                        "ftp://bad/url",
+                        meta,
+                        pts,
+                        nrms,
+                        [0.0],
+                        frame="scroll-1",
+                        voxel_um=2.0,
+                        library=fake_lib_path,
+                        cache=t / "zcache",
                     )
                 with self.assertRaises(ValueError):
                     sampling.sample_zarr(
-                        zroot, {**meta, "support": sup_vol}, pts, nrms, [0.0],
-                        frame="scroll-1", voxel_um=2.0, library=fake_lib_path, cache=t / "zcache",
+                        zroot,
+                        {**meta, "support": sup_vol},
+                        pts,
+                        nrms,
+                        [0.0],
+                        frame="scroll-1",
+                        voxel_um=2.0,
+                        library=fake_lib_path,
+                        cache=t / "zcache",
                     )
                 with self.assertRaises(ValueError):
                     sampling.sample_zarr(
-                        zroot, {**meta, "origin_xyz": [9.0, 0.0, 0.0]}, pts, nrms, [0.0],
-                        frame="scroll-1", voxel_um=2.0, library=fake_lib_path, cache=t / "zcache",
+                        zroot,
+                        {**meta, "origin_xyz": [9.0, 0.0, 0.0]},
+                        pts,
+                        nrms,
+                        [0.0],
+                        frame="scroll-1",
+                        voxel_um=2.0,
+                        library=fake_lib_path,
+                        cache=t / "zcache",
                     )
                 # Invalid normals in _sample_blocks
                 bad_nrms = nrms * 5.0
                 with self.assertRaisesRegex(ValueError, "invalid covered normals"):
                     sampling.sample_zarr(
-                        zroot, meta, pts, bad_nrms, [0.0],
-                        frame="scroll-1", voxel_um=2.0, library=fake_lib_path,
-                        cache=t / "zcache", native_crops=False,
+                        zroot,
+                        meta,
+                        pts,
+                        bad_nrms,
+                        [0.0],
+                        frame="scroll-1",
+                        voxel_um=2.0,
+                        library=fake_lib_path,
+                        cache=t / "zcache",
+                        native_crops=False,
                     )
                 # Reader exception inside _sample_native_blocks callback restored cleanly
                 with (
-                    patch.object(Volume, "read", side_effect=RuntimeError("reader boom")),
+                    patch.object(
+                        Volume, "read", side_effect=RuntimeError("reader boom")
+                    ),
                     self.assertRaisesRegex(RuntimeError, "reader boom"),
                 ):
                     sampling.sample_zarr(
-                        zroot, meta, pts, nrms, [0.0],
-                        frame="scroll-1", voxel_um=2.0, library=fake_lib_path,
-                        cache=t / "zcache", native_crops=True,
+                        zroot,
+                        meta,
+                        pts,
+                        nrms,
+                        [0.0],
+                        frame="scroll-1",
+                        voxel_um=2.0,
+                        library=fake_lib_path,
+                        cache=t / "zcache",
+                        native_crops=True,
                     )
 
                 # read_grid valid & error cases
@@ -1659,12 +1944,22 @@ class VolumeAndSamplingTests(unittest.TestCase):
                     sampling.read_grid(bad_dup)
 
                 bad_valid = t / "bad_valid.npz"
-                np.savez(bad_valid, points_xyz=pts, normals_xyz=nrms, valid=np.zeros((2, 2), bool))
+                np.savez(
+                    bad_valid,
+                    points_xyz=pts,
+                    normals_xyz=nrms,
+                    valid=np.zeros((2, 2), bool),
+                )
                 with self.assertRaisesRegex(ValueError, "validity differs"):
                     sampling.read_grid(bad_valid)
 
                 bad_shape = t / "bad_shape.npz"
-                np.savez(bad_shape, points_xyz=pts, normals_xyz=np.zeros((1, 2, 3)), valid=valid_mask)
+                np.savez(
+                    bad_shape,
+                    points_xyz=pts,
+                    normals_xyz=np.zeros((1, 2, 3)),
+                    valid=valid_mask,
+                )
                 with self.assertRaisesRegex(ValueError, "same shape"):
                     sampling.read_grid(bad_shape)
 
@@ -1674,15 +1969,25 @@ class VolumeAndSamplingTests(unittest.TestCase):
                 out_ct = t / "out_ct"
                 sampling.main(
                     [
-                        "--library", str(fake_lib_path),
-                        "--ct-metadata", str(meta_path),
-                        "--grid", str(grid_path),
-                        "--output", str(out_ct),
-                        "--ct", str(ct_path),
-                        "--ct-support", str(sup_path),
-                        "--frame", "scroll-1",
-                        "--voxel-um", "2.0",
-                        "--depth-offsets", "0.0", "0.5",
+                        "--library",
+                        str(fake_lib_path),
+                        "--ct-metadata",
+                        str(meta_path),
+                        "--grid",
+                        str(grid_path),
+                        "--output",
+                        str(out_ct),
+                        "--ct",
+                        str(ct_path),
+                        "--ct-support",
+                        str(sup_path),
+                        "--frame",
+                        "scroll-1",
+                        "--voxel-um",
+                        "2.0",
+                        "--depth-offsets",
+                        "0.0",
+                        "0.5",
                     ]
                 )
                 self.assertTrue((out_ct / "ct_stack.npz").is_file())
@@ -1691,15 +1996,24 @@ class VolumeAndSamplingTests(unittest.TestCase):
                 out_z = t / "out_z"
                 sampling.main(
                     [
-                        "--library", str(fake_lib_path),
-                        "--ct-metadata", str(meta_path),
-                        "--grid", str(grid_path),
-                        "--output", str(out_z),
-                        "--zarr", str(zroot),
-                        "--cache", str(t / "zcache2"),
-                        "--frame", "scroll-1",
-                        "--voxel-um", "2.0",
-                        "--depth-offsets", "0.0",
+                        "--library",
+                        str(fake_lib_path),
+                        "--ct-metadata",
+                        str(meta_path),
+                        "--grid",
+                        str(grid_path),
+                        "--output",
+                        str(out_z),
+                        "--zarr",
+                        str(zroot),
+                        "--cache",
+                        str(t / "zcache2"),
+                        "--frame",
+                        "scroll-1",
+                        "--voxel-um",
+                        "2.0",
+                        "--depth-offsets",
+                        "0.0",
                     ]
                 )
                 self.assertEqual(
@@ -1713,42 +2027,66 @@ class VolumeAndSamplingTests(unittest.TestCase):
                 with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                     sampling.main(
                         [
-                            "--library", str(fake_lib_path),
-                            "--ct-metadata", str(meta_path),
-                            "--grid", str(grid_path),
-                            "--output", str(t / "bad1"),
-                            "--zarr", str(zroot),
-                            "--frame", "scroll-1",
-                            "--voxel-um", "2.0",
-                            "--depth-offsets", "0.0",
+                            "--library",
+                            str(fake_lib_path),
+                            "--ct-metadata",
+                            str(meta_path),
+                            "--grid",
+                            str(grid_path),
+                            "--output",
+                            str(t / "bad1"),
+                            "--zarr",
+                            str(zroot),
+                            "--frame",
+                            "scroll-1",
+                            "--voxel-um",
+                            "2.0",
+                            "--depth-offsets",
+                            "0.0",
                         ]
                     )
                 with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                     sampling.main(
                         [
-                            "--library", str(fake_lib_path),
-                            "--ct-metadata", str(meta_path),
-                            "--grid", str(grid_path),
-                            "--output", str(t / "bad2"),
-                            "--ct", str(ct_path),
+                            "--library",
+                            str(fake_lib_path),
+                            "--ct-metadata",
+                            str(meta_path),
+                            "--grid",
+                            str(grid_path),
+                            "--output",
+                            str(t / "bad2"),
+                            "--ct",
+                            str(ct_path),
                             "--offline",
-                            "--frame", "scroll-1",
-                            "--voxel-um", "2.0",
-                            "--depth-offsets", "0.0",
+                            "--frame",
+                            "scroll-1",
+                            "--voxel-um",
+                            "2.0",
+                            "--depth-offsets",
+                            "0.0",
                         ]
                     )
                 fake_ct.cover_all = False
                 with self.assertRaisesRegex(ValueError, "no covered samples"):
                     sampling.main(
                         [
-                            "--library", str(fake_lib_path),
-                            "--ct-metadata", str(meta_path),
-                            "--grid", str(grid_path),
-                            "--output", str(t / "bad3"),
-                            "--ct", str(ct_path),
-                            "--frame", "scroll-1",
-                            "--voxel-um", "2.0",
-                            "--depth-offsets", "0.0",
+                            "--library",
+                            str(fake_lib_path),
+                            "--ct-metadata",
+                            str(meta_path),
+                            "--grid",
+                            str(grid_path),
+                            "--output",
+                            str(t / "bad3"),
+                            "--ct",
+                            str(ct_path),
+                            "--frame",
+                            "scroll-1",
+                            "--voxel-um",
+                            "2.0",
+                            "--depth-offsets",
+                            "0.0",
                         ]
                     )
 
@@ -1809,7 +2147,9 @@ class FieldCoverageTests(unittest.TestCase):
             rtol=1e-10,
             maxiter=200,
         )
-        self.assertEqual(info_cert["convergence_criterion"], "residual_and_field_error_bound")
+        self.assertEqual(
+            info_cert["convergence_criterion"], "residual_and_field_error_bound"
+        )
         self.assertIn("field_error_bound", info_cert)
 
         _, info_geo = field.solve_field(
@@ -1826,7 +2166,11 @@ class FieldCoverageTests(unittest.TestCase):
 
         # Reference gauge: scalar and nodal
         _, info_ref_s = field.solve_field(
-            target, weights, reference=np.zeros(shape), reference_weight=0.1, maxiter=200
+            target,
+            weights,
+            reference=np.zeros(shape),
+            reference_weight=0.1,
+            maxiter=200,
         )
         self.assertEqual(info_ref_s["gauge"]["kind"], "reference")
         _, info_ref_n = field.solve_field(
@@ -1849,9 +2193,7 @@ class FieldCoverageTests(unittest.TestCase):
             [-1, 100, 100],
             gauge=True,
         )
-        _, info_cs = field.solve_field(
-            target, weights, constraints=cs, maxiter=200
-        )
+        _, info_cs = field.solve_field(target, weights, constraints=cs, maxiter=200)
         self.assertEqual(info_cs["gauge"]["kind"], "constraints")
 
         # All-NaN fixed falls back to zero gauge; list/numpy-scalar inputs work
@@ -1905,8 +2247,14 @@ class FieldCoverageTests(unittest.TestCase):
             {"device": "cuda:0", "field_atol": 1e-3},
             {"field_atol": -1.0},
             {"device": "cuda:0", "preconditioner": "amg"},
-            {"cells": field.FieldCells([0], [[1]*8], [0], [field.CELL_NONE]), "preconditioner": "amg"},
-            {"cells": field.FieldCells([0], [[1]*8], [0], [field.CELL_NONE]), "device": "cpu"},
+            {
+                "cells": field.FieldCells([0], [[1] * 8], [0], [field.CELL_NONE]),
+                "preconditioner": "amg",
+            },
+            {
+                "cells": field.FieldCells([0], [[1] * 8], [0], [field.CELL_NONE]),
+                "device": "cpu",
+            },
             {"maxiter": True},
             {"rtol": 0.0},
             {"lam": 1.0},
@@ -1917,28 +2265,52 @@ class FieldCoverageTests(unittest.TestCase):
                 field.solve_field(target, weights, **kw)  # type: ignore[arg-type]
 
         # CSR validation errors in _bind_rows
-        bad_unsorted = _SimpleConstraints((1, 12), [0, 2], [3, 1], [1.0, 1.0], [1.0], [0.0], [-1])
+        bad_unsorted = _SimpleConstraints(
+            (1, 12), [0, 2], [3, 1], [1.0, 1.0], [1.0], [0.0], [-1]
+        )
         with self.assertRaises(ValueError):
             field.solve_field(target, weights, constraints=bad_unsorted)
         with self.assertRaises(ValueError):
-            field.solve_field(target, weights, constraints=SimpleNamespace(shape=(1, 1, 1)))  # type: ignore[arg-type]
-        with self.assertRaises(ValueError):
-            field.solve_field(target, weights, constraints=SimpleNamespace(matrix=cs.matrix))  # type: ignore[arg-type]
+            field.solve_field(
+                target, weights, constraints=SimpleNamespace(shape=(1, 1, 1))
+            )  # type: ignore[arg-type]
         with self.assertRaises(ValueError):
             field.solve_field(
-                target, weights, constraints=SimpleNamespace(matrix=SimpleNamespace(format="csc", shape=(1, 12)), weights=[1], targets=[0], groups=[-1])  # type: ignore[arg-type]
+                target, weights, constraints=SimpleNamespace(matrix=cs.matrix)
+            )  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            field.solve_field(
+                target,
+                weights,
+                constraints=SimpleNamespace(
+                    matrix=SimpleNamespace(format="csc", shape=(1, 12)),
+                    weights=[1],
+                    targets=[0],
+                    groups=[-1],
+                ),  # type: ignore[arg-type]
             )
         with self.assertRaises(ValueError):
             field.solve_field(
-                target, weights, constraints=SimpleNamespace(matrix=cs.matrix, weights=cs.weights, targets=cs.targets, groups=cs.groups)  # type: ignore[arg-type]
+                target,
+                weights,
+                constraints=SimpleNamespace(
+                    matrix=cs.matrix,
+                    weights=cs.weights,
+                    targets=cs.targets,
+                    groups=cs.groups,
+                ),  # type: ignore[arg-type]
             )
         # StencilConstraints path in _bind_rows
         st_c = StencilConstraints([[0, 1]], [[1.0, -1.0]], shape, targets=[1.0])
-        _, info_stc = field.solve_field(target, weights, fixed=fixed, constraints=st_c, maxiter=100)
+        _, info_stc = field.solve_field(
+            target, weights, fixed=fixed, constraints=st_c, maxiter=100
+        )
         self.assertIn("iterations", info_stc)
         # Custom restrict returning None
         none_prov = SimpleNamespace(shape=shape, restrict=lambda lo, hi, ext: None)
-        _, info_none = field.solve_field(target, weights, constraints=none_prov, maxiter=50)  # type: ignore[arg-type]
+        _, info_none = field.solve_field(
+            target, weights, constraints=none_prov, maxiter=50
+        )  # type: ignore[arg-type]
         self.assertEqual(info_none["gauge"]["kind"], "zero")
 
         # solver_profile missing symbol / rejected
@@ -2061,7 +2433,9 @@ class FieldCoverageTests(unittest.TestCase):
                     shape = (2, 2, 2)
                     target = np.zeros((*shape, 3))
                     weights = np.ones(shape)
-                    cs = _SimpleConstraints((1, 8), [0, 1], [0], [1.0], [1.0], [0.0], [-1], gauge=True)
+                    cs = _SimpleConstraints(
+                        (1, 8), [0, 1], [0], [1.0], [1.0], [0.0], [-1], gauge=True
+                    )
                     cells = field.FieldCells(
                         base=np.array([0], dtype=np.uint32),
                         weights=np.ones((1, 8), dtype=np.float64),
@@ -2069,26 +2443,42 @@ class FieldCoverageTests(unittest.TestCase):
                         second=np.array([field.CELL_NONE], dtype=np.uint32),
                     )
                     _, info_c64 = field.solve_field(
-                        target, weights, device="cuda:0", constraints=cs, cells=cells, dtype="float64"
+                        target,
+                        weights,
+                        device="cuda:0",
+                        constraints=cs,
+                        cells=cells,
+                        dtype="float64",
                     )
                     self.assertEqual(info_c64["kernel"], "native-cuda-v1")
                     _, info_c32 = field.solve_field(
-                        target, weights, device="cuda:0", constraints=cs, cells=cells, dtype="float32"
+                        target,
+                        weights,
+                        device="cuda:0",
+                        constraints=cs,
+                        cells=cells,
+                        dtype="float32",
                     )
                     self.assertEqual(info_c32["dtype"], "float32")
 
                     # _bind_cells validation errors
                     with self.assertRaises(ValueError):
                         field._bind_cells(
-                            field.FieldCells([99], np.ones((1, 8)), [0], [0]), nodes=8, rows=1
+                            field.FieldCells([99], np.ones((1, 8)), [0], [0]),
+                            nodes=8,
+                            rows=1,
                         )
                     with self.assertRaises(ValueError):
                         field._bind_cells(
-                            field.FieldCells([-1], np.ones((1, 8)), [0], [0]), nodes=8, rows=1
+                            field.FieldCells([-1], np.ones((1, 8)), [0], [0]),
+                            nodes=8,
+                            rows=1,
                         )
                     with self.assertRaises(ValueError):
                         field._bind_cells(
-                            field.FieldCells([[0]], np.ones((1, 8)), [0], [0]), nodes=8, rows=1
+                            field.FieldCells([[0]], np.ones((1, 8)), [0], [0]),
+                            nodes=8,
+                            rows=1,
                         )
             finally:
                 field._identity.cache_clear()
@@ -2164,7 +2554,9 @@ class VolumeRemoteUrlSecurityTests(unittest.TestCase):
 
             # Preserves s3:// -> https:// rewriting for allowed bucket
             self.assertEqual(
-                _volume._validate_remote_url("s3://vesuvius-challenge-open-data/scroll.zarr/"),
+                _volume._validate_remote_url(
+                    "s3://vesuvius-challenge-open-data/scroll.zarr/"
+                ),
                 "https://vesuvius-challenge-open-data.s3.amazonaws.com/scroll.zarr",
             )
 
@@ -2178,11 +2570,15 @@ class VolumeRemoteUrlSecurityTests(unittest.TestCase):
                 self.subTest(ip=private_ip),
                 patch(
                     "socket.getaddrinfo",
-                    return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", (private_ip, 443))],
+                    return_value=[
+                        (socket.AF_INET, socket.SOCK_STREAM, 6, "", (private_ip, 443))
+                    ],
                 ),
                 self.assertRaisesRegex(ValueError, "private remote Zarr"),
             ):
-                _volume._resolve_public_host("vesuvius-challenge-open-data.s3.amazonaws.com")
+                _volume._resolve_public_host(
+                    "vesuvius-challenge-open-data.s3.amazonaws.com"
+                )
 
         # Mixed public + private resolution must fail closed
         with (
@@ -2195,21 +2591,29 @@ class VolumeRemoteUrlSecurityTests(unittest.TestCase):
             ),
             self.assertRaisesRegex(ValueError, "private remote Zarr"),
         ):
-            _volume._resolve_public_host("vesuvius-challenge-open-data.s3.amazonaws.com")
+            _volume._resolve_public_host(
+                "vesuvius-challenge-open-data.s3.amazonaws.com"
+            )
 
         # DNS lookup failure raises ValueError cleanly
         with (
             patch("socket.getaddrinfo", side_effect=socket.gaierror("NXDOMAIN")),
             self.assertRaisesRegex(ValueError, "unavailable"),
         ):
-            _volume._resolve_public_host("vesuvius-challenge-open-data.s3.amazonaws.com")
+            _volume._resolve_public_host(
+                "vesuvius-challenge-open-data.s3.amazonaws.com"
+            )
 
         # Public global IP passes
         with patch(
             "socket.getaddrinfo",
-            return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))],
+            return_value=[
+                (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))
+            ],
         ):
-            _volume._resolve_public_host("vesuvius-challenge-open-data.s3.amazonaws.com")
+            _volume._resolve_public_host(
+                "vesuvius-challenge-open-data.s3.amazonaws.com"
+            )
 
         # Offline reads for valid https:// and s3:// URLs must not perform DNS lookups
         with tempfile.TemporaryDirectory() as tmp:
@@ -2223,7 +2627,9 @@ class VolumeRemoteUrlSecurityTests(unittest.TestCase):
                         Volume(valid_url, level=0, cache=cache, offline=True)
                 mock_dns.assert_not_called()
 
-    def test_remote_opener_rejects_unsafe_redirects_and_allows_bounded_https(self) -> None:
+    def test_remote_opener_rejects_unsafe_redirects_and_allows_bounded_https(
+        self,
+    ) -> None:
         import socket
         from email.message import Message
         from urllib.error import HTTPError
@@ -2290,7 +2696,9 @@ class VolumeRemoteUrlSecurityTests(unittest.TestCase):
                 self.calls.append(url)
                 raise _redirect_err(url, self.location)
 
-        start_url = "https://vesuvius-challenge-open-data.s3.amazonaws.com/scroll.zarr/.zattrs"
+        start_url = (
+            "https://vesuvius-challenge-open-data.s3.amazonaws.com/scroll.zarr/.zattrs"
+        )
 
         # Unsafe redirect targets must be rejected before issuing the next request
         unsafe_redirects = [
@@ -2311,7 +2719,9 @@ class VolumeRemoteUrlSecurityTests(unittest.TestCase):
                 self.subTest(redirect=target),
                 patch.dict(os.environ, {"WF_TEST_ALLOW_LOOPBACK_HTTP": ""}),
                 patch("socket.getaddrinfo", side_effect=_fake_dns),
-                patch("sprezzatura._volume._build_remote_opener", return_value=bad_opener),
+                patch(
+                    "sprezzatura._volume._build_remote_opener", return_value=bad_opener
+                ),
             ):
                 with self.assertRaises(ValueError):
                     _volume._open_remote_url(start_url)
@@ -2341,7 +2751,10 @@ class VolumeRemoteUrlSecurityTests(unittest.TestCase):
         with (
             patch.dict(os.environ, {"WF_TEST_ALLOW_LOOPBACK_HTTP": ""}),
             patch("socket.getaddrinfo", side_effect=_fake_dns),
-            patch("sprezzatura._volume._build_remote_opener", return_value=_ValidRedirectOpener()),
+            patch(
+                "sprezzatura._volume._build_remote_opener",
+                return_value=_ValidRedirectOpener(),
+            ),
         ):
             with _volume._open_remote_url(start_url) as resp:
                 self.assertEqual(resp.read(), b'{"multiscales": []}')

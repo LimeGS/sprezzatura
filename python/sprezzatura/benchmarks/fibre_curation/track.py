@@ -3,22 +3,22 @@
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ProcessPoolExecutor
+import itertools
 import json
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
-
-import numpy as np
-from scipy.ndimage import maximum_filter1d
-import tifffile
 
 import audit
 import controls
 import dataset
-from detector import KEEP, REVIEW, UNKNOWN
+import numpy as np
 import recover
 import recovery as rc
-from tracking import ARM, Evidence, HALF, measure
+import tifffile
 import wsm
+from detector import KEEP, REVIEW, UNKNOWN
+from scipy.ndimage import maximum_filter1d
+from tracking import ARM, HALF, Evidence, measure
 
 MODES = ("tracks", "orientation", "joint")
 
@@ -118,12 +118,12 @@ def evaluate(
                 row[mode + "_keep"] = int(v == KEEP)
     evidence = evidence.select(slice(n))
     weights = np.repeat(steps, np.diff(offsets))
-    result = dict(
-        cube=name,
-        in_box_um=float(weights.sum()),
-        checked_um=float(weights[evidence.assessed].sum()),
-        supported_um=float(weights[evidence.supported].sum()),
-    )
+    result = {
+        "cube": name,
+        "in_box_um": float(weights.sum()),
+        "checked_um": float(weights[evidence.assessed].sum()),
+        "supported_um": float(weights[evidence.supported].sum()),
+    }
     statuses = {mode: evidence.decide(old, eligible, mode) for mode in MODES}
     for mode, state in {"previous": old, **statuses}.items():
         if not np.array_equal(state == REVIEW, old == REVIEW):
@@ -142,7 +142,7 @@ def evaluate(
     result["added_um"] = float(weights[added].sum())
     result["removed_um"] = float(weights[removed].sum())
     result["conflicts"] = sum(
-        len(rc.clusters(removed[a:b])) for a, b in zip(offsets[:-1], offsets[1:])
+        len(rc.clusters(removed[a:b])) for a, b in itertools.pairwise(offsets)
     )
     np.savez_compressed(
         out / prior.name,
@@ -191,19 +191,19 @@ def paired(trials: list[dict], switch: str) -> dict:
         for kind in ("original", switch):
             sample = [p[kind] for p in pairs]
             before = np.array([r["combined_keep"] for r in sample], bool)
-            data = dict(
-                phase_or_exchange=sum(r["alert_after"] for r in sample),
-                previous=int(before.sum()),
-                checked=sum(r["track_assessed"] for r in sample),
-                supported=sum(r["track_supported"] for r in sample),
-            )
+            data = {
+                "phase_or_exchange": sum(r["alert_after"] for r in sample),
+                "previous": int(before.sum()),
+                "checked": sum(r["track_assessed"] for r in sample),
+                "supported": sum(r["track_supported"] for r in sample),
+            }
             for mode in MODES:
                 after = np.array([r[mode + "_keep"] for r in sample], bool)
-                data[mode] = dict(
-                    keep=int(after.sum()),
-                    added=int((~before & after).sum()),
-                    removed=int((before & ~after).sum()),
-                )
+                data[mode] = {
+                    "keep": int(after.sum()),
+                    "added": int((~before & after).sum()),
+                    "removed": int((before & ~after).sum()),
+                }
             counts[kind] = data
         cohorts[cohort] = counts
     return cohorts
@@ -211,15 +211,15 @@ def paired(trials: list[dict], switch: str) -> dict:
 
 def report(rows: list[dict], trials: list[dict], out: Path) -> None:
     totals = {k: sum(r[k] for r in rows) for k in rows[0] if k != "cube"}
-    summary = dict(
-        cubes=len(rows),
-        wsm=wsm.PIN,
-        physical_false_positive_rate=None,
-        totals=totals,
-        gradual=paired(trials, "gradual"),
-        straight=paired(trials, "switched"),
-        extended=paired(trials, "extended"),
-    )
+    summary = {
+        "cubes": len(rows),
+        "wsm": wsm.PIN,
+        "physical_false_positive_rate": None,
+        "totals": totals,
+        "gradual": paired(trials, "gradual"),
+        "straight": paired(trials, "switched"),
+        "extended": paired(trials, "extended"),
+    }
     audit.write_csv(out / "cubes.csv", rows)
     audit.write_csv(out / "controls.csv", trials)
     (out / "summary.json").write_text(

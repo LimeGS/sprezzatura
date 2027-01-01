@@ -3,20 +3,20 @@
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ProcessPoolExecutor
+import itertools
 import json
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
-
-import numpy as np
-from scipy.ndimage import maximum_filter1d
-import tifffile
 
 import audit
 import controls
 import dataset
-from detector import RADIUS, KEEP, REVIEW, UNKNOWN, classify, score_window
+import numpy as np
 import recovery as rc
+import tifffile
 import wsm
+from detector import KEEP, RADIUS, REVIEW, UNKNOWN, classify, score_window
+from scipy.ndimage import maximum_filter1d
 
 
 def blend(
@@ -193,7 +193,7 @@ def cube(job: tuple[Path, Path, str, Path, Path], *, extended: bool = False) -> 
     weights = np.repeat(steps, np.diff(offsets))
     modes = {mode: np.empty_like(base) for mode in rc.MODES}
     extra = []
-    for cid, (a, b) in enumerate(zip(offsets[:-1], offsets[1:])):
+    for cid, (a, b) in enumerate(itertools.pairwise(offsets)):
         for mode, mask in rc.MODES.items():
             modes[mode][a:b] = rc.apply(
                 base[a:b], votes[a:b], veto[a:b], detour[a:b], mask
@@ -202,17 +202,17 @@ def cube(job: tuple[Path, Path, str, Path, Path], *, extended: bool = False) -> 
             j = int(i + a)
             zz, y, x = points[j] + origin
             extra.append(
-                dict(
-                    cube=name,
-                    tree_id=trees[cid],
-                    chain=cid,
-                    bin_index=j,
-                    x=x,
-                    y=y,
-                    z=zz,
-                    node_a=nodes[j, 0],
-                    node_b=nodes[j, 1],
-                )
+                {
+                    "cube": name,
+                    "tree_id": trees[cid],
+                    "chain": cid,
+                    "bin_index": j,
+                    "x": x,
+                    "y": y,
+                    "z": zz,
+                    "node_a": nodes[j, 0],
+                    "node_b": nodes[j, 1],
+                }
             )
     result = {
         "cube": name,
@@ -314,15 +314,15 @@ def report(results: list[tuple], out: Path) -> None:
     if report["matched"]["n"] != base["controls"]["paired"]["n"]:
         raise ValueError("matched denominator changed")
     totals = {k: sum(row[k] for row in rows) for k in rows[0] if k != "cube"}
-    metrics = dict(
-        cubes=len(rows),
-        wsm=wsm.PIN,
-        physical_false_positive_rate=None,
-        totals=totals,
-        controls=report,
-        gradual_controls=paired(gradual_tests, "gradual"),
-        baseline=base,
-    )
+    metrics = {
+        "cubes": len(rows),
+        "wsm": wsm.PIN,
+        "physical_false_positive_rate": None,
+        "totals": totals,
+        "controls": report,
+        "gradual_controls": paired(gradual_tests, "gradual"),
+        "baseline": base,
+    }
     audit.write_csv(out / "cubes.csv", list(rows))
     audit.write_csv(out / "controls.csv", trials)
     audit.write_csv(out / "fields.csv", [f for tile in fields for f in tile])
@@ -330,7 +330,7 @@ def report(results: list[tuple], out: Path) -> None:
     audit.write_csv(
         out / "additional.csv",
         [r for group in extra for r in group],
-        "cube tree_id chain bin_index x y z node_a node_b".split(),
+        ["cube", "tree_id", "chain", "bin_index", "x", "y", "z", "node_a", "node_b"],
     )
     (out / "summary.json").write_text(
         json.dumps(metrics, allow_nan=False, indent=2) + "\n"

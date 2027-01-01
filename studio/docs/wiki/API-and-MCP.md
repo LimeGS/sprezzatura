@@ -1,5 +1,9 @@
 # API and MCP
 
+> **Legacy note (`wf` / `winding-field-cli`).** The `wf.*` recipe examples below document the historical
+> compatibility API. For the current native C++20 `sprezzatura` REST API and MCP tools (`start_engine_run`,
+> `list_engine_runs`, `get_engine_run`, etc.), see [studio/README.md](../../README.md#direct-api-and-mcp).
+
 Everything in the web UI goes through the REST API under `/v1`, and the same API is served as MCP tools at
 `/mcp` (Streamable HTTP). Same authentication, roles, audit, idempotency and checks as the UI.
 Interactive API docs: `/docs` on the Studio server (not in production mode). Details of the MCP transport: `docs/MCP.md` in the repository.

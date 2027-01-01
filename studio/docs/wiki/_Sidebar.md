@@ -1,16 +1,19 @@
-**[[Home]]**
+**[[Home]]** *(legacy `wf` wiki)*
 
-**Guides**
-- [[Typical workflows]]
-- [[WF Builder]]
+**Native Guides**
 - [[Mesh extractor]]
 - [[Mesh flattener]]
 - [[Mesh viewer]]
 - [[Assets]]
 - [[Run page]]
+- [[Configuration]]
+
+**Legacy `wf` Guides**
+- [[Typical workflows]]
+- [[WF Builder]]
 - [[Expert view]]
 
-**Reference**
+**Legacy `wf` Reference**
 - [[Recipes]]
   - [[CT runs|Recipes-CT-runs]]
   - [[Field|Recipes-Field]]

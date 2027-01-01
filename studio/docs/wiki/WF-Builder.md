@@ -1,5 +1,9 @@
 # WF Builder
 
+> **Legacy (`wf` / `winding-field-cli`).** This page documents the historical Python `wf run` builder.
+> For native C++20 `sprezzatura` workflows, use [studio/README.md](../../README.md), [[Mesh extractor]],
+> and [[Mesh flattener]].
+
 Simple view, first item in the sidebar (`/simple`). It builds a **winding field** from a CT and lists your runs
 below the form. In the expert view the same runs list is **Runs**, and every recipe is in **Plan a run**
 ([[Expert view]]).

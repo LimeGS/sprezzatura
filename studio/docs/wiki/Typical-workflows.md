@@ -1,5 +1,9 @@
 # Typical workflows
 
+> **Legacy note (`wf` / `winding-field-cli`).** Field-building steps referencing [[WF Builder]] and
+> `wf export-sheets` below document the historical compatibility CLI. For native C++20 `sprezzatura`
+> execution, see [studio/README.md](../../README.md), [[Mesh extractor]], and [[Mesh flattener]].
+
 Step-by-step recipes for the common jobs. Each step links to the page with every variable.
 
 ## Check that the installation works

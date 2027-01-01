@@ -1,15 +1,19 @@
-# Winding Field Studio
+# Sprezzatura Studio Wiki (Legacy Reference)
 
-Studio is the web app, API and MCP server for the `wf` command line (winding-field-cli).
-Every CLI command is reachable from Studio, with the same variables, in three equivalent ways:
-the web UI, the REST API and MCP.
+> **Archived / legacy `wf` (`winding-field-cli`) reference.** Parts of this wiki document the historical
+> Python `wf` (`winding-field-cli`) recipes and compatibility surface. For the current native C++20
+> `sprezzatura` Studio deployment (web UI, REST API, MCP, and queued C++/CUDA worker), start at
+> [studio/README.md](../../README.md), [docs/operator/studio.md](../../../docs/operator/studio.md),
+> and the [Sprezzatura documentation portal](../../../docs/README.md).
 
-This wiki explains how to do each task and lists every variable.
+Studio is the web app, API and MCP server for Sprezzatura. Native mesh extraction and flattening run
+directly on the C++20 `sprezzatura` engine; the `Recipes`, `WF Builder`, `Stage actions and resume`, and
+`CLI command coverage` pages below preserve the legacy `wf` (`winding-field-cli`) reference contract.
 
 ## Start here
 
-- [[Typical workflows]]: the common jobs, step by step (field, meshes, flattened sheets, viewer).
-- [[WF Builder]]: start a field run on a CT (full scroll, a section, or the offline demo) and follow your runs.
+- [[Typical workflows]]: the common jobs, step by step (includes legacy `wf` field recipes).
+- [[WF Builder]]: *legacy* `wf run` field builder (full scroll, a section, or the offline demo).
 - [[Mesh extractor]]: extract meshes (OBJ) and optional sheets directly with native C++ `sprezzatura`.
 - [[Mesh flattener]]: flatten native C++ `.obj` products or registered `.obj` assets with `sprezzatura`.
 - [[Mesh viewer]]: look at 3D and flattened meshes.
@@ -17,12 +21,12 @@ This wiki explains how to do each task and lists every variable.
 - [[Run page]]: progress, logs, stop, resume, and CLI stages on an existing run.
 - [[Expert view]]: every recipe (Plan a run), catalog, explorer, experiments, admin.
 
-## Reference
+## Legacy `wf` reference
 
-- [[Recipes]]: all recipes and **every variable** (type, default, allowed values, how to set it).
-- [[Stage actions and resume]]: commands that run on an existing run, and what can change on resume.
-- [[CLI command coverage]]: each `wf` command and where Studio exposes it.
-- [[API and MCP]]: how to do the same tasks without the web UI.
+- [[Recipes]]: legacy `wf` recipes and **every variable** (type, default, allowed values, how to set it).
+- [[Stage actions and resume]]: legacy `wf` commands that run on an existing run, and what can change on resume.
+- [[CLI command coverage]]: each legacy `wf` command and where historical Studio exposed it.
+- [[API and MCP]]: how to do tasks via HTTP/MCP (see [studio/README.md](../../README.md) for current native MCP tools).
 - [[Configuration]]: server and worker environment variables.
 
 ## Two views

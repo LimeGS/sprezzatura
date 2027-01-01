@@ -475,3 +475,200 @@ def test_hf_encoded_metadata_redirect_rejects_unsafe_paths(suffix):
 
     with pytest.raises(ValueError):
         _safe_url("https://huggingface.co/cache/" + suffix, redirect=True)
+
+
+def test_evict_uses_in_memory_lru_without_directory_rescans_and_evicts_across_descriptors(tmp_path, monkeypatch):
+    import os
+
+    inspect, Source = adapter()
+    _, client, _, _, _ = bundle()
+    first = inspect(URL, client=client)
+    second = copy.deepcopy(first)
+    second["source"]["url"] += "/tree/main"
+
+    # Seed cache with objects from a different descriptor prefix.
+    with Source(second, cache_dir=tmp_path, cache_bytes=16384, client=client) as other:
+        other.read((2, 2, 2), (3, 3, 3))
+    other_files = sorted(p.name for p in tmp_path.iterdir() if p.is_file())
+    assert other_files
+
+    real_scandir = os.scandir
+    real_iterdir = Path.iterdir
+    scandir_calls = 0
+    iterdir_calls = 0
+
+    def counting_scandir(*args, **kwargs):
+        nonlocal scandir_calls
+        scandir_calls += 1
+        return real_scandir(*args, **kwargs)
+
+    def counting_iterdir(self):
+        nonlocal iterdir_calls
+        iterdir_calls += 1
+        return real_iterdir(self)
+
+    with Source(first, cache_dir=tmp_path, cache_bytes=16384, client=client) as source:
+        monkeypatch.setattr(os, "scandir", counting_scandir)
+        monkeypatch.setattr(Path, "iterdir", counting_iterdir)
+
+        # Multiple misses and hits while under budget must perform zero directory scans.
+        source.read((0, 0, 0), (1, 1, 1))
+        source.read((0, 0, 0), (1, 1, 1))
+        source.read((2, 0, 0), (3, 1, 1))
+        assert scandir_calls == 0
+        assert iterdir_calls == 0
+
+        # Refresh recency of the first chunk via cache hit, then shrink budget to force LRU eviction.
+        source.read((0, 0, 0), (1, 1, 1))
+        first_phi_name = source._cache_path("field.zarr/phi/0/0/0").name
+        kept_size = sum(
+            source._records[p]["bytes"]
+            for p in ("receipts/0/0/0.json", "field.zarr/phi/0/0/0", "field.zarr/valid/0/0/0")
+        )
+        source._disk_budget = kept_size
+        source._evict(0)
+        assert scandir_calls == 0
+        assert iterdir_calls == 0
+        remaining = {p.name for p in real_iterdir(tmp_path) if p.is_file()}
+        assert sum(p.stat().st_size for p in real_iterdir(tmp_path) if p.is_file()) <= kept_size
+        assert first_phi_name in remaining
+        assert not (set(other_files) & remaining)
+
+        # External removal triggering FileNotFoundError during eviction resyncs once with os.scandir.
+        oldest_name = next(iter(source._cache_index))
+        (tmp_path / oldest_name).unlink()
+        source._disk_budget = 0
+        source._evict(0)
+        assert scandir_calls == 1
+        assert not list(real_iterdir(tmp_path))
+
+
+def test_read_prefetches_missing_chunks_concurrently_within_memory_budget_and_fails_closed(tmp_path):
+    import threading
+    import time
+
+    inspect, Source = adapter()
+    objects, base_client, _, phi, valid = bundle()
+    descriptor = inspect(URL, client=base_client)
+
+    lock = threading.Lock()
+    active = 0
+    peak = 0
+    fail_path = None
+    delay_s = 0.02
+
+    def handle(request):
+        nonlocal active, peak
+        with lock:
+            active += 1
+            peak = max(peak, active)
+        try:
+            time.sleep(delay_s)
+            path = str(request.url)[len(BASE) :]
+            if fail_path is not None and path == fail_path:
+                return httpx.Response(200, content=b"x" * len(objects[path]))
+            return httpx.Response(200, content=objects[path]) if path in objects else httpx.Response(404)
+        finally:
+            with lock:
+                active -= 1
+
+    expected_support = valid.astype(bool) & np.isfinite(phi)
+    with httpx.Client(transport=httpx.MockTransport(handle)) as client:
+        # Full 8-chunk read prefetches concurrently.
+        with Source(descriptor, cache_dir=tmp_path / "full", client=client) as source:
+            values, support = source.read((0, 0, 0), (3, 3, 3))
+            np.testing.assert_array_equal(values, phi.astype(np.float64))
+            np.testing.assert_array_equal(support, expected_support)
+        assert peak >= 2
+
+        # Tight memory budget caps concurrent workers so in-flight buffers stay within memory_bytes.
+        max_obj = max(
+            len(raw)
+            for p, raw in objects.items()
+            if p.startswith(("receipts/", "field.zarr/phi/", "field.zarr/valid/"))
+        )
+        crop_bytes = 27 * 10
+        tight_budget = max(crop_bytes + max_obj * 4, crop_bytes + 4 * max_obj)
+        expected_cap = max(1, (tight_budget - crop_bytes) // (2 * max_obj))
+        peak = 0
+        with Source(descriptor, cache_dir=tmp_path / "tight", memory_bytes=tight_budget, client=client) as source:
+            values, support = source.read((0, 0, 0), (3, 3, 3))
+            np.testing.assert_array_equal(values, phi.astype(np.float64))
+            np.testing.assert_array_equal(support, expected_support)
+        assert peak <= expected_cap
+
+        # Faulty chunk fails closed and leaves zero .pending files on disk.
+        fail_path = "field.zarr/phi/1/1/1"
+        fail_dir = tmp_path / "fail"
+        with Source(descriptor, cache_dir=fail_dir, client=client) as source:
+            with pytest.raises(ValueError, match="hash"):
+                source.read((0, 0, 0), (3, 3, 3))
+        assert not list(fail_dir.rglob("*.pending"))
+
+
+def test_dns_cache_reuses_public_host_within_ttl_and_rechecks_after_expiry_or_new_instance(tmp_path, monkeypatch):
+    import studio_adapters.zarr_field as zarr_field
+
+    inspect, Source = adapter()
+    _, client, _, _, _ = bundle()
+    descriptor = inspect(URL, client=client)
+
+    now = [1000.0]
+    monkeypatch.setattr(zarr_field.time, "monotonic", lambda: now[0])
+
+    dns_calls = []
+    dns_ip = ["18.1.2.3"]
+
+    def fake_getaddrinfo(host, port, *args, **kwargs):
+        dns_calls.append(host)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (dns_ip[0], port))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
+
+    with Source(descriptor, cache_dir=tmp_path / "c1", client=client) as source:
+        # 8 chunks (24 HTTP fetches) should resolve huggingface.co only once within TTL.
+        source.read((0, 0, 0), (3, 3, 3))
+        assert dns_calls == ["huggingface.co"]
+
+        # Re-fetching within TTL reuses cached DNS entry.
+        for p in (tmp_path / "c1").iterdir():
+            p.unlink()
+        source._scan_cache_locked()
+        source.read((0, 0, 0), (1, 1, 1))
+        assert dns_calls == ["huggingface.co"]
+
+        # Advancing monotonic clock past TTL forces a fresh DNS check.
+        now[0] += zarr_field.DEFAULT_DNS_TTL_SECONDS + 1.0
+        for p in (tmp_path / "c1").iterdir():
+            p.unlink()
+        source._scan_cache_locked()
+        source.read((0, 0, 0), (1, 1, 1))
+        assert dns_calls == ["huggingface.co", "huggingface.co"]
+
+    # A new ZarrFieldSource instance does not share the previous instance's DNS cache.
+    with Source(descriptor, cache_dir=tmp_path / "c2", client=client) as source2:
+        source2.read((0, 0, 0), (1, 1, 1))
+        assert len(dns_calls) == 3
+
+    # Rejected/private DNS responses are never cached.
+    dns_ip[0] = "10.0.0.1"
+    with Source(descriptor, cache_dir=tmp_path / "c3", client=client) as source3:
+        with pytest.raises(ValueError, match="private"):
+            source3.read((0, 0, 0), (1, 1, 1))
+        count_after_first = len(dns_calls)
+        with pytest.raises(ValueError, match="private"):
+            source3.read((0, 0, 0), (1, 1, 1))
+        assert len(dns_calls) > count_after_first
+
+
+def test_owned_client_configures_connection_pool_limits(tmp_path):
+    import studio_adapters.zarr_field as zarr_field
+
+    inspect, Source = adapter()
+    _, client, _, _, _ = bundle()
+    descriptor = inspect(URL, client=client)
+
+    with Source(descriptor, cache_dir=tmp_path, client=None) as source:
+        pool = source._client._transport._pool
+        assert pool._max_connections >= zarr_field.DEFAULT_PREFETCH_WORKERS
+        assert pool._max_keepalive_connections >= zarr_field.DEFAULT_PREFETCH_WORKERS

@@ -214,6 +214,11 @@ void verify_inventory(const Path& root, std::set<std::string> expected) {
     require(expected.empty(), "incomplete fetched Zarr array");
 }
 
+bool loopback_http_test_enabled() {
+    const char* env = std::getenv("WF_TEST_ALLOW_LOOPBACK_HTTP");
+    return env && std::string_view(env) == "1";
+}
+
 #if defined(WF_CURL) && WF_CURL
 constexpr std::size_t default_concurrency = 32;
 constexpr std::size_t max_concurrency = 128;
@@ -324,20 +329,24 @@ void configure_easy(CURL* handle, const std::string& url, Buffer& buffer) {
     auto set = [&](CURLoption option, auto value) {
         require(curl_easy_setopt(handle, option, value) == CURLE_OK, "unsupported libcurl option");
     };
+    const bool allow_loopback_http =
+        loopback_http_test_enabled() && url.starts_with("http://127.0.0.1:");
     set(CURLOPT_URL, url.c_str());
     // Use HTTP/1.1 keep-alive so concurrent handles open parallel TCP sockets instead of
     // multiplexing every chunk onto a single high-RTT HTTP/2 connection.
     (void)curl_easy_setopt(handle, CURLOPT_HTTP_VERSION, static_cast<long>(CURL_HTTP_VERSION_1_1));
     set(CURLOPT_FOLLOWLOCATION, 0L);
 #if defined(LIBCURL_VERSION_NUM) && LIBCURL_VERSION_NUM >= 0x075500
-    set(CURLOPT_PROTOCOLS_STR, "https");
-    set(CURLOPT_REDIR_PROTOCOLS_STR, "https");
+    set(CURLOPT_PROTOCOLS_STR, allow_loopback_http ? "http" : "https");
+    set(CURLOPT_REDIR_PROTOCOLS_STR, allow_loopback_http ? "http" : "https");
 #else
-    set(CURLOPT_PROTOCOLS, static_cast<long>(CURLPROTO_HTTPS));
-    set(CURLOPT_REDIR_PROTOCOLS, static_cast<long>(CURLPROTO_HTTPS));
+    set(CURLOPT_PROTOCOLS, static_cast<long>(allow_loopback_http ? CURLPROTO_HTTP : CURLPROTO_HTTPS));
+    set(CURLOPT_REDIR_PROTOCOLS, static_cast<long>(allow_loopback_http ? CURLPROTO_HTTP : CURLPROTO_HTTPS));
 #endif
-    set(CURLOPT_SSL_VERIFYPEER, 1L);
-    set(CURLOPT_SSL_VERIFYHOST, 2L);
+    if (!allow_loopback_http) {
+        set(CURLOPT_SSL_VERIFYPEER, 1L);
+        set(CURLOPT_SSL_VERIFYHOST, 2L);
+    }
     set(CURLOPT_NOSIGNAL, 1L);
     (void)curl_easy_setopt(handle, CURLOPT_TCP_NODELAY, 1L);
     // Performance hint only: libcurl 8.5.x may reject changing CURLOPT_BUFFERSIZE on reused handles.
@@ -1397,6 +1406,35 @@ std::string canonical_remote_zarr_url(std::string_view url, bool& is_hf) {
                 "HuggingFace Zarr URL must follow https://huggingface.co/datasets/<owner>/<repo>/resolve/<rev>/<path>");
         return std::string(hf_origin) + std::string(tail) + "/";
     }
+    // Strictly scoped loopback-only HTTP exception for local integration tests.
+    constexpr std::string_view loopback_prefix = "http://127.0.0.1:";
+    if (loopback_http_test_enabled() && url.starts_with(loopback_prefix)) {
+        is_hf = false;
+        const std::string_view rest = url.substr(loopback_prefix.size());
+        require(rest.find_first_of("?#@ \t\r\n") == std::string_view::npos,
+                "remote Zarr URL must not contain credentials, query, or fragment");
+        const auto slash = rest.find('/');
+        const std::string_view port_str = rest.substr(0, slash);
+        unsigned port = 0;
+        const auto [ptr, ec] = std::from_chars(port_str.data(), port_str.data() + port_str.size(), port);
+        require(!port_str.empty() && ec == std::errc{} && ptr == port_str.data() + port_str.size() &&
+                port >= 1 && port <= 65535, "invalid loopback test Zarr URL port");
+        const std::string_view path = (slash == std::string_view::npos) ? std::string_view{} : rest.substr(slash + 1);
+        require(path.size() <= 2048, "invalid remote Zarr URL path");
+        auto cur = path;
+        while (!cur.empty()) {
+            const auto seg_slash = cur.find('/');
+            const auto part = cur.substr(0, seg_slash);
+            require(!part.empty() && part != "." && part != ".." && part.size() <= 255 &&
+                    part.find_first_not_of(safe) == std::string_view::npos,
+                    "invalid remote Zarr URL path segment");
+            if (seg_slash == std::string_view::npos) break;
+            cur.remove_prefix(seg_slash + 1);
+        }
+        std::string out = std::string(loopback_prefix) + std::string(port_str) + "/";
+        if (!path.empty()) out += std::string(path) + "/";
+        return out;
+    }
     throw std::invalid_argument(
         "remote Zarr URL must target Vesuvius S3 or HuggingFace datasets /resolve/");
 }
@@ -1497,6 +1535,7 @@ struct ZarrCache::Impl {
     std::size_t chunks_downloaded = 0;
     std::size_t chunks_absent = 0;
     std::size_t bytes_downloaded = 0;
+    std::unordered_map<std::string, std::string> downloaded_hashes;
     bool eviction_pending = false;
 
     std::mutex pf_mu;
@@ -1791,7 +1830,7 @@ struct ZarrCache::Impl {
             const Path rel = it->path().lexically_relative(local_root);
             if (rel.empty()) continue;
             const std::string top = rel.begin()->string();
-            if (top == ".staging" || top == ".absent" || top == ".shard_idx" ||
+            if (top == ".staging" || top == ".absent" || top == ".shard_idx" || top == ".pins" ||
                 top == ".remote_zarr.json" || top == "zarr.json" || top == ".zarray") {
                 if (st_type == fs::file_type::directory) it.disable_recursion_pending();
                 continue;
@@ -2119,6 +2158,7 @@ struct ZarrCache::Impl {
         std::map<std::string, std::size_t> expected_sizes;
         std::set<Path> touched_dirs;
         std::vector<LruEntry> downloaded_entries;
+        std::vector<std::pair<std::string, std::string>> downloaded_digests;
         std::size_t dl_ok = 0, dl_absent = 0, dl_bytes = 0;
 
         if (sharded) {
@@ -2222,10 +2262,12 @@ struct ZarrCache::Impl {
                     std::lock_guard<std::mutex> slk(sink_mu);
                     ensure_nested_dirs(local_root, Path(key), touched_dirs);
                 }
+                const std::string chunk_sha = sha256(resp.bytes);
                 publish_replace(staging_dir, dst, resp.bytes, false);
                 std::lock_guard<std::mutex> slk(sink_mu);
                 ++dl_ok;
                 dl_bytes += resp.bytes.size();
+                downloaded_digests.emplace_back(key, chunk_sha);
                 if (opt.max_cache_bytes > 0) {
                     downloaded_entries.push_back(LruEntry{key, dst, resp.bytes.size()});
                 }
@@ -2239,6 +2281,9 @@ struct ZarrCache::Impl {
             chunks_downloaded += dl_ok;
             chunks_absent += dl_absent;
             bytes_downloaded += dl_bytes;
+            for (auto& [k, h] : downloaded_digests) {
+                downloaded_hashes[k] = std::move(h);
+            }
             if (opt.max_cache_bytes > 0) {
                 for (const auto& d : downloaded_entries) {
                     record_downloaded_locked(d.key, d.path, d.bytes);
@@ -2523,6 +2568,14 @@ ZarrCacheStats ZarrCache::stats() const {
     return ZarrCacheStats{
         impl_->canonical_url, impl_->format, impl_->meta_sha256, impl_->local_root,
         impl_->chunks_hit, impl_->chunks_downloaded, impl_->chunks_absent, impl_->bytes_downloaded};
+}
+
+bool ZarrCache::downloaded_sha256(const std::string& key, std::string& out_sha256) const {
+    std::lock_guard<std::mutex> lk(impl_->io_mu);
+    const auto it = impl_->downloaded_hashes.find(key);
+    if (it == impl_->downloaded_hashes.end()) return false;
+    out_sha256 = it->second;
+    return true;
 }
 
 } // namespace wf::flow

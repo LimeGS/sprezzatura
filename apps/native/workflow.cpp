@@ -69,7 +69,11 @@
 #include "sprezzatura/sprezzatura.h"
 #include "wf/predicates.hpp"
 #include <dlfcn.h>
+#include <fcntl.h>
+#include <openssl/evp.h>
+#include <sys/stat.h>
 #include <cstdlib>
+#include <condition_variable>
 #include <locale>
 #include <mutex>
 #include <sstream>
@@ -1227,6 +1231,209 @@ char* sdk_copy(const std::string& text) {
     return p;
 }
 
+void sdk_set_error(char** slot, const std::string& text) {
+    if (slot) *slot = sdk_copy(text);
+}
+
+bool sdk_is_remote_url(std::string_view s) {
+    return s.starts_with("http://") || s.starts_with("https://") || s.starts_with("s3://");
+}
+
+std::string sdk_sha256_bytes(std::string_view bytes) {
+    unsigned char digest[32]{};
+    unsigned count = 0;
+    if (EVP_Digest(bytes.data(), bytes.size(), digest, &count, EVP_sha256(), nullptr) != 1 || count != 32) {
+        throw std::runtime_error("SHA-256 failed");
+    }
+    constexpr auto digits = "0123456789abcdef";
+    std::string out;
+    out.reserve(64);
+    for (unsigned char b : digest) {
+        out += digits[b >> 4];
+        out += digits[b & 15];
+    }
+    return out;
+}
+
+std::string sdk_sha256_file(const fs::path& path) {
+    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) throw std::runtime_error("cannot open Zarr file for hashing");
+    struct FdGuard {
+        int fd;
+        ~FdGuard() { ::close(fd); }
+    } fd_guard{fd};
+    struct stat st{};
+    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+        throw std::runtime_error("Zarr object is not a regular file");
+    }
+    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> ctx(EVP_MD_CTX_new(), EVP_MD_CTX_free);
+    if (!ctx || EVP_DigestInit_ex(ctx.get(), EVP_sha256(), nullptr) != 1) {
+        throw std::runtime_error("SHA-256 init failed");
+    }
+    char buf[65536];
+    for (;;) {
+        const ssize_t n = ::read(fd, buf, sizeof(buf));
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            throw std::runtime_error("cannot read Zarr file for hashing");
+        }
+        if (n == 0) break;
+        if (EVP_DigestUpdate(ctx.get(), buf, static_cast<std::size_t>(n)) != 1) {
+            throw std::runtime_error("SHA-256 update failed");
+        }
+    }
+    unsigned char digest[32]{};
+    unsigned count = 0;
+    if (EVP_DigestFinal_ex(ctx.get(), digest, &count) != 1 || count != 32) {
+        throw std::runtime_error("SHA-256 final failed");
+    }
+    constexpr auto digits = "0123456789abcdef";
+    std::string out;
+    out.reserve(64);
+    for (unsigned char b : digest) {
+        out += digits[b >> 4];
+        out += digits[b & 15];
+    }
+    return out;
+}
+
+enum class PinStatus { Missing, Valid, Corrupted };
+
+PinStatus sdk_read_pin(const fs::path& pin_path, std::string& digest_out) {
+    const int fd = ::open(pin_path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) {
+        if (errno == ENOENT || errno == ENOTDIR) return PinStatus::Missing;
+        return PinStatus::Corrupted;
+    }
+    struct FdGuard {
+        int fd;
+        ~FdGuard() { ::close(fd); }
+    } fd_guard{fd};
+    struct stat st{};
+    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size != 64) return PinStatus::Corrupted;
+    std::string buf(64, '\0');
+    std::size_t off = 0;
+    while (off < 64) {
+        const ssize_t n = ::read(fd, buf.data() + off, 64 - off);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) return PinStatus::Corrupted;
+        off += static_cast<std::size_t>(n);
+    }
+    if (buf.find_first_not_of("0123456789abcdef") != std::string::npos) return PinStatus::Corrupted;
+    digest_out = std::move(buf);
+    return PinStatus::Valid;
+}
+
+void sdk_ensure_pins_dir(const fs::path& pins_dir) {
+    if (::mkdir(pins_dir.c_str(), 0700) != 0 && errno != EEXIST) {
+        throw std::runtime_error("cannot create Zarr pins directory");
+    }
+    if (!fs::is_directory(fs::symlink_status(pins_dir))) {
+        throw std::runtime_error("Zarr pins path is not a directory");
+    }
+}
+
+void sdk_write_pin_atomic(const fs::path& pins_dir, const fs::path& pin_path, const std::string& digest) {
+    sdk_ensure_pins_dir(pins_dir);
+    std::string tmp = (pins_dir / ".pin-tmp-XXXXXX").string();
+    const int fd = ::mkstemp(tmp.data());
+    if (fd < 0) throw std::runtime_error("cannot create temporary pin file");
+    struct Cleanup {
+        int fd;
+        const std::string& path;
+        ~Cleanup() {
+            if (fd >= 0) ::close(fd);
+            ::unlink(path.c_str());
+        }
+    } guard{fd, tmp};
+    std::size_t off = 0;
+    while (off < digest.size()) {
+        const ssize_t n = ::write(fd, digest.data() + off, digest.size() - off);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) throw std::runtime_error("cannot write pin file");
+        off += static_cast<std::size_t>(n);
+    }
+    ::close(fd);
+    guard.fd = -1;
+    if (::rename(tmp.c_str(), pin_path.c_str()) != 0) {
+        throw std::runtime_error("cannot publish pin file");
+    }
+}
+
+void sdk_parse_zarr_encoding(const fs::path& root, std::string& meta_filename,
+                             std::string& meta_sha256, std::string& separator,
+                             bool& prefix_c, bool& is_v3, bool compute_sha) {
+    const fs::path z3 = root / "zarr.json";
+    const fs::path z2 = root / ".zarray";
+    const fs::path remote_z3 = root / ".remote_zarr.json";
+    is_v3 = fs::is_regular_file(fs::symlink_status(z3));
+    const fs::path meta_path = is_v3 ? z3 : z2;
+    meta_filename = (is_v3 && fs::is_regular_file(fs::symlink_status(remote_z3)))
+                        ? ".remote_zarr.json"
+                        : (is_v3 ? "zarr.json" : ".zarray");
+    std::ifstream in(meta_path, std::ios::binary);
+    if (!in) throw std::runtime_error("cannot open Zarr metadata");
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    const std::string raw = ss.str();
+    if (raw.empty() || raw.size() > (1u << 20)) {
+        throw std::runtime_error("invalid Zarr metadata size");
+    }
+    if (compute_sha) {
+        meta_sha256 = sdk_sha256_bytes(raw);
+    }
+    const Json meta = parse_json(raw);
+    if (is_v3) {
+        const auto& enc = meta.at("chunk_key_encoding");
+        const std::string enc_name = enc.at("name").str();
+        prefix_c = (enc_name == "default");
+        separator = (enc.has("configuration") && enc.at("configuration").has("separator"))
+                        ? enc.at("configuration").at("separator").str()
+                        : (prefix_c ? "/" : ".");
+    } else {
+        prefix_c = false;
+        separator = meta.has("dimension_separator") ? meta.at("dimension_separator").str() : ".";
+    }
+}
+
+} // namespace
+
+struct sz_zarr_session {
+    bool remote = false;
+    bool online = false;
+    bool is_v3 = false;
+    std::unique_ptr<wf::flow::ZarrCache> cache;
+    std::unique_ptr<wf::flow::ArrayReader> reader;
+    fs::path local_root;
+    fs::path pins_dir;
+    std::string meta_filename;
+    std::string meta_sha256;
+    std::string separator = ".";
+    bool prefix_c = false;
+    std::vector<std::size_t> shape;
+    std::vector<std::size_t> chunks;
+    mutable std::mutex mu;
+    mutable std::condition_variable pin_cv;
+    std::set<std::string> pinning_in_flight;
+    std::map<std::string, std::string> chunk_pins;
+
+    std::string chunk_key(std::size_t cz, std::size_t cy, std::size_t cx) const {
+        std::string key;
+        if (prefix_c) {
+            key = "c";
+            key += separator;
+        }
+        key += std::to_string(cz);
+        key += separator;
+        key += std::to_string(cy);
+        key += separator;
+        key += std::to_string(cx);
+        return key;
+    }
+};
+
+namespace {
+
 } // namespace
 
 extern "C" {
@@ -1276,6 +1483,427 @@ SZ_API int sz_read_crop_f64_v1(const char* path,const size_t* lo,const size_t* h
     return SZ_NO_MEMORY;
 } catch (...) {
     return SZ_INVALID;
+}
+
+SZ_API int sz_zarr_open_v1(const char* source, const char* cache_dir,
+                           const char* format, int online,
+                           const char* metadata_sha256,
+                           sz_zarr_session_t** out_session, char** out_error) try {
+    if (out_error) *out_error = nullptr;
+    if (!out_session) return SZ_INVALID;
+    *out_session = nullptr;
+    if (!source || !*source) {
+        sdk_set_error(out_error, "source must be non-empty");
+        return SZ_INVALID;
+    }
+    const std::string src(source);
+    auto sess = std::make_unique<sz_zarr_session>();
+    sess->remote = sdk_is_remote_url(src);
+    sess->online = (online != 0);
+
+    if (sess->remote) {
+        if (!cache_dir || !*cache_dir) {
+            sdk_set_error(out_error, "remote Zarr session requires cache_dir");
+            return SZ_INVALID;
+        }
+        wf::flow::RemoteZarrOptions opt;
+        opt.url = src;
+        opt.cache_dir = fs::path(cache_dir);
+        opt.format = (format && *format) ? std::string(format) : std::string("auto");
+        opt.online = sess->online;
+        opt.allow_sparse_404 = true;
+        if (metadata_sha256 && *metadata_sha256) {
+            opt.metadata_sha256 = metadata_sha256;
+        }
+        try {
+            sess->cache = std::make_unique<wf::flow::ZarrCache>(opt);
+        } catch (const std::exception& e) {
+            const std::string msg = e.what();
+            sdk_set_error(out_error, msg);
+            if (msg.find("optional libcurl build") != std::string::npos) return SZ_UNSUPPORTED;
+            if (msg.find("SHA-256 mismatch") != std::string::npos ||
+                msg.find("metadata mismatch") != std::string::npos) {
+                return SZ_TAMPERED;
+            }
+            if (!sess->online && msg.find("unavailable") != std::string::npos) {
+                return SZ_NOT_FOUND;
+            }
+            return SZ_INVALID;
+        }
+        sess->local_root = sess->cache->local_root();
+        sess->pins_dir = sess->local_root / ".pins";
+        std::string unused_sha;
+        sdk_parse_zarr_encoding(sess->local_root, sess->meta_filename, unused_sha,
+                                sess->separator, sess->prefix_c, sess->is_v3, false);
+        const auto st = sess->cache->stats();
+        sess->meta_sha256 = st.metadata_sha256;
+        const fs::path meta_pin = sess->pins_dir / sdk_sha256_bytes(sess->meta_filename);
+        std::string existing_pin;
+        const PinStatus pin_status = sdk_read_pin(meta_pin, existing_pin);
+        if (pin_status == PinStatus::Corrupted) {
+            sdk_set_error(out_error, "cached CT object changed");
+            return SZ_TAMPERED;
+        }
+        if (pin_status == PinStatus::Valid) {
+            if (existing_pin != sess->meta_sha256) {
+                sdk_set_error(out_error, "cached CT object changed");
+                return SZ_TAMPERED;
+            }
+        } else if (sess->online) {
+            sdk_write_pin_atomic(sess->pins_dir, meta_pin, sess->meta_sha256);
+        }
+        sess->reader = std::make_unique<wf::flow::ArrayReader>(sess->local_root);
+        sess->shape = sess->cache->shape();
+        sess->chunks = sess->cache->chunks();
+    } else {
+        sess->local_root = fs::path(src);
+        if (!fs::is_directory(sess->local_root)) {
+            sdk_set_error(out_error, "missing local Zarr directory");
+            return SZ_NOT_FOUND;
+        }
+        sess->reader = std::make_unique<wf::flow::ArrayReader>(sess->local_root);
+        sdk_parse_zarr_encoding(sess->local_root, sess->meta_filename, sess->meta_sha256,
+                                sess->separator, sess->prefix_c, sess->is_v3, true);
+        if (metadata_sha256 && *metadata_sha256 && sess->meta_sha256 != metadata_sha256) {
+            sdk_set_error(out_error, "source metadata changed");
+            return SZ_TAMPERED;
+        }
+        sess->shape = sess->reader->shape();
+        sess->chunks = sess->reader->chunks();
+    }
+
+    if (sess->shape.size() != 3 || sess->chunks.size() != 3) {
+        sdk_set_error(out_error, "expected rank-3 ZYX Zarr array");
+        return SZ_INVALID;
+    }
+    *out_session = sess.release();
+    return 0;
+} catch (const std::bad_alloc&) {
+    return SZ_NO_MEMORY;
+} catch (const std::exception& e) {
+    sdk_set_error(out_error, e.what());
+    return SZ_INVALID;
+} catch (...) {
+    sdk_set_error(out_error, "unknown error opening Zarr session");
+    return SZ_INVALID;
+}
+
+SZ_API int sz_zarr_info_v1(const sz_zarr_session_t* session,
+                           char** out_json, char** out_error) try {
+    if (out_error) *out_error = nullptr;
+    if (!out_json) return SZ_INVALID;
+    *out_json = nullptr;
+    if (!session) {
+        sdk_set_error(out_error, "null Zarr session");
+        return SZ_INVALID;
+    }
+    Json::Object obj;
+    obj["local_root"] = Json(session->local_root.string());
+    obj["format"] = Json(std::string(session->is_v3 ? "v3" : "v2"));
+    obj["metadata_sha256"] = Json(session->meta_sha256);
+    obj["metadata_filename"] = Json(session->meta_filename);
+    obj["separator"] = Json(session->separator);
+    obj["remote"] = Json(session->remote);
+    auto to_json_list = [](const std::vector<std::size_t>& v) {
+        Json::List list;
+        list.reserve(v.size());
+        for (std::size_t x : v) list.emplace_back(Json::Number{std::to_string(x)});
+        return Json(std::move(list));
+    };
+    obj["shape"] = to_json_list(session->shape);
+    obj["chunks"] = to_json_list(session->chunks);
+    if (session->cache) {
+        const auto st = session->cache->stats();
+        obj["chunks_hit"] = Json(Json::Number{std::to_string(st.chunks_hit)});
+        obj["chunks_downloaded"] = Json(Json::Number{std::to_string(st.chunks_downloaded)});
+        obj["chunks_absent"] = Json(Json::Number{std::to_string(st.chunks_absent)});
+        obj["bytes_downloaded"] = Json(Json::Number{std::to_string(st.bytes_downloaded)});
+    } else {
+        obj["chunks_hit"] = Json(Json::Number{"0"});
+        obj["chunks_downloaded"] = Json(Json::Number{"0"});
+        obj["chunks_absent"] = Json(Json::Number{"0"});
+        obj["bytes_downloaded"] = Json(Json::Number{"0"});
+    }
+    Json::Object pins;
+    {
+        std::lock_guard<std::mutex> lk(session->mu);
+        for (const auto& [k, v] : session->chunk_pins) {
+            pins[k] = Json(v);
+        }
+    }
+    obj["chunks_sha256"] = Json(std::move(pins));
+    const std::string dumped = Json(std::move(obj)).dump();
+    *out_json = sdk_copy(dumped);
+    if (!*out_json) return SZ_NO_MEMORY;
+    return 0;
+} catch (const std::bad_alloc&) {
+    return SZ_NO_MEMORY;
+} catch (const std::exception& e) {
+    sdk_set_error(out_error, e.what());
+    return SZ_INVALID;
+} catch (...) {
+    sdk_set_error(out_error, "unknown error querying Zarr session");
+    return SZ_INVALID;
+}
+
+SZ_API int sz_zarr_crop_f64_v1(sz_zarr_session_t* session,
+                               const size_t* lo, const size_t* hi,
+                               double* destination, size_t count,
+                               char** out_error) try {
+    if (out_error) *out_error = nullptr;
+    if (!session || !lo || !hi || !destination || !count) {
+        sdk_set_error(out_error, "invalid crop arguments");
+        return SZ_INVALID;
+    }
+    size_t size = 1;
+    wf::flow::Shape start{}, stop{};
+    for (size_t i = 0; i < 3; ++i) {
+        start[i] = lo[i];
+        stop[i] = hi[i];
+        if (stop[i] <= start[i] || stop[i] > session->shape[i] || stop[i] - start[i] > count / size) {
+            sdk_set_error(out_error, "Invalid crop");
+            return SZ_INVALID;
+        }
+        size *= stop[i] - start[i];
+    }
+    if (size != count) {
+        sdk_set_error(out_error, "Invalid crop");
+        return SZ_INVALID;
+    }
+
+    const std::size_t cz0 = start[0] / session->chunks[0], cz1 = 1 + (stop[0] - 1) / session->chunks[0];
+    const std::size_t cy0 = start[1] / session->chunks[1], cy1 = 1 + (stop[1] - 1) / session->chunks[1];
+    const std::size_t cx0 = start[2] / session->chunks[2], cx1 = 1 + (stop[2] - 1) / session->chunks[2];
+
+    std::vector<std::string> keys;
+    keys.reserve((cz1 - cz0) * (cy1 - cy0) * (cx1 - cx0));
+    for (std::size_t cz = cz0; cz < cz1; ++cz)
+        for (std::size_t cy = cy0; cy < cy1; ++cy)
+            for (std::size_t cx = cx0; cx < cx1; ++cx)
+                keys.push_back(session->chunk_key(cz, cy, cx));
+
+    // Synchronize chunk pin discovery/registration across concurrent callers so each
+    // chunk is hashed at most once per session and chunk_pins is never raced.
+    std::vector<std::string> unpinned;
+    {
+        std::unique_lock<std::mutex> lk(session->mu);
+        for (;;) {
+            unpinned.clear();
+            bool wait_other = false;
+            for (const auto& key : keys) {
+                if (session->chunk_pins.contains(key)) continue;
+                if (session->pinning_in_flight.contains(key)) {
+                    wait_other = true;
+                    break;
+                }
+                unpinned.push_back(key);
+            }
+            if (wait_other) {
+                session->pin_cv.wait(lk);
+                continue;
+            }
+            for (const auto& key : unpinned) {
+                session->pinning_in_flight.insert(key);
+            }
+            break;
+        }
+    }
+    struct PinFlightGuard {
+        sz_zarr_session* sess;
+        const std::vector<std::string>& mine;
+        bool active = true;
+        ~PinFlightGuard() {
+            if (!active || mine.empty()) return;
+            {
+                std::lock_guard<std::mutex> lk(sess->mu);
+                for (const auto& k : mine) sess->pinning_in_flight.erase(k);
+            }
+            sess->pin_cv.notify_all();
+        }
+    } pin_flight{session, unpinned, !unpinned.empty()};
+
+    std::vector<std::pair<std::string, std::string>> new_pins;
+    new_pins.reserve(unpinned.size());
+
+    if (session->remote) {
+        std::vector<std::string> newly_fetched;
+        for (const auto& key : unpinned) {
+            const fs::path chunk_path = session->local_root / fs::path(key);
+            const fs::path absent_path = session->local_root / ".absent" / fs::path(key);
+            if (fs::exists(fs::symlink_status(chunk_path))) {
+                const fs::path pin_path = session->pins_dir / sdk_sha256_bytes(key);
+                std::string expected_pin;
+                const PinStatus ps = sdk_read_pin(pin_path, expected_pin);
+                if (ps == PinStatus::Corrupted) {
+                    sdk_set_error(out_error, "cached CT object changed");
+                    return SZ_TAMPERED;
+                }
+                const std::string actual = sdk_sha256_file(chunk_path);
+                if (ps == PinStatus::Valid && actual != expected_pin) {
+                    sdk_set_error(out_error, "cached CT object changed");
+                    return SZ_TAMPERED;
+                }
+                if (ps == PinStatus::Missing && session->online) {
+                    sdk_write_pin_atomic(session->pins_dir, pin_path, actual);
+                }
+                new_pins.emplace_back(key, actual);
+            } else if (fs::is_regular_file(fs::symlink_status(absent_path))) {
+                // Confirmed sparse-absent chunk: ArrayReader decodes as declared fill_value.
+                continue;
+            } else {
+                newly_fetched.push_back(key);
+            }
+        }
+        if (!newly_fetched.empty()) {
+            if (!session->online) {
+                sdk_set_error(out_error, "missing cached CT chunk");
+                return SZ_NOT_FOUND;
+            }
+            try {
+                session->cache->ensure_crop(start, stop);
+            } catch (const std::exception& e) {
+                const std::string msg = e.what();
+                sdk_set_error(out_error, msg);
+                if (msg.find("404") != std::string::npos ||
+                    msg.find("missing cached Zarr chunk") != std::string::npos) {
+                    return SZ_NOT_FOUND;
+                }
+                return SZ_INVALID;
+            }
+            for (const auto& key : newly_fetched) {
+                const fs::path chunk_path = session->local_root / fs::path(key);
+                const fs::path absent_path = session->local_root / ".absent" / fs::path(key);
+                if (!fs::is_regular_file(fs::symlink_status(chunk_path))) {
+                    if (fs::is_regular_file(fs::symlink_status(absent_path))) {
+                        // Sparse HTTP 404 chunk confirmed by ZarrCache.
+                        continue;
+                    }
+                    sdk_set_error(out_error, "missing cached CT chunk");
+                    return SZ_NOT_FOUND;
+                }
+                std::string digest;
+                if (!session->cache->downloaded_sha256(key, digest)) {
+                    digest = sdk_sha256_file(chunk_path);
+                }
+                const fs::path pin_path = session->pins_dir / sdk_sha256_bytes(key);
+                std::string existing_pin;
+                const PinStatus ps = sdk_read_pin(pin_path, existing_pin);
+                if (ps == PinStatus::Corrupted) {
+                    sdk_set_error(out_error, "cached CT object changed");
+                    return SZ_TAMPERED;
+                }
+                if (ps == PinStatus::Valid) {
+                    if (existing_pin != digest) {
+                        sdk_set_error(out_error, "remote CT object changed");
+                        return SZ_TAMPERED;
+                    }
+                } else {
+                    sdk_write_pin_atomic(session->pins_dir, pin_path, digest);
+                }
+                new_pins.emplace_back(key, std::move(digest));
+            }
+        }
+        if (!unpinned.empty()) {
+            std::lock_guard<std::mutex> lk(session->mu);
+            for (auto& [k, d] : new_pins) session->chunk_pins.emplace(std::move(k), std::move(d));
+            for (const auto& k : unpinned) session->pinning_in_flight.erase(k);
+            pin_flight.active = false;
+            session->pin_cv.notify_all();
+        }
+        const auto data = session->reader->crop(start, stop);
+        if (data.data.size() != count) {
+            sdk_set_error(out_error, "Cannot decode native CT crop");
+            return SZ_INVALID;
+        }
+        std::copy(data.data.begin(), data.data.end(), destination);
+        return 0;
+    }
+
+    // Local session backed by persistent ArrayReader.
+    for (const auto& key : unpinned) {
+        const fs::path chunk_path = session->local_root / fs::path(key);
+        const fs::path absent_path = session->local_root / ".absent" / fs::path(key);
+        if (!fs::is_regular_file(fs::symlink_status(chunk_path))) {
+            if (fs::is_regular_file(fs::symlink_status(absent_path))) {
+                continue;
+            }
+            sdk_set_error(out_error, "missing local CT chunk");
+            return SZ_NOT_FOUND;
+        }
+        new_pins.emplace_back(key, sdk_sha256_file(chunk_path));
+    }
+    if (!unpinned.empty()) {
+        std::lock_guard<std::mutex> lk(session->mu);
+        for (auto& [k, d] : new_pins) session->chunk_pins.emplace(std::move(k), std::move(d));
+        for (const auto& k : unpinned) session->pinning_in_flight.erase(k);
+        pin_flight.active = false;
+        session->pin_cv.notify_all();
+    }
+    const auto data = session->reader->crop(start, stop);
+    if (data.data.size() != count) {
+        sdk_set_error(out_error, "Cannot decode native CT crop");
+        return SZ_INVALID;
+    }
+    std::copy(data.data.begin(), data.data.end(), destination);
+    return 0;
+} catch (const std::bad_alloc&) {
+    return SZ_NO_MEMORY;
+} catch (const std::exception& e) {
+    sdk_set_error(out_error, e.what());
+    return SZ_INVALID;
+} catch (...) {
+    sdk_set_error(out_error, "Cannot decode native CT crop");
+    return SZ_INVALID;
+}
+
+SZ_API int sz_zarr_verify_v1(const sz_zarr_session_t* session, char** out_error) try {
+    if (out_error) *out_error = nullptr;
+    if (!session) {
+        sdk_set_error(out_error, "null Zarr session");
+        return SZ_INVALID;
+    }
+    if (session->cache) {
+        try {
+            session->cache->verify_metadata_pin();
+        } catch (const std::exception&) {
+            sdk_set_error(out_error, "source metadata changed");
+            return SZ_TAMPERED;
+        }
+    } else {
+        const fs::path meta_path = session->local_root / session->meta_filename;
+        if (!fs::is_regular_file(fs::symlink_status(meta_path)) ||
+            sdk_sha256_file(meta_path) != session->meta_sha256) {
+            sdk_set_error(out_error, "source metadata changed");
+            return SZ_TAMPERED;
+        }
+    }
+    std::vector<std::pair<std::string, std::string>> pins_snapshot;
+    {
+        std::lock_guard<std::mutex> lk(session->mu);
+        pins_snapshot.reserve(session->chunk_pins.size());
+        for (const auto& [k, v] : session->chunk_pins) pins_snapshot.emplace_back(k, v);
+    }
+    for (const auto& [key, expected] : pins_snapshot) {
+        const fs::path chunk_path = session->local_root / fs::path(key);
+        if (!fs::is_regular_file(fs::symlink_status(chunk_path)) ||
+            sdk_sha256_file(chunk_path) != expected) {
+            sdk_set_error(out_error, "source chunk changed");
+            return SZ_TAMPERED;
+        }
+    }
+    return 0;
+} catch (const std::bad_alloc&) {
+    return SZ_NO_MEMORY;
+} catch (const std::exception&) {
+    sdk_set_error(out_error, "source chunk changed");
+    return SZ_TAMPERED;
+} catch (...) {
+    sdk_set_error(out_error, "source chunk changed");
+    return SZ_TAMPERED;
+}
+
+SZ_API void sz_zarr_close_v1(sz_zarr_session_t* session) {
+    delete session;
 }
 
 SZ_API int sz_run_v1(const char* const* args,size_t count,char** result,char** error) try {

@@ -368,6 +368,316 @@ int main(int argc, char** argv) {
         expect(bad_flag_threw, "flag option with non-true value must throw SZ_INVALID");
     }
 
+    // Persistent Zarr session C ABI: open, info, crop, verify, tamper detection, not-found, close,
+    // and compatibility of stateless sz_read_crop_f64_v1.
+    {
+        sz_zarr_session_t* null_sess = nullptr;
+        char* zerr = nullptr;
+        char* zinfo = nullptr;
+        expect(sz_zarr_open_v1(nullptr, nullptr, nullptr, 0, nullptr, &null_sess, &zerr) == SZ_INVALID && !null_sess,
+               "sz_zarr_open_v1 rejects null source");
+        sz_free_v1(zerr);
+        zerr = nullptr;
+        expect(sz_zarr_info_v1(nullptr, &zinfo, &zerr) == SZ_INVALID && !zinfo,
+               "sz_zarr_info_v1 rejects null session");
+        sz_free_v1(zerr);
+        zerr = nullptr;
+        expect(sz_zarr_verify_v1(nullptr, &zerr) == SZ_INVALID, "sz_zarr_verify_v1 rejects null session");
+        sz_free_v1(zerr);
+        zerr = nullptr;
+        sz_zarr_close_v1(nullptr);
+
+        const fs::path zdir = scratch / "zarr_sdk";
+        fs::create_directories(zdir);
+        const std::string zarray =
+            R"({"zarr_format":2,"shape":[2,2,4],"chunks":[2,2,2],"dtype":"|u1","order":"C",)"
+            R"("filters":null,"compressor":null,"fill_value":0,"dimension_separator":"."})";
+        {
+            std::ofstream(zdir / ".zarray", std::ios::binary) << zarray;
+            const std::string c0 = {1, 2, 3, 4, 5, 6, 7, 8};
+            const std::string c1 = {11, 12, 13, 14, 15, 16, 17, 18};
+            std::ofstream(zdir / "0.0.0", std::ios::binary) << c0;
+            std::ofstream(zdir / "0.0.1", std::ios::binary) << c1;
+        }
+
+        sz_zarr_session_t* sess = nullptr;
+        expect(sz_zarr_open_v1(zdir.c_str(), nullptr, "v2", 0, nullptr, &sess, &zerr) == 0 && sess != nullptr,
+               "sz_zarr_open_v1 opens local Zarr v2 array");
+        sz_free_v1(zerr);
+        zerr = nullptr;
+
+        expect(sz_zarr_info_v1(sess, &zinfo, &zerr) == 0 && zinfo != nullptr,
+               "sz_zarr_info_v1 returns JSON");
+        if (zinfo) {
+            const std::string info_str(zinfo);
+            expect(info_str.find("\"metadata_sha256\":") != std::string::npos &&
+                       info_str.find("\"shape\":[2,2,4]") != std::string::npos &&
+                       info_str.find("\"chunks\":[2,2,2]") != std::string::npos,
+                   "sz_zarr_info_v1 reports geometry and metadata digest");
+        }
+        sz_free_v1(zinfo);
+        sz_free_v1(zerr);
+        zinfo = zerr = nullptr;
+
+        const size_t lo0[3] = {0, 0, 0}, hi0[3] = {2, 2, 2};
+        double buf0[8]{};
+        expect(sz_zarr_crop_f64_v1(sess, lo0, hi0, buf0, 8, &zerr) == 0 && buf0[0] == 1.0 && buf0[7] == 8.0,
+               "sz_zarr_crop_f64_v1 reads first chunk");
+        sz_free_v1(zerr);
+        zerr = nullptr;
+
+        expect(sz_zarr_info_v1(sess, &zinfo, &zerr) == 0 && zinfo != nullptr, "sz_zarr_info_v1 after first crop");
+        if (zinfo) {
+            const std::string info_str(zinfo);
+            expect(info_str.find("\"0.0.0\":") != std::string::npos &&
+                       info_str.find("\"0.0.1\":") == std::string::npos,
+                   "sz_zarr_info_v1 pins only touched chunks");
+        }
+        sz_free_v1(zinfo);
+        sz_free_v1(zerr);
+        zinfo = zerr = nullptr;
+
+        const size_t lo1[3] = {0, 0, 0}, hi1[3] = {2, 2, 4};
+        double buf1[16]{}, ref1[16]{};
+        expect(sz_zarr_crop_f64_v1(sess, lo1, hi1, buf1, 16, &zerr) == 0,
+               "sz_zarr_crop_f64_v1 reads full array");
+        sz_free_v1(zerr);
+        zerr = nullptr;
+        expect(sz_read_crop_f64_v1(zdir.c_str(), lo1, hi1, ref1, 16) == 0,
+               "sz_read_crop_f64_v1 remains intact");
+        bool parity = true;
+        for (size_t i = 0; i < 16; ++i)
+            if (buf1[i] != ref1[i]) parity = false;
+        expect(parity, "sz_zarr_crop_f64_v1 matches sz_read_crop_f64_v1");
+
+        expect(sz_zarr_verify_v1(sess, &zerr) == 0, "sz_zarr_verify_v1 passes before tampering");
+        sz_free_v1(zerr);
+        zerr = nullptr;
+
+        {
+            std::ofstream(zdir / "0.0.0", std::ios::binary) << std::string(8, '\0');
+        }
+        expect(sz_zarr_verify_v1(sess, &zerr) == SZ_TAMPERED, "sz_zarr_verify_v1 detects chunk tampering");
+        sz_free_v1(zerr);
+        zerr = nullptr;
+
+        {
+            const std::string c0 = {1, 2, 3, 4, 5, 6, 7, 8};
+            std::ofstream(zdir / "0.0.0", std::ios::binary) << c0;
+            std::ofstream(zdir / ".zarray", std::ios::binary) << zarray << "\n";
+        }
+        expect(sz_zarr_verify_v1(sess, &zerr) == SZ_TAMPERED, "sz_zarr_verify_v1 detects metadata tampering");
+        sz_free_v1(zerr);
+        zerr = nullptr;
+        sz_zarr_close_v1(sess);
+
+        {
+            std::ofstream(zdir / ".zarray", std::ios::binary) << zarray;
+            fs::remove(zdir / "0.0.1");
+        }
+        sz_zarr_session_t* miss_sess = nullptr;
+        expect(sz_zarr_open_v1(zdir.c_str(), nullptr, "v2", 0, nullptr, &miss_sess, &zerr) == 0 && miss_sess,
+               "open session with missing chunk");
+        sz_free_v1(zerr);
+        zerr = nullptr;
+        const size_t lo_m[3] = {0, 0, 2}, hi_m[3] = {2, 2, 4};
+        expect(sz_zarr_crop_f64_v1(miss_sess, lo_m, hi_m, buf0, 8, &zerr) == SZ_NOT_FOUND,
+               "sz_zarr_crop_f64_v1 returns SZ_NOT_FOUND for missing chunk");
+        sz_free_v1(zerr);
+        zerr = nullptr;
+        sz_zarr_close_v1(miss_sess);
+
+        // Regression 1: SSRF / plaintext HTTP / arbitrary host rejection by default.
+        for (const char* bad_url : {
+                 "http://127.0.0.1:8080/scan/0",
+                 "http://169.254.169.254/latest/meta-data",
+                 "http://vesuvius-challenge-open-data.s3.amazonaws.com/scroll/0",
+                 "https://example.com/scroll/0",
+                 "s3://other-public-bucket/scroll/0"}) {
+            sz_zarr_session_t* bad_sess = nullptr;
+            const int rc = sz_zarr_open_v1(bad_url, (scratch / "bad_cache").c_str(), "auto", 0, nullptr,
+                                           &bad_sess, &zerr);
+            expect(rc == SZ_INVALID && !bad_sess, std::string("reject disallowed URL: ") + bad_url);
+            sz_free_v1(zerr);
+            zerr = nullptr;
+        }
+
+        // Regression 2: Existing offline cache without .pins/ (both plain v2 and sharded v3 .remote_zarr.json).
+        {
+            const std::string v2_url = "https://vesuvius-challenge-open-data.s3.amazonaws.com/test_offline_v2/0";
+            const fs::path off_cache = scratch / "offline_compat_cache";
+            const fs::path v2_root = off_cache / "976669c77aead29135dfd716136347f9";
+            fs::create_directories(v2_root / ".absent");
+            const std::string c0 = {1, 2, 3, 4, 5, 6, 7, 8};
+            std::ofstream(v2_root / ".zarray", std::ios::binary) << zarray;
+            std::ofstream(v2_root / "0.0.0", std::ios::binary) << c0;
+            std::ofstream(v2_root / ".absent/0.0.1", std::ios::binary) << "";
+            expect(!fs::exists(v2_root / ".pins"), "legacy cache has no .pins dir");
+
+            sz_zarr_session_t* off_sess = nullptr;
+            expect(sz_zarr_open_v1(v2_url.c_str(), off_cache.c_str(), "auto", 0, nullptr, &off_sess, &zerr) == 0 &&
+                       off_sess != nullptr,
+                   "offline open succeeds on existing cache without .pins/");
+            sz_free_v1(zerr);
+            zerr = nullptr;
+            double off_buf[16]{};
+            const size_t olo[3] = {0, 0, 0}, ohi[3] = {2, 2, 4};
+            expect(sz_zarr_crop_f64_v1(off_sess, olo, ohi, off_buf, 16, &zerr) == 0 &&
+                       off_buf[0] == 1.0 && off_buf[1] == 2.0 && off_buf[2] == 0.0 &&
+                       off_buf[13] == 8.0 && off_buf[15] == 0.0,
+                   "offline crop reads cached chunk and sparse .absent fill value without .pins/");
+            sz_free_v1(zerr);
+            zerr = nullptr;
+            expect(sz_zarr_verify_v1(off_sess, &zerr) == 0, "offline verify passes on legacy cache");
+            sz_free_v1(zerr);
+            zerr = nullptr;
+            sz_zarr_close_v1(off_sess);
+
+            // Sharded Zarr v3 existing cache with .remote_zarr.json and no .pins/.
+            const std::string v3_url = "https://vesuvius-challenge-open-data.s3.amazonaws.com/test_sharded_v3/0";
+            const fs::path sharded_root = off_cache / "551c131f161a719511bb18ef829e3256";
+            fs::create_directories(sharded_root / "c/0/0");
+            fs::create_directories(sharded_root / ".absent/c/0/0");
+            const std::string sharded_meta =
+                R"({"zarr_format":3,"node_type":"array","shape":[2,2,4],"data_type":"uint8",)"
+                R"("chunk_grid":{"name":"regular","configuration":{"chunk_shape":[2,2,4]}},)"
+                R"("chunk_key_encoding":{"name":"default","configuration":{"separator":"/"}},)"
+                R"("fill_value":9,"codecs":[{"name":"sharding_indexed","configuration":{)"
+                R"("chunk_shape":[2,2,2],"codecs":[{"name":"bytes","configuration":{"endian":"little"}}],)"
+                R"("index_codecs":[{"name":"bytes","configuration":{"endian":"little"}}],"index_location":"end"}}]})";
+            const std::string sharded_sha = "b9a494ce18ce376636358f9eaba3b66082f59f2ca0369adb188a4797ed12ded6";
+            std::ofstream(sharded_root / ".remote_zarr.json", std::ios::binary) << sharded_meta;
+            std::ofstream(sharded_root / "c/0/0/0", std::ios::binary) << c0;
+            std::ofstream(sharded_root / ".absent/c/0/0/1", std::ios::binary) << "";
+
+            sz_zarr_session_t* v3_sess = nullptr;
+            expect(sz_zarr_open_v1(v3_url.c_str(), off_cache.c_str(), "v3", 0, sharded_sha.c_str(),
+                                   &v3_sess, &zerr) == 0 && v3_sess != nullptr,
+                   "offline open succeeds on sharded v3 .remote_zarr.json cache without .pins/");
+            sz_free_v1(zerr);
+            zerr = nullptr;
+            double v3_buf[16]{};
+            expect(sz_zarr_crop_f64_v1(v3_sess, olo, ohi, v3_buf, 16, &zerr) == 0 &&
+                       v3_buf[0] == 1.0 && v3_buf[1] == 2.0 && v3_buf[2] == 9.0 &&
+                       v3_buf[13] == 8.0 && v3_buf[15] == 9.0,
+                   "sharded v3 offline crop decodes present chunk and sparse fill_value=9");
+            sz_free_v1(zerr);
+            zerr = nullptr;
+            sz_zarr_close_v1(v3_sess);
+
+            // Mismatched metadata_sha256 against .remote_zarr.json fails closed with SZ_TAMPERED.
+            const std::string wrong_sha(64, '0');
+            sz_zarr_session_t* bad_v3 = nullptr;
+            expect(sz_zarr_open_v1(v3_url.c_str(), off_cache.c_str(), "auto", 0, wrong_sha.c_str(),
+                                   &bad_v3, &zerr) == SZ_TAMPERED && !bad_v3,
+                   "mismatched metadata_sha256 on .remote_zarr.json fails closed with SZ_TAMPERED");
+            sz_free_v1(zerr);
+            zerr = nullptr;
+
+            // Tampering with materialized zarr.json vs .remote_zarr.json fails closed with SZ_TAMPERED.
+            {
+                std::ofstream(sharded_root / "zarr.json", std::ios::binary | std::ios::app) << " ";
+            }
+            expect(sz_zarr_open_v1(v3_url.c_str(), off_cache.c_str(), "auto", 0, nullptr,
+                                   &bad_v3, &zerr) == SZ_TAMPERED && !bad_v3,
+                   "tampered materialized zarr.json vs .remote_zarr.json fails closed with SZ_TAMPERED");
+            sz_free_v1(zerr);
+            zerr = nullptr;
+        }
+
+        // Regression 3: Local Zarr v3 with sparse .absent chunk and format="auto".
+        {
+            const fs::path z3dir = scratch / "zarr_sdk_v3";
+            fs::create_directories(z3dir / "c/0/0");
+            fs::create_directories(z3dir / ".absent/c/0/0");
+            const std::string z3meta =
+                R"({"zarr_format":3,"node_type":"array","shape":[2,2,4],"data_type":"uint8",)"
+                R"("chunk_grid":{"name":"regular","configuration":{"chunk_shape":[2,2,2]}},)"
+                R"("chunk_key_encoding":{"name":"default","configuration":{"separator":"/"}},)"
+                R"("fill_value":7,"codecs":[{"name":"bytes","configuration":{"endian":"little"}}]})";
+            std::ofstream(z3dir / "zarr.json", std::ios::binary) << z3meta;
+            const std::string c0 = {10, 11, 12, 13, 14, 15, 16, 17};
+            std::ofstream(z3dir / "c/0/0/0", std::ios::binary) << c0;
+            std::ofstream(z3dir / ".absent/c/0/0/1", std::ios::binary) << "";
+
+            sz_zarr_session_t* z3sess = nullptr;
+            expect(sz_zarr_open_v1(z3dir.c_str(), nullptr, "auto", 0, nullptr, &z3sess, &zerr) == 0 && z3sess,
+                   "sz_zarr_open_v1 auto-detects Zarr v3");
+            sz_free_v1(zerr);
+            zerr = nullptr;
+            expect(sz_zarr_info_v1(z3sess, &zinfo, &zerr) == 0 && zinfo &&
+                       std::string(zinfo).find("\"format\":\"v3\"") != std::string::npos,
+                   "sz_zarr_info_v1 reports format v3");
+            sz_free_v1(zinfo);
+            sz_free_v1(zerr);
+            zinfo = zerr = nullptr;
+            const size_t lo3[3] = {0, 0, 0}, hi3[3] = {2, 2, 4};
+            double buf3[16]{};
+            expect(sz_zarr_crop_f64_v1(z3sess, lo3, hi3, buf3, 16, &zerr) == 0 &&
+                       buf3[0] == 10.0 && buf3[1] == 11.0 && buf3[2] == 7.0 &&
+                       buf3[13] == 17.0 && buf3[15] == 7.0,
+                   "Zarr v3 crop decodes present chunk and sparse fill_value=7");
+            sz_free_v1(zerr);
+            zerr = nullptr;
+            expect(sz_zarr_verify_v1(z3sess, &zerr) == 0, "Zarr v3 verify succeeds with sparse chunk");
+            sz_free_v1(zerr);
+            zerr = nullptr;
+            sz_zarr_close_v1(z3sess);
+        }
+
+        // Regression 4: Concurrent sz_zarr_crop_f64_v1, sz_zarr_info_v1, and sz_zarr_verify_v1 calls.
+        {
+            const std::string c1 = {11, 12, 13, 14, 15, 16, 17, 18};
+            std::ofstream(zdir / "0.0.1", std::ios::binary) << c1;
+            sz_zarr_session_t* conc_sess = nullptr;
+            expect(sz_zarr_open_v1(zdir.c_str(), nullptr, "auto", 0, nullptr, &conc_sess, &zerr) == 0 && conc_sess,
+                   "open session for concurrency test");
+            sz_free_v1(zerr);
+            zerr = nullptr;
+
+            std::atomic<int> conc_errors{0};
+            std::vector<std::thread> workers;
+            for (int t = 0; t < 8; ++t) {
+                workers.emplace_back([&, t]() {
+                    for (int iter = 0; iter < 40; ++iter) {
+                        const size_t lo[3] = {0, 0, (t + iter) % 2 == 0 ? 0u : 2u};
+                        const size_t hi[3] = {2, 2, (t + iter) % 2 == 0 ? 4u : 4u};
+                        const size_t cnt = 2 * 2 * (hi[2] - lo[2]);
+                        double buf[16]{};
+                        char* terr = nullptr;
+                        if (sz_zarr_crop_f64_v1(conc_sess, lo, hi, buf, cnt, &terr) != 0) {
+                            conc_errors.fetch_add(1, std::memory_order_relaxed);
+                        }
+                        sz_free_v1(terr);
+                        if (lo[2] == 0 && (buf[0] != 1.0 || buf[15] != 18.0)) {
+                            conc_errors.fetch_add(1, std::memory_order_relaxed);
+                        }
+                        if (lo[2] == 2 && (buf[0] != 11.0 || buf[7] != 18.0)) {
+                            conc_errors.fetch_add(1, std::memory_order_relaxed);
+                        }
+                        if (iter % 10 == 0) {
+                            char* tinfo = nullptr;
+                            char* ierr = nullptr;
+                            if (sz_zarr_info_v1(conc_sess, &tinfo, &ierr) != 0 || !tinfo) {
+                                conc_errors.fetch_add(1, std::memory_order_relaxed);
+                            }
+                            sz_free_v1(tinfo);
+                            sz_free_v1(ierr);
+                            char* verr = nullptr;
+                            if (sz_zarr_verify_v1(conc_sess, &verr) != 0) {
+                                conc_errors.fetch_add(1, std::memory_order_relaxed);
+                            }
+                            sz_free_v1(verr);
+                        }
+                    }
+                });
+            }
+            for (auto& w : workers) w.join();
+            expect(conc_errors.load() == 0, "concurrent sz_zarr_crop_f64_v1/info/verify succeeded without races");
+            sz_zarr_close_v1(conc_sess);
+        }
+    }
+
     fs::remove_all(scratch);
     if (failures) return 1;
     std::cout << "sdk: " << commands.size() << " commands, PASS\n";

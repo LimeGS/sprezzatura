@@ -161,6 +161,8 @@ public:
     std::size_t absent_chunk_reads() const;
     /// Return a thread-safe snapshot of cache statistics and provenance.
     ZarrCacheStats stats() const;
+    /// Look up the lowercase SHA-256 computed in memory when a chunk was downloaded during this session.
+    bool downloaded_sha256(const std::string& key, std::string& out_sha256) const;
 };
 
 } // namespace wf::flow

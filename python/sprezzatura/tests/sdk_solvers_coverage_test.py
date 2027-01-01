@@ -316,6 +316,140 @@ class ProblemAndSolverTests(unittest.TestCase):
                 )
             )
 
+    def test_edge_rows_numpy_python_parity(self) -> None:
+        shape = (3, 4, 5)
+        n = math.prod(shape)
+        big = sys.float_info.max * 0.75
+        grads = tuple(
+            (
+                big if i in (0, 1) else (i % 7) * 0.125 - 0.375,
+                -1.0 if i == 2 else (1.0 if i == 2 + shape[2] else ((i // 7) % 5) * 0.25),
+                ((i // 35) % 3) * 0.5 - 0.25,
+            )
+            for i in range(n)
+        )
+        weights = tuple(
+            big if i in (0, 1) else 1.0 + (i % 11) * 0.125 for i in range(n)
+        )
+        spacing = (1.0, 2.0, 2.5)
+        prob = FieldProblem(
+            shape_zyx=shape,
+            spacing_xyz_um=spacing,
+            gradients_xyz=grads,
+            weights=weights,
+            anchors=((0, 0.0), (n - 1, 3.25)),
+            pairs=((0, n - 1, 0.5),),
+        )
+
+        # Full FieldProblem.prepared() byte-identical between NumPy and pure Python
+        raw_np = prob.prepared()
+        with patch.object(problem, "_numpy", return_value=None):
+            raw_py = prob.prepared()
+        self.assertEqual(raw_np, raw_py)
+
+        # Full edge_rows() parity (tuples and NumPy arrays)
+        lines_np = list(problem.edge_rows(shape, grads, weights, spacing))
+        lines_arr = list(
+            problem.edge_rows(
+                shape,
+                np.asarray(grads, dtype=np.float64),
+                np.asarray(weights, dtype=np.float64),
+                spacing,
+            )
+        )
+        with patch.object(problem, "_numpy", return_value=None):
+            lines_py = list(problem.edge_rows(shape, grads, weights, spacing))
+        self.assertEqual(lines_np, lines_py)
+        self.assertEqual(lines_arr, lines_py)
+
+        # Partial halo crops: first > 0, count < len(gradients), storage_shape != shape
+        g_grid = np.asarray(grads, dtype=np.float64).reshape(*shape, 3)
+        w_grid = np.asarray(weights, dtype=np.float64).reshape(shape)
+        # Interior z=1, y=0..2, x=0..5 -> first = 1*4*5 = 20, count = 1*2*5 = 10
+        # Positive halo extends z to 3, y to 3, x to 5 -> storage_shape = (2, 3, 5)
+        g_crop = g_grid[1:3, 0:3, 0:5].reshape(-1, 3)
+        w_crop = w_grid[1:3, 0:3, 0:5].ravel()
+        halo_kwargs = {
+            "first": 20,
+            "count": 10,
+            "storage_shape": (2, 3, 5),
+        }
+        halo_np = list(problem.edge_rows(shape, g_crop, w_crop, spacing, **halo_kwargs))
+        with patch.object(problem, "_numpy", return_value=None):
+            halo_py = list(
+                problem.edge_rows(shape, g_crop, w_crop, spacing, **halo_kwargs)
+            )
+        self.assertEqual(halo_np, halo_py)
+        self.assertTrue(len(halo_np) > 0)
+
+        # Empty count and 1x1x1 grid parity
+        self.assertEqual(
+            list(problem.edge_rows(shape, g_crop, w_crop, spacing, count=0)), []
+        )
+        self.assertEqual(
+            list(problem.edge_rows((1, 1, 1), ((1.0, 2.0, 3.0),), (1.0,), spacing)), []
+        )
+
+        # Error parity: cancellation to zero, subnormal, non-finite, target underflow
+        error_cases = [
+            # Cancellation to zero (a != -b, (a + b) * 0.5 == 0)
+            (
+                (1, 1, 2),
+                ((5e-324, 0.0, 0.0), (0.0, 0.0, 0.0)),
+                (1.0, 1.0),
+                (1.0, 1.0, 1.0),
+                "unrepresentable observation mean",
+            ),
+            # Subnormal observation mean
+            (
+                (1, 1, 2),
+                ((sys.float_info.min, 0.0, 0.0), (-sys.float_info.min * 0.5, 0.0, 0.0)),
+                (1.0, 1.0),
+                (1.0, 1.0, 1.0),
+                "subnormal observation",
+            ),
+            # Subnormal target
+            (
+                (1, 1, 2),
+                ((sys.float_info.min, 0.0, 0.0), (sys.float_info.min, 0.0, 0.0)),
+                (1.0, 1.0),
+                (0.5, 1.0, 1.0),
+                "subnormal observation",
+            ),
+            # Target underflow to zero
+            (
+                (1, 1, 2),
+                ((sys.float_info.min, 0.0, 0.0), (sys.float_info.min, 0.0, 0.0)),
+                (1.0, 1.0),
+                (1e-20, 1.0, 1.0),
+                "unrepresentable observation",
+            ),
+            # Non-finite target overflow
+            (
+                (1, 1, 2),
+                ((sys.float_info.max, 0.0, 0.0), (sys.float_info.max, 0.0, 0.0)),
+                (1.0, 1.0),
+                (2.0, 1.0, 1.0),
+                "expected a finite scalar",
+            ),
+            # Non-finite NaN gradient
+            (
+                (1, 1, 2),
+                ((math.nan, 0.0, 0.0), (1.0, 0.0, 0.0)),
+                (1.0, 1.0),
+                (1.0, 1.0, 1.0),
+                "expected a finite scalar",
+            ),
+        ]
+        for s_case, g_case, w_case, sp_case, pattern in error_cases:
+            with self.assertRaisesRegex(ValueError, pattern):
+                list(problem.edge_rows(s_case, g_case, w_case, sp_case))
+            with (
+                patch.object(problem, "_numpy", return_value=None),
+                self.assertRaisesRegex(ValueError, pattern),
+            ):
+                list(problem.edge_rows(s_case, g_case, w_case, sp_case))
+
     @unittest.skipUnless(SOLVER_LIB.is_file(), "libwf_solver.so not built")
     def test_solve_rows_all_methods_and_errors(self) -> None:
         prob = _make_small_problem()

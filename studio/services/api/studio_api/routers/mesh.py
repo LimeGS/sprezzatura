@@ -1,15 +1,15 @@
 """Mesh input catalog, metadata-only stream registration and native C++ flattening."""
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Header, Query, status
+from fastapi import APIRouter, Query, status
 from pydantic import Field
 
 from ..auth import DbSession
 from ..schemas import BaseModel
 from ..services import flattening as flattening_service
 from ..services import mesh_extraction
-from .deps import OperatorProject, ViewerProject, next_cursor, page_params
+from .deps import OperatorProject, OptionalIdempotencyKey, ViewerProject, next_cursor, page_params
 
 router = APIRouter(tags=["mesh"])
 
@@ -37,7 +37,10 @@ class MeshStreamCreate(BaseModel):
 
 @router.get("/projects/{project_id}/mesh-sources")
 def list_mesh_sources(
-    context: ViewerProject, session: DbSession, limit: int = Query(default=50, ge=1, le=100), cursor: str | None = None
+    context: ViewerProject,
+    session: DbSession,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    cursor: str | None = None,
 ):
     limit, offset = page_params(limit, cursor)
     values, more = mesh_extraction.sources(session, context.project.id, limit, offset)
@@ -45,7 +48,9 @@ def list_mesh_sources(
 
 
 @router.get("/projects/{project_id}/mesh-field-range")
-def mesh_field_range(context: ViewerProject, session: DbSession, source_id: str = Query(min_length=1, max_length=400)):
+def mesh_field_range(
+    context: ViewerProject, session: DbSession, source_id: Annotated[str, Query(min_length=1, max_length=400)]
+):
     return mesh_extraction.field_range(session, context.project.id, source_id)
 
 
@@ -69,7 +74,7 @@ def flatten_mesh(
     payload: MeshFlattenCreate,
     context: OperatorProject,
     session: DbSession,
-    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    idempotency_key: OptionalIdempotencyKey = None,
 ):
     """Flatten a native C++ engine mesh product or registered .obj asset via sprezzatura."""
     return flattening_service.flatten_mesh_native(session, context, payload, idempotency_key=idempotency_key)

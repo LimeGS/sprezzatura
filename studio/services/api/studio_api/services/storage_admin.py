@@ -200,7 +200,14 @@ def _run_bundle_revisions(session: Session, run_id: str) -> set[str]:
     return matched
 
 
-def retention_preview(session: Session, *, project_id: str, grace_days: int, include_cache: bool = True) -> dict:
+def retention_preview(
+    session: Session,
+    *,
+    project_id: str,
+    grace_days: int,
+    include_cache: bool = False,
+    allow_global_cache: bool = False,
+) -> dict:
     cutoff = _utcnow() - timedelta(days=grace_days)
     pinned = _pinned_revisions(session, project_id)
     candidates: list[dict] = []
@@ -235,10 +242,13 @@ def retention_preview(session: Session, *, project_id: str, grace_days: int, inc
                 "reason": "terminal run past the grace window",
             }
         )
-    cache = cache_root()
-    cache_bytes = _tree_bytes(cache)
-    if include_cache and cache_bytes:
-        candidates.append({"kind": "cache", "path": str(cache), "bytes": cache_bytes, "reason": "rebuildable cache"})
+    if include_cache and allow_global_cache:
+        cache = cache_root()
+        cache_bytes = _tree_bytes(cache)
+        if cache_bytes:
+            candidates.append(
+                {"kind": "cache", "path": str(cache), "bytes": cache_bytes, "reason": "rebuildable cache"}
+            )
     return {
         "dry_run": True,
         "grace_days": grace_days,
@@ -257,15 +267,26 @@ def apply_retention(
     grace_days: int,
     include_cache: bool,
     correlation_id: str,
+    allow_global_cache: bool = False,
 ) -> dict:
-    preview = retention_preview(session, project_id=project_id, grace_days=grace_days, include_cache=include_cache)
+    if include_cache and not allow_global_cache:
+        raise ApiError(403, "FORBIDDEN", "studio admin role required for global cache cleanup")
+    preview = retention_preview(
+        session,
+        project_id=project_id,
+        grace_days=grace_days,
+        include_cache=include_cache,
+        allow_global_cache=allow_global_cache,
+    )
     removed = 0
     freed = 0
+    workspaces = managed_root("workspaces").resolve()
+    cache = cache_root().resolve()
     for candidate in preview["candidates"]:
         path = Path(candidate["path"]).resolve()
-        if not path.is_relative_to(managed_root("workspaces").resolve()) and not path.is_relative_to(
-            cache_root().resolve()
-        ):
+        in_workspaces = path.is_relative_to(workspaces)
+        in_cache = allow_global_cache and path.is_relative_to(cache)
+        if not in_workspaces and not in_cache:
             raise ApiError(409, "UNSAFE_RETENTION_PATH", "retention refused a path outside managed namespaces")
         if not path.exists():
             continue

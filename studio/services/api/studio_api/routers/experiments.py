@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Header, status
+from fastapi import APIRouter, status
 from sqlalchemy import select
 
 from ..auth import CurrentPrincipal, DbSession
@@ -12,7 +12,7 @@ from ..schemas import EvaluationCreate, ExperimentCreate
 from ..services import experiments as experiments_service
 from ..services.runs import check_recipe_role, run_dict
 from ..settings import settings
-from .deps import OperatorProject, ViewerProject
+from .deps import CorrelationId, OperatorProject, ViewerProject
 
 router = APIRouter(tags=["experiments"])
 
@@ -33,7 +33,7 @@ def create_experiment(
     context: OperatorProject,
     session: DbSession,
     principal: CurrentPrincipal,
-    x_correlation_id: str | None = Header(default=None),
+    x_correlation_id: CorrelationId = None,
 ) -> dict:
     check_recipe_role(payload.recipe_id, context.role)
     experiment = experiments_service.create_experiment(
@@ -61,7 +61,7 @@ def launch_experiment(
     context: OperatorProject,
     session: DbSession,
     principal: CurrentPrincipal,
-    x_correlation_id: str | None = Header(default=None),
+    x_correlation_id: CorrelationId = None,
 ) -> dict:
     created = experiments_service.launch_experiment(
         session,
@@ -94,7 +94,7 @@ def add_evaluation(
     context: OperatorProject,
     session: DbSession,
     principal: CurrentPrincipal,
-    x_correlation_id: str | None = Header(default=None),
+    x_correlation_id: CorrelationId = None,
 ) -> dict:
     trial = session.get(ExperimentTrial, trial_id)
     if trial is None or trial.experiment_id != experiment_id:

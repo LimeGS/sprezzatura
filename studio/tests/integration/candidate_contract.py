@@ -8,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from sqlalchemy import select
 from studio_adapters.base import Capabilities
 from studio_adapters.generic import validate_parameters
 from studio_adapters.registry import registry
@@ -532,7 +533,7 @@ def test_managed_scroll_surface_stage(client, headers, project_id, worker, monke
     with SessionLocal() as db:
         run = db.get(Run, run_id)
         run.frozen_request = {**run.frozen_request, **original["parameters"]}
-        producer = db.query(Attempt).filter_by(run_id=run_id).one()
+        producer = db.scalars(select(Attempt).filter_by(run_id=run_id)).one()
         producer.observation = {"receipts": {"scroll_plan": original["scroll_plan"]}}
         db.add(Membership(project_id=project_id, subject="reader", role="viewer"))
         db.add(Membership(project_id=project_id, subject="writer", role="operator"))

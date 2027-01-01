@@ -8,6 +8,7 @@
 #include "transactions.hpp"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <charconv>
 #include <cmath>
@@ -15,7 +16,8 @@
 #include <numeric>
 #include <optional>
 #include <set>
-#include <openssl/sha.h>
+#include <stdexcept>
+#include <openssl/evp.h>
 
 namespace wf::flow {
 namespace {
@@ -55,9 +57,14 @@ Vec vector_of(const Json& j) {
     return {a[0].number(),a[1].number(),a[2].number()};
 }
 std::string hash_text(const std::string& value) {
-    unsigned char bytes[SHA256_DIGEST_LENGTH];
-    SHA256(reinterpret_cast<const unsigned char*>(value.data()),value.size(),bytes);
+    std::array<unsigned char, 32> bytes{};
+    unsigned count = 0;
+    if (EVP_Digest(value.data(), value.size(), bytes.data(), &count, EVP_sha256(), nullptr) != 1 ||
+        count != bytes.size()) {
+        throw std::runtime_error("SHA-256 failed");
+    }
     std::string result;
+    result.reserve(64);
     for (auto b:bytes) {
         constexpr char hex[]="0123456789abcdef";
         result+=hex[b/16]; result+=hex[b%16];

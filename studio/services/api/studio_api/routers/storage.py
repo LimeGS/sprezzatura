@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Header, status
+from fastapi import APIRouter, status
 from sqlalchemy import select
 
 from ..auth import CurrentPrincipal, DbSession
+from ..errors import ApiError
 from ..models import Pin, StorageReservation
 from ..schemas import PinCreate, ReservationCreate, RetentionApply, RetentionPreview
 from ..services import storage_admin
 from ..settings import settings
-from .deps import AdminProject, OperatorProject, ViewerProject
+from .deps import AdminProject, CorrelationId, OperatorProject, ViewerProject
 
 router = APIRouter(tags=["storage"])
 
@@ -54,7 +55,7 @@ def create_reservation(
     context: OperatorProject,
     session: DbSession,
     principal: CurrentPrincipal,
-    x_correlation_id: str | None = Header(default=None),
+    x_correlation_id: CorrelationId = None,
 ) -> dict:
     record = storage_admin.reserve(
         session,
@@ -78,7 +79,7 @@ def release_reservation(
     context: OperatorProject,
     session: DbSession,
     principal: CurrentPrincipal,
-    x_correlation_id: str | None = Header(default=None),
+    x_correlation_id: CorrelationId = None,
 ) -> dict:
     record = storage_admin.release(
         session,
@@ -113,7 +114,7 @@ def create_pin(
     context: OperatorProject,
     session: DbSession,
     principal: CurrentPrincipal,
-    x_correlation_id: str | None = Header(default=None),
+    x_correlation_id: CorrelationId = None,
 ) -> dict:
     pin = storage_admin.create_pin(
         session,
@@ -136,7 +137,7 @@ def delete_pin(
     context: OperatorProject,
     session: DbSession,
     principal: CurrentPrincipal,
-    x_correlation_id: str | None = Header(default=None),
+    x_correlation_id: CorrelationId = None,
 ) -> None:
     storage_admin.delete_pin(
         session,
@@ -148,10 +149,16 @@ def delete_pin(
 
 
 @router.post("/projects/{project_id}/storage/retention/preview")
-def retention_preview(payload: RetentionPreview, context: ViewerProject, session: DbSession) -> dict:
+def retention_preview(
+    payload: RetentionPreview, context: ViewerProject, session: DbSession, principal: CurrentPrincipal
+) -> dict:
     grace = payload.grace_days if payload.grace_days is not None else settings().retention_grace_days
     return storage_admin.retention_preview(
-        session, project_id=context.project.id, grace_days=grace, include_cache=payload.include_cache
+        session,
+        project_id=context.project.id,
+        grace_days=grace,
+        include_cache=payload.include_cache and principal.is_admin,
+        allow_global_cache=principal.is_admin,
     )
 
 
@@ -161,8 +168,10 @@ def retention_apply(
     context: AdminProject,
     session: DbSession,
     principal: CurrentPrincipal,
-    x_correlation_id: str | None = Header(default=None),
+    x_correlation_id: CorrelationId = None,
 ) -> dict:
+    if payload.include_cache and not principal.is_admin:
+        raise ApiError(403, "FORBIDDEN", "studio admin role required for global cache cleanup")
     grace = payload.grace_days if payload.grace_days is not None else settings().retention_grace_days
     return storage_admin.apply_retention(
         session,
@@ -171,4 +180,5 @@ def retention_apply(
         grace_days=grace,
         include_cache=payload.include_cache,
         correlation_id=x_correlation_id or "",
+        allow_global_cache=principal.is_admin,
     )

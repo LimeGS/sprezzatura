@@ -2,6 +2,7 @@
 #include "native_certificate.hpp"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cerrno>
 #include <charconv>
@@ -17,7 +18,7 @@
 #include <unistd.h>
 
 #include <boost/multiprecision/cpp_int.hpp>
-#include <openssl/sha.h>
+#include <openssl/evp.h>
 #include <zlib.h>
 
 namespace certificate {
@@ -41,9 +42,10 @@ Workspace::~Workspace() {
 }
 
 string digest(const string& data) {
-    unsigned char hash[SHA256_DIGEST_LENGTH];
-    require(SHA256(reinterpret_cast<const unsigned char*>(data.data()), data.size(), hash),
-            "SHA-256 failed");
+    std::array<unsigned char, 32> hash{};
+    unsigned count = 0;
+    require(EVP_Digest(data.data(), data.size(), hash.data(), &count, EVP_sha256(), nullptr) == 1 &&
+            count == hash.size(), "SHA-256 failed");
     std::ostringstream out;
     for (unsigned byte : hash) out << std::hex << std::setfill('0') << std::setw(2) << byte;
     return out.str();

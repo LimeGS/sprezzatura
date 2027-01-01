@@ -1,4 +1,6 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
+import { ViewportControls } from "../components/ViewportControls";
+import { useViewportKeyboard } from "../components/useViewportKeyboard";
 import type { MeshGeometry, ViewMode } from "./geometry";
 
 const vertexSource = `#version 300 es
@@ -45,9 +47,14 @@ export function MeshCanvas({
   onError: (error: Error) => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const helpId = useId();
+  const isFlat = mode.startsWith("flat");
   const control = useRef<{
     mode: (mode: ViewMode) => void;
     texture: (image?: ImageBitmap) => void;
+    rotate: (dx: number, dy: number) => void;
+    pan: (dx: number, dy: number) => void;
+    zoom: (direction: 1 | -1) => void;
     reset: () => void;
   } | null>(null);
   const report = useRef(onError);
@@ -199,6 +206,21 @@ export function MeshCanvas({
           }
           schedule();
         },
+        rotate(dx, dy) {
+          if (activeMode.startsWith("flat")) return;
+          ax += dx * 0.1;
+          ay += dy * 0.1;
+          schedule();
+        },
+        pan(dx, dy) {
+          px += dx * 0.1;
+          py += dy * 0.1;
+          schedule();
+        },
+        zoom(direction) {
+          zoom = direction > 0 ? Math.min(100, zoom * 1.2) : Math.max(0.05, zoom / 1.2);
+          schedule();
+        },
         reset,
       };
       const down = (event: PointerEvent) => {
@@ -227,24 +249,6 @@ export function MeshCanvas({
         zoom = Math.min(100, Math.max(0.05, zoom * Math.exp(-event.deltaY * 0.001)));
         schedule();
       };
-      const key = (event: KeyboardEvent) => {
-        if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "+", "=", "-", "0", "Home"].includes(event.key))
-          return;
-        event.preventDefault();
-        const x = event.key === "ArrowRight" ? 0.1 : event.key === "ArrowLeft" ? -0.1 : 0;
-        const y = event.key === "ArrowUp" ? 0.1 : event.key === "ArrowDown" ? -0.1 : 0;
-        if (activeMode.startsWith("flat") || event.shiftKey) {
-          px += x;
-          py += y;
-        } else {
-          ax += x;
-          ay += y;
-        }
-        if (event.key === "+" || event.key === "=") zoom = Math.min(100, zoom * 1.2);
-        if (event.key === "-") zoom = Math.max(0.05, zoom / 1.2);
-        if (event.key === "0" || event.key === "Home") reset();
-        schedule();
-      };
       const lost = (event: Event) => {
         event.preventDefault();
         report.current(new Error("Graphics context lost. Reload the viewer; original downloads remain available."));
@@ -257,7 +261,6 @@ export function MeshCanvas({
       element.addEventListener("pointerup", up);
       element.addEventListener("pointercancel", up);
       element.addEventListener("wheel", wheel, { passive: false });
-      element.addEventListener("keydown", key);
       element.addEventListener("webglcontextlost", lost);
       element.addEventListener("contextmenu", context);
       schedule();
@@ -268,7 +271,6 @@ export function MeshCanvas({
         element.removeEventListener("pointerup", up);
         element.removeEventListener("pointercancel", up);
         element.removeEventListener("wheel", wheel);
-        element.removeEventListener("keydown", key);
         element.removeEventListener("webglcontextlost", lost);
         element.removeEventListener("contextmenu", context);
         cleanup();
@@ -284,19 +286,41 @@ export function MeshCanvas({
   useEffect(() => {
     control.current?.texture(texture);
   }, [geometry, texture]);
+  const rotate = (dx: number, dy: number) => control.current?.rotate(dx, dy);
+  const pan = (dx: number, dy: number) => control.current?.pan(dx, dy);
+  const zoom = (direction: 1 | -1) => control.current?.zoom(direction);
+  const reset = () => control.current?.reset();
+  const onKeyDown = useViewportKeyboard({
+    canRotate: !isFlat,
+    actions: { rotate, pan, zoom, reset },
+  });
   return (
     <div className="space-y-2">
       <canvas
         ref={canvas}
+        role="application"
+        aria-roledescription={isFlat ? "Flattened mesh viewport" : "3D mesh viewport"}
         aria-label="Interactive mesh"
+        aria-describedby={helpId}
         tabIndex={0}
-        className="h-[60vh] min-h-80 w-full touch-none rounded bg-black/40 outline-offset-4"
+        onKeyDown={onKeyDown}
+        className="h-[60vh] min-h-80 w-full touch-none rounded bg-black/40 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+      >
+        Interactive mesh canvas. Use the mesh viewport controls toolbar or keyboard shortcuts to rotate, pan, zoom, and
+        reset the view.
+      </canvas>
+      <ViewportControls
+        label="Mesh viewport controls"
+        canRotate={!isFlat}
+        onRotate={rotate}
+        onPan={pan}
+        onZoom={zoom}
+        onReset={reset}
       />
-      <button className="rounded border px-3 py-1 text-sm" onClick={() => control.current?.reset()}>
-        Reset view
-      </button>
-      <p className="text-xs text-muted-foreground">
-        Drag to rotate · Shift-drag to pan · Scroll or +/− to zoom · Arrow keys navigate · Home resets
+      <p id={helpId} className="text-xs text-muted-foreground">
+        {isFlat
+          ? "Drag or use arrow keys to pan · Scroll or +/− to zoom · 0 or Home resets · Tab to leave canvas"
+          : "Drag or use arrow keys to rotate · Shift-drag or Shift+arrows to pan · Scroll or +/− to zoom · 0 or Home resets · Tab to leave canvas"}
       </p>
     </div>
   );

@@ -11,6 +11,8 @@ import stat
 import sys
 import uuid
 from collections import deque
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, BinaryIO, Literal, get_args
@@ -1320,6 +1322,45 @@ def _public_event(raw: bytes) -> dict:
     return public
 
 
+def _validate_page_bounds(cursor: int, limit: int, kind: str) -> None:
+    if (
+        type(limit) is not int
+        or not 1 <= limit <= 100
+        or type(cursor) is not int
+        or not 0 <= cursor < 2**63
+    ):
+        raise invalid(f"Invalid {kind} cursor or limit")
+
+
+@contextmanager
+def _event_history_errors() -> Iterator[None]:
+    try:
+        yield
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        RecursionError,
+        AttributeError,
+    ) as exc:
+        raise QueueError("ENGINE_RECEIPT", "Invalid native event history") from exc
+
+
+def _iter_public_events(
+    stream: BinaryIO, *, terminal: bool
+) -> Iterator[tuple[dict[str, Any], int]]:
+    while True:
+        line = stream.readline(65537)
+        if len(line) > 65536:
+            raise ValueError("oversize event")
+        if not line.endswith(b"\n"):
+            if line and terminal:
+                raise ValueError("truncated event")
+            break
+        yield _public_event(line), stream.tell()
+
+
 @dataclass(frozen=True)
 class WorkerQueue:
     """A server-owned queue. Run directories live under the private root."""
@@ -2317,70 +2358,71 @@ class WorkerQueue:
             "partial": status == "PAUSED",
         }
 
-    def attempt_events(
-        self, folder: Path, metadata: dict, *, cursor: int = 0, limit: int = 50
+    def _resolve_attempt_log(
+        self, folder: Path, metadata: dict
+    ) -> tuple[dict, str, bool, Path | None]:
+        state = self._attempt(folder, metadata)
+        sha = metadata["assignment_sha256"]
+        attempt = metadata["attempt_id"]
+        if not re.fullmatch("[0-9a-f]{64}", sha):
+            raise ValueError("assignment identity")
+        terminal = state["status"] not in ("QUEUED", "RUNNING")
+        log = folder / "work" / (".events-" + sha + ".jsonl")
+        if not os.path.lexists(log):
+            return state, attempt, terminal, None
+        if log.resolve() != log or not log.is_file() or log.stat().st_nlink != 1:
+            raise ValueError("event log")
+        return state, attempt, terminal, log
+
+    def _page_attempt_events(
+        self,
+        folder: Path,
+        metadata: dict,
+        *,
+        cursor: int,
+        limit: int,
+        items_key: Literal["events", "logs"],
+        predicate: Callable[[dict[str, Any]], bool] | None = None,
     ) -> dict:
-        """Page a server-owned submission's complete JSON lines, excluding private fields."""
-        self._check(folder)
-        if (
-            type(limit) is not int
-            or not 1 <= limit <= 100
-            or type(cursor) is not int
-            or not 0 <= cursor < 2**63
-        ):
-            raise invalid("Invalid event cursor or limit")
-        try:
-            state = self._attempt(folder, metadata)
-            sha = metadata["assignment_sha256"]
-            attempt = metadata["attempt_id"]
-            if not re.fullmatch("[0-9a-f]{64}", sha):
-                raise ValueError("assignment identity")
-            terminal = state["status"] not in ("QUEUED", "RUNNING")
-            log = folder / "work" / (".events-" + sha + ".jsonl")
-            items = []
+        with _event_history_errors():
+            state, attempt, terminal, log = self._resolve_attempt_log(folder, metadata)
+            items: list[dict[str, Any]] = []
             more = False
-            if os.path.lexists(log):
-                if (
-                    log.resolve() != log
-                    or not log.is_file()
-                    or log.stat().st_nlink != 1
-                ):
-                    raise ValueError("event log")
+            if log is not None:
                 with log.open("rb") as stream:
                     if cursor:
                         stream.seek(cursor - 1)
                         if stream.read(1) != b"\n":
                             raise invalid("Cursor must follow a complete event")
-                    while len(items) < limit:
-                        line = stream.readline(65537)
-                        if len(line) > 65536:
-                            raise ValueError("oversize event")
-                        if not line.endswith(b"\n"):
-                            if line and terminal:
-                                raise ValueError("truncated event")
-                            break
-                        items.append(_public_event(line))
-                        cursor = stream.tell()
+                    for ev, next_offset in _iter_public_events(
+                        stream, terminal=terminal
+                    ):
+                        cursor = next_offset
+                        if predicate is None or predicate(ev):
+                            items.append(ev)
+                            if len(items) >= limit:
+                                break
                     more = bool(stream.read(1))
             elif cursor:
-                raise invalid("No events at this cursor")
+                raise invalid(f"No {items_key} at this cursor")
             return {
                 "attempt_id": attempt,
                 "status": state["status"],
                 "terminal": terminal,
-                "events": items,
+                items_key: items,
                 "next_cursor": cursor if more or not terminal else None,
                 "diagnostic": state.get("diagnostic"),
             }
-        except (
-            OSError,
-            ValueError,
-            KeyError,
-            TypeError,
-            RecursionError,
-            AttributeError,
-        ) as exc:
-            raise QueueError("ENGINE_RECEIPT", "Invalid native event history") from exc
+
+    def attempt_events(
+        self, folder: Path, metadata: dict, *, cursor: int = 0, limit: int = 50
+    ) -> dict:
+        """Page a server-owned submission's complete JSON lines, excluding private fields."""
+        self._check(folder)
+        _validate_page_bounds(cursor, limit, "event")
+        return self._page_attempt_events(
+            folder, metadata, cursor=cursor, limit=limit, items_key="events"
+        )
 
     def attempt_logs(
         self,
@@ -2396,105 +2438,48 @@ class WorkerQueue:
     ) -> dict:
         """Read filtered structured logs for one attempt without leaking private paths."""
         self._check(folder)
-        if (
-            type(limit) is not int
-            or not 1 <= limit <= 100
-            or type(cursor) is not int
-            or not 0 <= cursor < 2**63
-        ):
-            raise invalid("Invalid log cursor or limit")
+        _validate_page_bounds(cursor, limit, "log")
         min_rank = 0
         if level is not None:
             if level not in LOG_LEVELS:
                 raise invalid("Expected level in DEBUG, INFO, WARN, ERROR, CRITICAL")
             min_rank = LOG_LEVELS[level]
-        try:
-            state = self._attempt(folder, metadata)
-            sha = metadata["assignment_sha256"]
-            attempt = metadata["attempt_id"]
-            if not re.fullmatch("[0-9a-f]{64}", sha):
-                raise ValueError("assignment identity")
-            terminal = state["status"] not in ("QUEUED", "RUNNING")
-            log = folder / "work" / (".events-" + sha + ".jsonl")
-            items = []
-            more = False
-            if os.path.lexists(log):
-                if (
-                    log.resolve() != log
-                    or not log.is_file()
-                    or log.stat().st_nlink != 1
-                ):
-                    raise ValueError("event log")
-                with log.open("rb") as stream:
-                    if cursor:
-                        stream.seek(cursor - 1)
-                        if stream.read(1) != b"\n":
-                            raise invalid("Cursor must follow a complete event")
-                    while len(items) < limit:
-                        line = stream.readline(65537)
-                        if len(line) > 65536:
-                            raise ValueError("oversize event")
-                        if not line.endswith(b"\n"):
-                            if line and terminal:
-                                raise ValueError("truncated event")
-                            break
-                        cursor = stream.tell()
-                        ev = _public_event(line)
-                        if not heartbeats and ev["event"] == "heartbeat":
-                            continue
-                        ev_level = ev.get("level")
-                        if level is not None:
-                            if ev_level is None:
-                                ev_rank = (
-                                    3
-                                    if ev["event"] in ("error", "crash")
-                                    else 2
-                                    if ev["event"] == "warning"
-                                    else 1
-                                )
-                            else:
-                                ev_rank = LOG_LEVELS[ev_level]
-                            if ev_rank < min_rank:
-                                continue
-                        if stage is not None and ev.get("stage") != stage:
-                            continue
-                        if component is not None and not (
-                            ev.get("component", "").startswith(component)
-                        ):
-                            continue
-                        items.append(ev)
-                    more = bool(stream.read(1))
-            elif cursor:
-                raise invalid("No logs at this cursor")
-            return {
-                "attempt_id": attempt,
-                "status": state["status"],
-                "terminal": terminal,
-                "logs": items,
-                "next_cursor": cursor if more or not terminal else None,
-                "diagnostic": state.get("diagnostic"),
-            }
-        except (
-            OSError,
-            ValueError,
-            KeyError,
-            TypeError,
-            RecursionError,
-            AttributeError,
-        ) as exc:
-            raise QueueError("ENGINE_RECEIPT", "Invalid native event history") from exc
+
+        def _matches(ev: dict[str, Any]) -> bool:
+            if not heartbeats and ev["event"] == "heartbeat":
+                return False
+            if level is not None:
+                ev_level = ev.get("level")
+                if ev_level is None:
+                    ev_rank = (
+                        3
+                        if ev["event"] in ("error", "crash")
+                        else 2
+                        if ev["event"] == "warning"
+                        else 1
+                    )
+                else:
+                    ev_rank = LOG_LEVELS[ev_level]
+                if ev_rank < min_rank:
+                    return False
+            if stage is not None and ev.get("stage") != stage:
+                return False
+            return component is None or ev.get("component", "").startswith(component)
+
+        return self._page_attempt_events(
+            folder,
+            metadata,
+            cursor=cursor,
+            limit=limit,
+            items_key="logs",
+            predicate=_matches,
+        )
 
     def attempt_report(self, folder: Path, metadata: dict) -> dict:
         """Summarise an attempt's event log into stage counts, severities and warnings."""
         self._check(folder)
-        try:
-            state = self._attempt(folder, metadata)
-            sha = metadata["assignment_sha256"]
-            attempt = metadata["attempt_id"]
-            if not re.fullmatch("[0-9a-f]{64}", sha):
-                raise ValueError("assignment identity")
-            terminal = state["status"] not in ("QUEUED", "RUNNING")
-            log = folder / "work" / (".events-" + sha + ".jsonl")
+        with _event_history_errors():
+            state, attempt, terminal, log = self._resolve_attempt_log(folder, metadata)
             counts = dict.fromkeys(LOG_LEVELS, 0)
             stages_seen: list[str] = []
             warnings: list[str] = []
@@ -2502,23 +2487,9 @@ class WorkerQueue:
             event_count = 0
             elapsed_s: float | None = None
             exit_code: int | None = state.get("exit_code")
-            if os.path.lexists(log):
-                if (
-                    log.resolve() != log
-                    or not log.is_file()
-                    or log.stat().st_nlink != 1
-                ):
-                    raise ValueError("event log")
+            if log is not None:
                 with log.open("rb") as stream:
-                    while True:
-                        line = stream.readline(65537)
-                        if len(line) > 65536:
-                            raise ValueError("oversize event")
-                        if not line.endswith(b"\n"):
-                            if line and terminal:
-                                raise ValueError("truncated event")
-                            break
-                        ev = _public_event(line)
+                    for ev, _ in _iter_public_events(stream, terminal=terminal):
                         event_count += 1
                         if "elapsed_s" in ev:
                             elapsed_s = float(ev["elapsed_s"])
@@ -2557,15 +2528,6 @@ class WorkerQueue:
                 "exit_code": exit_code,
                 "diagnostic": state.get("diagnostic"),
             }
-        except (
-            OSError,
-            ValueError,
-            KeyError,
-            TypeError,
-            RecursionError,
-            AttributeError,
-        ) as exc:
-            raise QueueError("ENGINE_RECEIPT", "Invalid native event history") from exc
 
     def product(self, folder: Path, name: str) -> tuple[Path, str]:
         stream, expected = self.open_product(folder, name)

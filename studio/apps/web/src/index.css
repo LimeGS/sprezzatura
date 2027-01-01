@@ -26,8 +26,8 @@
   --accent-foreground: #f5f5f5;
   --destructive: #be3344;
   --border: #343636;
-  --input: #343636;
-  --ring: #a3a3a3;
+  --input: #6e7373;
+  --ring: #d4d4d4;
   --radius: 0.625rem;
 }
 
@@ -89,8 +89,8 @@ body {
   background: #facc1540;
 }
 :focus-visible {
-  outline: 2px solid #d4d4d4;
-  outline-offset: 3px;
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
 }
 button,
 summary,

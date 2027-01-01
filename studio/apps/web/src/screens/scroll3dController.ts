@@ -29,6 +29,9 @@ interface RenderBuffers {
 
 export interface Scroll3DController {
   update: (next: Scroll3DRenderState) => void;
+  rotate: (dx: number, dy: number) => void;
+  zoom: (direction: 1 | -1) => void;
+  reset: () => void;
   dispose: () => void;
 }
 
@@ -346,6 +349,29 @@ export function createScroll3DController({
       } else if (next.spinning) {
         schedule();
       }
+    },
+    rotate(dx: number, dy: number) {
+      if (disposed) return;
+      const view = viewRef.current;
+      view.yaw += dx * 0.15;
+      view.pitch = clamp(view.pitch + dy * 0.1, -1.2, 1.2);
+      dirty = true;
+      schedule();
+    },
+    zoom(direction: 1 | -1) {
+      if (disposed) return;
+      const view = viewRef.current;
+      view.zoom = clamp(direction > 0 ? view.zoom * 1.2 : view.zoom / 1.2, 0.5, 60);
+      dirty = true;
+      schedule();
+    },
+    reset() {
+      if (disposed) return;
+      viewRef.current.yaw = 0.7;
+      viewRef.current.pitch = 0.35;
+      viewRef.current.zoom = 1;
+      dirty = true;
+      schedule();
     },
     dispose() {
       disposed = true;

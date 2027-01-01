@@ -648,13 +648,13 @@ export function ResourcesScreen() {
             <Tabs.Trigger
               key={value}
               value={value}
-              className="rounded-md px-3 py-1.5 text-sm text-stone-300 outline-none hover:bg-white/5 focus-visible:ring-2 focus-visible:ring-ring data-[state=active]:bg-stone-100 data-[state=active]:text-stone-950"
+              className="rounded-md px-3 py-1.5 text-sm text-stone-300 hover:bg-white/5 data-[state=active]:bg-stone-100 data-[state=active]:text-stone-950"
             >
               {label}
             </Tabs.Trigger>
           ))}
         </Tabs.List>
-        <Tabs.Content value={activeKind} className="outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <Tabs.Content value={activeKind}>
           <div className="mb-4 flex flex-wrap items-end gap-3">
             <div className="w-full sm:w-[28rem]">
               <Field label="Search assets">

@@ -6,7 +6,7 @@ import base64
 from dataclasses import dataclass
 from typing import Annotated
 
-from fastapi import Depends, Path
+from fastapi import Depends, Header, Path
 
 from ..auth import CurrentPrincipal, DbSession, require_project
 from ..models import Project
@@ -34,6 +34,8 @@ def project_dependency(minimum: str = "viewer"):
 ViewerProject = Annotated[ProjectContext, Depends(project_dependency("viewer"))]
 OperatorProject = Annotated[ProjectContext, Depends(project_dependency("operator"))]
 AdminProject = Annotated[ProjectContext, Depends(project_dependency("admin"))]
+CorrelationId = Annotated[str | None, Header()]
+OptionalIdempotencyKey = Annotated[str | None, Header(alias="Idempotency-Key")]
 
 
 def page_params(limit: int = 50, cursor: str | None = None) -> tuple[int, int]:

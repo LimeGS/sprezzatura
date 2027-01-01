@@ -6,6 +6,7 @@ import type { EngineAttemptReport, EngineEvent, EngineEvents } from "../api/sche
 import { AttemptHistory, EngineProducts } from "../screens/Engine";
 import type { EngineOperation, EngineRun } from "../screens/engineHelpers";
 import { Badge, Button, ErrorNotice, Loading, Panel, useProject } from "../ui";
+import { ProgressBar } from "./ui/progress";
 import { extractLatestNativeProgress, formatSpan, isNativeTerminal, nativeStatusTone } from "./nativeMonitorHelpers";
 
 export function NativeRunMonitor({
@@ -158,16 +159,13 @@ export function NativeRunMonitor({
                   {progress.percent != null ? ` · ${progress.percent}%` : ""}
                 </span>
               </div>
-              <div
-                role="progressbar"
+              <ProgressBar
                 aria-label={`Progress for ${progress.stage}`}
                 aria-valuemin={0}
                 aria-valuemax={progress.total}
                 aria-valuenow={progress.done}
-                className="h-2.5 overflow-hidden rounded-full bg-white/10"
-              >
-                <div className="h-full rounded-full bg-blue-400" style={{ width: `${progress.percent ?? 0}%` }} />
-              </div>
+                value={progress.percent ?? 0}
+              />
               {active && progress.etaSeconds != null ? (
                 <p className="text-xs text-muted-foreground">About {formatSpan(progress.etaSeconds)} remaining</p>
               ) : null}

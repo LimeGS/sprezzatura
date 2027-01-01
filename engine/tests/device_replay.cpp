@@ -1,7 +1,7 @@
 // Replay two independent field blocks on the same or different devices.
 // This tests the public ABI, not the throughput of a full Schwarz sweep.
 #include "wf/field.h"
-#include <openssl/sha.h>
+#include <openssl/evp.h>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -42,9 +42,10 @@ struct Result {
     wf_field_report_v1 report{};
     double max_error = 0;
     std::string digest() const {
-        unsigned char bytes[SHA256_DIGEST_LENGTH];
-        check(SHA256(reinterpret_cast<const unsigned char*>(field.data()),
-                     field.size()*sizeof(double), bytes), "cannot hash field");
+        std::array<unsigned char, 32> bytes{};
+        unsigned count = 0;
+        check(EVP_Digest(field.data(), field.size()*sizeof(double), bytes.data(), &count,
+                         EVP_sha256(), nullptr) == 1 && count == bytes.size(), "cannot hash field");
         std::ostringstream stream;
         for (auto byte : bytes)
             stream << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(byte);

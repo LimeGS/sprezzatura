@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from sprezzatura.worker import Controls, digest, encode
+from sqlalchemy import select
 from studio_api.audit import audit
 from studio_api.db import SessionLocal
 from studio_api.errors import ApiError
@@ -290,7 +291,7 @@ def test_stream_registration_is_metadata_only_managed_and_exposes_url(client, he
     assert source["kind"] == "zarr" and source["geometry"] == descriptor["geometry"]
     assert source["url"] == descriptor["source"]["base_url"]
     with SessionLocal() as session:
-        location = session.query(ResourceLocation).filter_by(revision_id=source["id"].split(":")[1]).one()
+        location = session.scalars(select(ResourceLocation).filter_by(revision_id=source["id"].split(":")[1])).one()
         assert Path(location.path).is_relative_to(managed_data_root(project_id))
         assert json.loads(Path(location.path).read_text()) == descriptor
     listed = client.get(f"/v1/projects/{project_id}/mesh-sources", headers=headers).json()["sources"]

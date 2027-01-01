@@ -1,17 +1,19 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useState,
   useSyncExternalStore,
   type ButtonHTMLAttributes,
-  type InputHTMLAttributes,
+  type ComponentProps,
+  type FormEvent,
   type ReactNode,
   type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
 } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { api, studioUser } from "./api/client";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, ApiError, studioUser } from "./api/client";
 import type { Project } from "./api/types";
 import { describeError } from "./errorRecovery";
 import { isNativeEngine, Link, navigate, NATIVE_REDIRECT_SCREENS, matchRoute, routeTitle, useLocation } from "./router";
@@ -21,7 +23,7 @@ import { Textarea as ShadcnTextarea } from "./components/ui/textarea";
 import { NativeSelect } from "./components/ui/native-select";
 import { Card, CardContent, CardHeader, CardTitle } from "./components/ui/card";
 import { Badge as ShadcnBadge } from "./components/ui/badge";
-import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "./components/ui/sheet";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "./components/ui/sheet";
 import { ToggleGroup, ToggleGroupItem } from "./components/ui/toggle-group";
 import {
   Play,
@@ -34,8 +36,10 @@ import {
   FlaskConical,
   Settings,
   PanelLeft,
+  ChevronDown,
   ChevronRight,
   FoldHorizontal,
+  Plus,
 } from "lucide-react";
 
 export type Tone = "good" | "warn" | "bad" | "info" | "neutral";
@@ -140,7 +144,7 @@ export function Button({
   );
 }
 
-export function Input({ className = "", ...props }: InputHTMLAttributes<HTMLInputElement>) {
+export function Input({ className = "", ...props }: ComponentProps<"input">) {
   return <ShadcnInput {...props} className={`h-10 bg-black/20 dark:bg-black/20 ${className}`} />;
 }
 
@@ -270,11 +274,12 @@ export function Stat({
   );
 }
 
-export function Empty({ title, children }: { title: string; children?: ReactNode }) {
+export function Empty({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) {
   return (
     <div className="rounded-lg border border-dashed border-white/10 px-6 py-10 text-center">
       <p className="text-sm font-medium text-stone-300">{title}</p>
       {children ? <div className="mt-2 text-xs text-muted-foreground">{children}</div> : null}
+      {action ? <div className="mt-4 flex flex-wrap items-center justify-center gap-2">{action}</div> : null}
     </div>
   );
 }
@@ -395,21 +400,180 @@ export function pretty(value: unknown): string {
 
 /* ------------------------------------------------------------------ project */
 
+export interface CreateProjectInput {
+  name: string;
+  slug: string;
+  description?: string | null;
+}
+
+export function slugifyProjectName(name: string): string {
+  return name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 120);
+}
+
 interface ProjectState {
   project: Project;
+  projects: Project[];
   role: string;
+  selectProject: (projectId: string) => void;
+  createProject: (input: CreateProjectInput) => Promise<Project>;
 }
 
 const ProjectContext = createContext<ProjectState | null>(null);
 
 const PROJECT_KEY = "studio.project";
+const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
+
+function ProjectCreateForm({
+  onSubmit,
+  onCancel,
+  submitLabel = "Create project",
+}: {
+  onSubmit: (input: CreateProjectInput) => Promise<Project>;
+  onCancel?: () => void;
+  submitLabel?: string;
+}) {
+  const [name, setName] = useState("");
+  const [slug, setSlug] = useState("");
+  const [slugTouched, setSlugTouched] = useState(false);
+  const [description, setDescription] = useState("");
+  const [slugError, setSlugError] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<unknown>(null);
+  const [pending, setPending] = useState(false);
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const trimmedName = name.trim();
+    const trimmedSlug = slug.trim();
+    if (!trimmedName) return;
+    if (!SLUG_PATTERN.test(trimmedSlug)) {
+      setSlugError("Use lowercase letters, numbers, and hyphens, starting with a letter or number.");
+      return;
+    }
+    setSlugError(null);
+    setSubmitError(null);
+    setPending(true);
+    try {
+      await onSubmit({
+        name: trimmedName,
+        slug: trimmedSlug,
+        description: description.trim() || null,
+      });
+    } catch (error) {
+      if (error instanceof ApiError && (error.status === 409 || error.code === "PROJECT_SLUG_TAKEN")) {
+        setSlugError("This project slug is already taken. Choose another slug.");
+      } else {
+        setSubmitError(error);
+      }
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <form className="space-y-4" onSubmit={(event) => void handleSubmit(event)}>
+      <Field label="Project name">
+        <Input
+          required
+          maxLength={200}
+          placeholder="Scroll 1"
+          value={name}
+          onChange={(event) => {
+            const nextName = event.target.value;
+            setName(nextName);
+            if (!slugTouched) {
+              setSlug(slugifyProjectName(nextName));
+              setSlugError(null);
+            }
+          }}
+        />
+      </Field>
+      <Field label="Project slug" hint="Lowercase letters, numbers, and hyphens." error={slugError ?? undefined}>
+        <Input
+          required
+          maxLength={120}
+          pattern="^[a-z0-9][a-z0-9-]*$"
+          placeholder="scroll-1"
+          aria-invalid={Boolean(slugError)}
+          value={slug}
+          onChange={(event) => {
+            setSlugTouched(true);
+            setSlug(event.target.value);
+            setSlugError(null);
+          }}
+        />
+      </Field>
+      <Field label="Description" hint="Optional">
+        <Textarea
+          rows={3}
+          placeholder="Notes on this scroll or workspace"
+          value={description}
+          onChange={(event) => setDescription(event.target.value)}
+        />
+      </Field>
+      {submitError ? <ErrorNotice error={submitError} /> : null}
+      <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+        {onCancel ? (
+          <Button variant="ghost" size="sm" onClick={onCancel} disabled={pending}>
+            Cancel
+          </Button>
+        ) : null}
+        <Button type="submit" variant="primary" size="sm" disabled={pending || !name.trim() || !slug.trim()}>
+          {pending ? "Creating…" : submitLabel}
+        </Button>
+      </div>
+    </form>
+  );
+}
 
 export function ProjectProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient();
+  const user = studioUser();
   const query = useQuery({
-    queryKey: ["projects", studioUser()],
+    queryKey: ["projects", user],
     queryFn: () => api<{ projects: Project[] }>("list_projects_v1_projects_get"),
   });
   const [selected, setSelected] = useState(() => localStorage.getItem(PROJECT_KEY) ?? "");
+
+  const selectProject = useCallback(
+    (projectId: string) => {
+      localStorage.setItem(PROJECT_KEY, projectId);
+      setSelected(projectId);
+      void queryClient.invalidateQueries({
+        predicate: (q) => q.queryKey[0] !== "projects",
+      });
+    },
+    [queryClient],
+  );
+
+  const createProject = useCallback(
+    async (input: CreateProjectInput): Promise<Project> => {
+      const created = await api<Project>("create_project_v1_projects_post", {
+        body: {
+          name: input.name.trim(),
+          slug: input.slug.trim(),
+          description: input.description?.trim() ? input.description.trim() : null,
+        },
+      });
+      queryClient.setQueryData<{ projects: Project[] }>(["projects", user], (prev) => {
+        const existing = prev?.projects ?? [];
+        const next = existing.some((item) => item.id === created.id) ? existing : [...existing, created];
+        return { projects: next };
+      });
+      localStorage.setItem(PROJECT_KEY, created.id);
+      setSelected(created.id);
+      void queryClient.invalidateQueries({ queryKey: ["projects", user] });
+      void queryClient.invalidateQueries({
+        predicate: (q) => q.queryKey[0] !== "projects",
+      });
+      return created;
+    },
+    [queryClient, user],
+  );
 
   useEffect(() => {
     if (!query.data) return;
@@ -422,15 +586,39 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
 
   if (query.isPending) return <Loading label="Opening project" />;
   if (query.error) return <ErrorNotice error={query.error} onRetry={() => void query.refetch()} />;
-  const project = query.data.projects.find((item) => item.id === selected) ?? query.data.projects[0];
+  const projects = query.data.projects;
+  const project = projects.find((item) => item.id === selected) ?? projects[0];
   if (!project) {
-    return <Empty title="No project is available">Create one through the API, then reload.</Empty>;
+    return (
+      <div className="mx-auto flex min-h-screen max-w-lg flex-col justify-center px-4 py-12">
+        <div className="mb-6 flex items-center gap-3">
+          <img src="/brand/winding-field-mark.svg" alt="" className="size-10" />
+          <div>
+            <p className="text-base font-semibold tracking-tight text-white">Winding Field</p>
+            <p className="text-xs text-muted-foreground">Studio</p>
+          </div>
+        </div>
+        <Panel title="Create your first project">
+          <p className="mb-4 text-sm text-muted-foreground">
+            No project is available in this workspace yet. Create one to start importing data and running workflows.
+          </p>
+          <ProjectCreateForm onSubmit={createProject} />
+        </Panel>
+      </div>
+    );
   }
   const value: ProjectState = {
     project,
+    projects,
     role: project.role,
+    selectProject,
+    createProject,
   };
   return <ProjectContext.Provider value={value}>{children}</ProjectContext.Provider>;
+}
+
+function useOptionalProject(): ProjectState | null {
+  return useContext(ProjectContext);
 }
 
 export function useProject(): ProjectState {
@@ -553,8 +741,10 @@ export function Shell({ children }: { children: ReactNode }) {
         { label: "System", items: NATIVE_SYSTEM_NAV },
       ]
     : [{ label: "Workspace", items: legacyNav }];
+  const projectState = useOptionalProject();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [desktopOpen, setDesktopOpen] = useState(true);
+  const [newProjectOpen, setNewProjectOpen] = useState(false);
   useEffect(() => {
     const desktop = window.matchMedia("(min-width: 1024px)");
     const closeMobile = () => {
@@ -650,7 +840,62 @@ export function Shell({ children }: { children: ReactNode }) {
           </Sheet>
           <div className="flex min-w-0 items-center gap-2 text-sm">
             <span className="hidden text-muted-foreground sm:inline">Studio</span>
-            <ChevronRight className="hidden size-3 text-muted-foreground sm:block" />
+            <ChevronRight className="hidden size-3 text-muted-foreground sm:block" aria-hidden="true" />
+            {projectState ? (
+              <>
+                <div className="inline-flex items-center overflow-hidden rounded-md border border-border bg-card">
+                  <div className="relative flex items-center">
+                    <select
+                      aria-label="Active project"
+                      value={projectState.project.id}
+                      onChange={(event) => projectState.selectProject(event.target.value)}
+                      className="h-7 max-w-44 cursor-pointer appearance-none truncate bg-transparent py-1 pr-7 pl-2.5 text-xs font-medium text-stone-200 transition-colors hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-amber-300"
+                    >
+                      {projectState.projects.map((item) => (
+                        <option key={item.id} value={item.id} className="bg-card text-stone-100">
+                          {item.name}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown
+                      className="pointer-events-none absolute right-2 size-3.5 text-muted-foreground"
+                      aria-hidden="true"
+                    />
+                  </div>
+                  <span className="h-3.5 w-px bg-border" aria-hidden="true" />
+                  <Sheet open={newProjectOpen} onOpenChange={setNewProjectOpen}>
+                    <SheetTrigger asChild>
+                      <button
+                        type="button"
+                        aria-label="New project"
+                        title="Create new project"
+                        className="inline-flex h-7 items-center gap-1 px-2 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-white/5 hover:text-white focus-visible:outline-2 focus-visible:outline-amber-300"
+                      >
+                        <Plus className="size-3" aria-hidden="true" />
+                        <span>New</span>
+                      </button>
+                    </SheetTrigger>
+                    <SheetContent side="right" className="w-full max-w-md overflow-y-auto bg-[#101212] p-6">
+                      <SheetHeader className="p-0 pb-4">
+                        <SheetTitle>Create project</SheetTitle>
+                        <SheetDescription>
+                          Start a new workspace project to organize inputs, runs, and published outputs.
+                        </SheetDescription>
+                      </SheetHeader>
+                      <ProjectCreateForm
+                        onSubmit={async (input) => {
+                          const created = await projectState.createProject(input);
+                          setNewProjectOpen(false);
+                          return created;
+                        }}
+                        onCancel={() => setNewProjectOpen(false)}
+                      />
+                    </SheetContent>
+                  </Sheet>
+                </div>
+                <ChevronRight className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+              </>
+            ) : null}
             <span className="truncate font-medium">{current}</span>
           </div>
           {!native ? <StudioViewToggle navigateOnChange className="ml-auto" /> : null}

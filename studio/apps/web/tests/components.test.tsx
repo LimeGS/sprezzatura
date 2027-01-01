@@ -62,6 +62,7 @@ import {
   Select,
   setStudioView,
   Shell,
+  slugifyProjectName,
   Stat,
   stateTone,
   Textarea,
@@ -279,7 +280,9 @@ test("ui.tsx components, ProjectProvider, useProject, and Shell render across mo
         <Stat label="Warn" value={2} tone="warn" />
         <Stat label="Bad" value={1} tone="bad" />
         <Stat label="Neutral" value={0} />
-        <Empty title="Nothing here">Try adding an item.</Empty>
+        <Empty title="Nothing here" action={<Button variant="primary">Add item</Button>}>
+          Try adding an item.
+        </Empty>
         <Loading label="Fetching" />
         <ErrorNotice error={new ApiError(400, "BAD_REQ", "Bad request", { a: 1 })} onRetry={() => {}} />
         <ErrorNotice error={new Error("Plain failure")} />
@@ -292,6 +295,11 @@ test("ui.tsx components, ProjectProvider, useProject, and Shell render across mo
     assert.ok(primitives.includes("Plain failure"));
     assert.ok(primitives.includes("String failure"));
     assert.ok(primitives.includes("Retry"));
+    assert.ok(primitives.includes("Add item"));
+
+    assert.equal(slugifyProjectName("Scroll 1"), "scroll-1");
+    assert.equal(slugifyProjectName("  PHerc 0483B / Scan #2  "), "pherc-0483b-scan-2");
+    assert.equal(slugifyProjectName("!!!"), "");
 
     // useProject throws outside ProjectProvider
     function BadConsumer() {
@@ -312,7 +320,10 @@ test("ui.tsx components, ProjectProvider, useProject, and Shell render across mo
 
     const emptyQc = makeQueryClient();
     emptyQc.setQueryData(["projects", "dev"], { projects: [] });
-    assert.ok(renderWithQuery(<ProjectProvider>child</ProjectProvider>, emptyQc).includes("No project is available"));
+    const emptyProjectHtml = renderWithQuery(<ProjectProvider>child</ProjectProvider>, emptyQc);
+    assert.ok(emptyProjectHtml.includes("Create your first project"));
+    assert.ok(emptyProjectHtml.includes("No project is available"));
+    assert.ok(emptyProjectHtml.includes("Create project"));
 
     const projects: Project[] = [
       {
@@ -363,6 +374,17 @@ test("ui.tsx components, ProjectProvider, useProject, and Shell render across mo
         okQc,
       ).includes("First:viewer"),
     );
+
+    const shellWithProject = renderWithQuery(
+      <ProjectProvider>
+        <Shell>content</Shell>
+      </ProjectProvider>,
+      okQc,
+    );
+    assert.ok(shellWithProject.includes('aria-label="Active project"'));
+    assert.ok(shellWithProject.includes("First"));
+    assert.ok(shellWithProject.includes("Second"));
+    assert.ok(shellWithProject.includes('aria-label="New project"'));
 
     // Shell across simple/expert views, VITE_NATIVE_ENGINE 0/1, and various routes
     env.env.VITE_NATIVE_ENGINE = "1";

@@ -468,10 +468,12 @@ test("EngineProducts, AttemptHistory, and EngineHistory render populated, pagina
       ),
     );
 
-    // EngineHistory: empty returns null, populated renders links + pagination, error renders notice
+    // EngineHistory: empty renders empty state, populated renders links + pagination, error renders notice
     const emptyHistQc = makeQueryClient();
     emptyHistQc.setQueryData(["engine-history", "proj-1", null], { runs: [], next_cursor: null });
-    assert.equal(renderWithQuery(<EngineHistory project="proj-1" />, emptyHistQc), "");
+    const emptyHistHtml = renderWithQuery(<EngineHistory project="proj-1" />, emptyHistQc);
+    assert.ok(emptyHistHtml.includes("Project runs"));
+    assert.ok(emptyHistHtml.includes("No native runs yet"));
 
     qc.setQueryData(["engine-history", "proj-1", null], {
       runs: [baseRun],

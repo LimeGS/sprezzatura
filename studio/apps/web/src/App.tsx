@@ -76,19 +76,19 @@ function Screen() {
     case "engine":
       return <EngineScreen key={project.id} />;
     case "plan":
-      return <PlanScreen />;
+      return <PlanScreen key={project.id} />;
     case "runs":
-      return native ? <NativeRunsScreen key={project.id} /> : <RunsScreen />;
+      return native ? <NativeRunsScreen key={project.id} /> : <RunsScreen key={project.id} />;
     case "run":
-      return <RunScreen runId={match.params.runId} />;
+      return <RunScreen key={project.id} runId={match.params.runId} />;
     case "viewer":
       return <ViewerScreen />;
     case "explorer":
-      return <ExplorerScreen />;
+      return <ExplorerScreen key={project.id} />;
     case "experiments":
-      return <ExperimentsScreen />;
+      return <ExperimentsScreen key={project.id} />;
     case "admin":
-      return <AdminScreen />;
+      return <AdminScreen key={project.id} />;
     default:
       return <ErrorNotice error={new Error("unreachable screen")} />;
   }

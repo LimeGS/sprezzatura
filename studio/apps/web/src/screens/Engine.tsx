@@ -25,6 +25,7 @@ import {
   Panel,
   Select,
   Textarea,
+  stateTone,
   useProject,
   useStudioView,
 } from "../ui";
@@ -45,7 +46,6 @@ import {
   formatEngineEvent,
   GPU_SAMPLE_RECIPE as gpuSample,
   initialFormStateForOperation,
-  needsCapabilitiesForOperation,
   PRODUCT_ENDPOINT as productEndpoint,
   SAMPLE_RECIPE as sample,
   SIMPLE_WORKFLOW_PRESETS,
@@ -457,7 +457,16 @@ export function EngineHistory({ project }: { project: string }) {
     retry: false,
   });
   if (history.error) return <ErrorNotice error={history.error} onRetry={() => void history.refetch()} />;
-  if (!history.data?.runs.length) return null;
+  if (!history.data) return null;
+  if (!history.data.runs.length) {
+    return (
+      <Panel title="Project runs">
+        <Empty title="No native runs yet">
+          Queue a workflow above to inspect live progress and verified outputs here.
+        </Empty>
+      </Panel>
+    );
+  }
   return (
     <Panel title="Project runs">
       <div className="divide-y divide-border/60">
@@ -680,7 +689,7 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
   });
   const capabilities = useQuery({
     queryKey: ["engine-capabilities"],
-    enabled: !runId && needsCapabilitiesForOperation(operation, runtime.data),
+    enabled: !runId,
     queryFn: () =>
       api<{
         engine?: {
@@ -718,6 +727,8 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
   const availableResources = (resources.data?.resources ?? []).filter(
     (r) => r.status === "AVAILABLE" && r.latest_revision_id,
   );
+  const workerStatus = capabilities.data?.engine?.worker_status;
+  const noAvailableRevisions = !resources.isPending && !resources.error && availableResources.length === 0;
   const cudaAvailable = Boolean(
     capabilities.data?.engine?.cuda_probe_matches && capabilities.data.engine.worker_status === "ONLINE",
   );
@@ -870,6 +881,13 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
               ? "Choose a workflow and project scan to launch a native run."
               : "The C++ worker reads a private copy of each selected project revision. Use local filenames in the recipe."
         }
+        actions={
+          !runId && workerStatus ? (
+            <Badge tone={stateTone(workerStatus)} title="Native worker readiness">
+              Worker · {workerStatus}
+            </Badge>
+          ) : undefined
+        }
       />
       {resources.error && <ErrorNotice error={resources.error} onRetry={() => void resources.refetch()} />}
       {runtime.error && <ErrorNotice error={runtime.error} onRetry={() => void runtime.refetch()} />}
@@ -1005,6 +1023,17 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
             >
               {activePreset?.requiresInput === false || selected?.input_fields?.length === 0 ? (
                 <p className="text-sm text-muted-foreground">No project input revisions required for this workflow.</p>
+              ) : noAvailableRevisions ? (
+                <Empty
+                  title="No available project assets yet"
+                  action={
+                    <Button asChild variant="primary" size="sm">
+                      <Link to="/resources">Import assets</Link>
+                    </Button>
+                  }
+                >
+                  Import a CT volume, fibre file, or winding field before queuing a native run.
+                </Empty>
               ) : (
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
                   <div className="min-w-0 flex-1">
@@ -1153,6 +1182,18 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
             }
           >
             <div className="space-y-3">
+              {noAvailableRevisions && !allowZeroInputs && selected?.input_fields?.length !== 0 ? (
+                <Empty
+                  title="No available project assets yet"
+                  action={
+                    <Button asChild variant="primary" size="sm">
+                      <Link to="/resources">Import assets</Link>
+                    </Button>
+                  }
+                >
+                  Import a project asset first, then bind its latest revision below.
+                </Empty>
+              ) : null}
               {inputs.map((input, index) => (
                 <div key={index} className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center">
                   <Input

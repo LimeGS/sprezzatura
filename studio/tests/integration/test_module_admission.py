@@ -1,6 +1,7 @@
 """Studio assigns project inputs and image tools for dedicated module jobs."""
 
 import pytest
+from sqlalchemy import select
 from studio_api.db import SessionLocal
 from studio_api.models import Plan, Run
 from studio_api.services import capabilities
@@ -143,7 +144,9 @@ def test_module_retry_uses_the_new_workspace_for_claim_and_completion(client, he
     with SessionLocal() as session:
         saved = session.get(Run, run["id"])
         for job, receipt in ((first, "FAILED.json"), (retry, "accelerator.json")):
-            item = session.query(Artifact).filter_by(attempt_id=job["attempt_id"], relative_path=receipt).one()
+            item = session.scalars(
+                select(Artifact).filter_by(attempt_id=job["attempt_id"], relative_path=receipt)
+            ).one()
             assert artifact_path(item, saved).parent == Path(job["output_path"])
         bundle = session.get(ResourceRevision, item.resource_revision_id)
         assert {member["path"] for member in bundle.scientific_meta["members"]} == {"accelerator.json", "predicates.so"}

@@ -119,7 +119,7 @@ class ReservationCreate(BaseModel):
 
 class RetentionRequest(BaseModel):
     grace_days: int | None = Field(default=None, ge=0, le=3650)
-    include_cache: bool = True
+    include_cache: bool = False
 
     @field_validator("dry_run", mode="before", check_fields=False)
     @classmethod

@@ -4,6 +4,7 @@ import time
 
 import jwt
 import pytest
+from sqlalchemy import select
 from studio_api.db import session_scope
 from studio_api.models import Attempt, Event, Experiment, ExperimentTrial, ImportJob, Run
 from studio_api.services.paths import run_output_path
@@ -73,7 +74,7 @@ def test_grouped_log_progress_counts_every_stream(client, headers, project_id, a
 def test_grouped_history_keeps_diagnostics_out_of_log_bytes(client, headers, project_id, archived):
     url = f"/v1/projects/{project_id}/runs/{archived}/logs"
     with session_scope() as session:
-        attempt = session.query(Attempt).filter_by(run_id=archived).one()
+        attempt = session.scalars(select(Attempt).filter_by(run_id=archived)).one()
         attempt_id = attempt.id
         path = run_log_paths(session.get(Run, archived))["stdout"].parent / "first" / "stdout.log"
         path.parent.mkdir()

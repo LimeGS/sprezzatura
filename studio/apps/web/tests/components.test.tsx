@@ -17,6 +17,7 @@ import {
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../src/components/ui/collapsible";
 import { Input as ShadcnInput } from "../src/components/ui/input";
 import { NativeSelect, NativeSelectOptGroup, NativeSelectOption } from "../src/components/ui/native-select";
+import { ProgressBar } from "../src/components/ui/progress";
 import { RadioGroup, RadioGroupItem } from "../src/components/ui/radio-group";
 import {
   Sheet,
@@ -116,6 +117,12 @@ test("shadcn UI primitives render all exported slots and variants", () => {
           <NativeSelectOption value="a">Alpha</NativeSelectOption>
         </NativeSelectOptGroup>
       </NativeSelect>
+      <ProgressBar aria-label="Halfway" value={50} />
+      <ProgressBar aria-label="Clamped" value={150} indicatorClassName="bg-emerald-400" />
+      <ProgressBar aria-label="Unknown" value={null} />
+      <ProgressBar aria-label="Segmented">
+        <span>seg</span>
+      </ProgressBar>
       <RadioGroup defaultValue="one">
         <RadioGroupItem value="one" />
       </RadioGroup>
@@ -176,10 +183,21 @@ test("shadcn UI primitives render all exported slots and variants", () => {
   assert.ok(html.includes('data-slot="card-footer"'));
   assert.ok(html.includes('data-slot="collapsible-content"'));
   assert.ok(html.includes('data-slot="native-select-optgroup"'));
+  assert.ok(html.includes('data-slot="progress"'));
+  assert.ok(html.includes('data-slot="progress-indicator"'));
+  assert.ok(html.includes("border-input bg-ink-900"));
+  assert.ok(html.includes("width:50%"));
+  assert.ok(html.includes("width:100%"));
   assert.ok(html.includes('data-slot="radio-group-item"'));
   assert.ok(html.includes('data-slot="table-caption"'));
   assert.ok(html.includes('data-slot="toggle-group-item"'));
   assert.ok(html.includes('data-slot="sheet-trigger"'));
+  assert.ok(!html.includes("outline-none"));
+  assert.ok(!html.includes("outline-hidden"));
+  assert.ok(!html.includes("focus-visible:ring-ring/50"));
+  assert.ok(!html.includes("dark:focus-visible:ring-destructive/40"));
+  assert.ok(!html.includes("dark:bg-input/30"));
+  assert.ok(!html.includes("opacity-50 select-none"));
 });
 
 /* --------------------------------------------------------------- src/ui.tsx */

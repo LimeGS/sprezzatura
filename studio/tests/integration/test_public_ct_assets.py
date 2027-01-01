@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from sqlalchemy import func, select
 from studio_api.db import SessionLocal
 from studio_api.models import Resource, Run
 
@@ -106,4 +107,11 @@ def test_backfill_registers_scans_from_existing_runs_without_new_runs(client, he
         session.commit()
         assert backfill(session) == 2
         assert backfill(session) == 0
-        assert session.query(Resource).filter(Resource.project_id == project_id, Resource.kind == "ct").count() == 2
+        assert (
+            session.scalar(
+                select(func.count())
+                .select_from(Resource)
+                .where(Resource.project_id == project_id, Resource.kind == "ct")
+            )
+            == 2
+        )

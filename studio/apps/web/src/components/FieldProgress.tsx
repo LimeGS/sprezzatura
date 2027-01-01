@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Check, Layers3 } from "lucide-react";
 import type { FieldMonitor } from "../api/types";
 import { formatBytes } from "../ui";
+import { ProgressBar } from "./ui/progress";
 
 const number = (value: number) => value.toLocaleString("en-US", { maximumSignificantDigits: 7 });
 const convergence = (value: boolean | null) =>
@@ -548,11 +549,10 @@ export function FieldProgress({
               ? `Execution completed successfully. ${outcome.global_converged ? "Global tolerance was reached; publication qualification is reported separately." : "Global tolerance was not reached; the field is not qualified for publication."}`
               : readiness}
           </p>
-          <div
-            role="progressbar"
+          <ProgressBar
             aria-label="Field readiness"
             aria-valuetext={outcome ? "Requested work finished; numerical qualification is separate" : readiness}
-            className="flex h-3 gap-1 overflow-hidden rounded-full"
+            className="flex h-3 gap-1"
           >
             {field.phases.map((p) => {
               const done =
@@ -560,11 +560,11 @@ export function FieldProgress({
               return (
                 <span
                   key={p.id}
-                  className={`flex-1 ${done ? "bg-emerald-400" : p.id === field.phase ? `bg-blue-400/40 ${fresh ? "progress-active" : ""}` : "bg-white/10"}`}
+                  className={`flex-1 ${done ? "bg-emerald-400" : p.id === field.phase ? `bg-blue-400/40 ${fresh ? "progress-active" : ""}` : "bg-transparent"}`}
                 />
               );
             })}
-          </div>
+          </ProgressBar>
           <ol aria-label="Field readiness steps" className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
             {field.phases.map((p) => (
               <li key={p.id} className="flex items-center gap-1.5">
@@ -626,17 +626,15 @@ export function FieldProgress({
         {outcome ? (
           <section aria-label="Finished verification" className="space-y-3">
             <p className="text-sm font-semibold">Global verification finished</p>
-            <div
-              role="progressbar"
+            <ProgressBar
               aria-label="Check global convergence"
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={100}
               aria-valuetext="Verification finished; convergence is reported separately"
-              className="h-2.5 overflow-hidden rounded-full bg-white/10"
-            >
-              <div className="h-full w-full rounded-full bg-emerald-400" />
-            </div>
+              value={100}
+              indicatorClassName="bg-emerald-400"
+            />
           </section>
         ) : solves ? (
           <div className="space-y-5 border-t border-border pt-5">
@@ -650,8 +648,7 @@ export function FieldProgress({
                   finished
                 </p>
               </div>
-              <div
-                role="progressbar"
+              <ProgressBar
                 aria-label="Completed sweeps"
                 aria-valuemin={0}
                 aria-valuemax={field.sweeps ?? 1}
@@ -659,15 +656,10 @@ export function FieldProgress({
                 aria-valuetext={
                   finished !== null ? `${finished} of ${field.sweeps} sweeps finished` : "Completed sweeps unavailable"
                 }
-                className={`h-3 overflow-hidden rounded-full bg-white/10 ${fresh ? "progress-active" : ""}`}
-              >
-                {finished !== null && field.sweeps ? (
-                  <div
-                    className="h-full rounded-full bg-emerald-400"
-                    style={{ width: `${(100 * finished) / field.sweeps}%` }}
-                  />
-                ) : null}
-              </div>
+                className={`h-3 ${fresh ? "progress-active" : ""}`}
+                value={finished !== null && field.sweeps ? (100 * finished) / field.sweeps : null}
+                indicatorClassName="bg-emerald-400"
+              />
               <p className="text-sm text-blue-200">
                 Sweep {field.sweep ?? "—"} of {field.sweeps ?? "—"} · {status}
               </p>
@@ -683,8 +675,7 @@ export function FieldProgress({
               <p className="text-2xl font-semibold tabular-nums">
                 {inSweep !== null ? number(inSweep) : "—"} / {blocks !== null ? number(blocks) : "—"} blocks
               </p>
-              <div
-                role="progressbar"
+              <ProgressBar
                 aria-label={`Blocks in sweep ${field.sweep ?? "unknown"}`}
                 aria-valuemin={0}
                 aria-valuemax={blocks ?? 1}
@@ -694,15 +685,10 @@ export function FieldProgress({
                     ? `${inSweep} of ${blocks} blocks finished in this sweep`
                     : "Measured block count unavailable"
                 }
-                className="h-3 overflow-hidden rounded-full bg-white/10"
-              >
-                {blockPercent !== null ? (
-                  <div
-                    className="h-full rounded-full bg-blue-400 transition-[width] duration-500 motion-reduce:transition-none"
-                    style={{ width: `${blockPercent}%` }}
-                  />
-                ) : null}
-              </div>
+                className="h-3"
+                value={blockPercent}
+                indicatorClassName="transition-[width] duration-500 motion-reduce:transition-none"
+              />
               <div className="flex flex-wrap justify-between gap-2 text-xs text-muted-foreground">
                 <span>
                   {inSweep !== null && blocks !== null
@@ -766,8 +752,7 @@ export function FieldProgress({
                 ? `${number(completed)} / ${total !== null ? number(total) : "unknown"} ${active.unit}`
                 : `Waiting for measured ${active.unit}`}
             </p>
-            <div
-              role="progressbar"
+            <ProgressBar
               aria-label={phaseLabels[active.id] ?? active.label}
               aria-valuemin={0}
               aria-valuemax={known ? total : 1}
@@ -775,17 +760,14 @@ export function FieldProgress({
               aria-valuetext={
                 percent !== null ? `${percent.toFixed(1)}% of scheduled ${active.unit}` : "Measured total unavailable"
               }
-              className={`h-2.5 overflow-hidden rounded-full bg-white/10 ${fresh ? "progress-active" : ""}`}
+              className={fresh ? "progress-active" : undefined}
+              value={percent}
+              indicatorClassName="transition-[width] duration-500 motion-reduce:transition-none"
             >
-              {percent !== null ? (
-                <div
-                  className="h-full rounded-full bg-blue-400 transition-[width] duration-500 motion-reduce:transition-none"
-                  style={{ width: `${percent}%` }}
-                />
-              ) : running ? (
+              {percent === null && running ? (
                 <div className="h-full w-1/3 rounded-full bg-blue-400/40 motion-safe:animate-pulse" />
-              ) : null}
-            </div>
+              ) : undefined}
+            </ProgressBar>
             <div className="mt-2 flex flex-wrap justify-between gap-2 text-xs text-muted-foreground">
               <span>
                 {total === 0
@@ -856,7 +838,7 @@ export function FieldProgress({
             <FieldSpecificationTable rows={primarySpecs} />
             {additionalSpecs.length ? (
               <details className="rounded-lg border border-border">
-                <summary className="cursor-pointer rounded-lg p-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                <summary className="cursor-pointer rounded-lg p-3 text-sm font-medium">
                   Additional specifications · {additionalSpecs.length}
                 </summary>
                 <div className="px-3 pb-3">
@@ -896,9 +878,7 @@ export function FieldProgress({
           </ol>
         </details>
         <details className="border-t border-border pt-3 text-xs text-muted-foreground">
-          <summary className="w-fit cursor-pointer rounded-sm py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-            Technical details
-          </summary>
+          <summary className="w-fit cursor-pointer rounded-sm py-1">Technical details</summary>
           <div className="mt-3 space-y-2">
             {solves ? (
               <p>

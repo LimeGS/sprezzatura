@@ -242,16 +242,35 @@ def render_artifact(artifact: Artifact, run: Run) -> tuple[bytes, str]:
     return buffer.getvalue(), "image/png"
 
 
+def _validate_zarr_level(level: str) -> None:
+    if (
+        not level
+        or "\x00" in level
+        or "/" in level
+        or "\\" in level
+        or level in {".", ".."}
+        or Path(level).name != level
+    ):
+        raise ApiError(422, "UNSAFE_PATH", "invalid Zarr level", field_path="level")
+
+
 def array_info(path: Path, *, level: str = "0") -> dict:
     """Bounded Zarr metadata for the explorer; never reads chunk payloads."""
 
+    _validate_zarr_level(level)
     if not path.is_dir():
         raise ApiError(422, "NOT_A_ZARR_STORE", "array metadata requires a Zarr directory store")
     try:
-        meta = zarr2.read_meta(path / level)
+        level_path = secure_join(path, level, must_exist=True)
+    except ApiError as error:
+        if error.code == "NOT_FOUND":
+            raise ApiError(422, "NOT_A_ZARR_STORE", f"cannot read Zarr level {level}") from error
+        raise
+    try:
+        meta = zarr2.read_meta(level_path)
         levels = zarr2.levels(path)
     except (zarr2.ZarrError, OSError, KeyError, ValueError) as error:
-        raise ApiError(422, "NOT_A_ZARR_STORE", f"cannot read Zarr level {level}: {error}") from error
+        raise ApiError(422, "NOT_A_ZARR_STORE", f"cannot read Zarr level {level}") from error
     return {
         "level": level,
         "levels": levels,

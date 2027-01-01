@@ -16,6 +16,12 @@ Follow the writer of the file. A matching filename does not establish a compatib
 | Mesh and chart | [Mesh exchange](../guides/surfaces/native-mesh.md) | Vertex units, connectivity and UV mapping |
 | TIFXYZ | [Layer export](native-render.md) | Check masks, normals, offsets and output voxel size |
 | UVW | [Export](../guides/surfaces/native-uvw.md) and [query](../guides/surfaces/native-uvw-query.md) | Match the map, level and frame before a reverse lookup |
+| `SPZOBS1` | [Whole-scroll CUDA solver](../guides/field/native-whole-scroll-cuda.md) | Check grid geometry, origin, spacing and slab Z ranges |
+| `SPZFIBR1` | [Fibre stream](../guides/field/native-fibres.md) | Check voxel spacing, frame and H or V family tags |
+| `SPZPAIR1` | [Pair reader](../guides/field/native-fibre-pairs.md) | Check endpoint coordinates, weights, frame and support |
+| `sprezzatura-events-v1` | [Event log and watchdog](../guides/operations/native-events.md) | Check schema, attempt count, stage names and terminal status |
+| `sprezzatura-sheet-extract-v1` | [Sheet extraction](../guides/surfaces/native-sheet-extract.md) | Check field grid, turn axis, calibration and lock bounds |
+| `sprezzatura-phase-lattice-v1` | [Sheet extraction](../guides/surfaces/native-sheet-extract.md) | Check lattice type, grid geometry, anchor mask and SHA-256 pins |
 
 ## Trace one pixel
 

@@ -179,12 +179,15 @@ def validate_names(data: dict[str, Any]) -> None:
             "surface-precision",
         }:
             raise ValueError(f"Missing reconstruction controls on {command}")
-        if (
-            "config" in opts
-            and "source" in opts
-            and not INLINE.keys() <= opts - {"config", "output", "iterations", "until"}
-        ):
-            raise ValueError(f"Unexpected inline controls on {command}")
+        if "config" in opts and "source" in opts:
+            inline_opts = opts - {"config", "output", "iterations", "until"}
+            valid = (
+                inline_opts <= INLINE.keys()
+                if command in PREPARED
+                else INLINE.keys() <= inline_opts
+            )
+            if not valid:
+                raise ValueError(f"Unexpected inline controls on {command}")
         if command == "wfrows" and (
             entry["subcommands"].keys() != ACTIONS.keys()
             or entry["prefix_options"].keys() != PREFIX.keys()

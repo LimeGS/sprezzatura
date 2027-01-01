@@ -7,9 +7,11 @@ import type { JsonSchema, Operation, Plan, Recipe, Run } from "../api/types";
 import {
   Badge,
   Button,
+  Disclosure,
   Empty,
   ErrorNotice,
   Field,
+  InlineNotice,
   Input,
   KeyValue,
   Loading,
@@ -280,50 +282,62 @@ export function PlanScreen() {
                     (item) =>
                       reference.producers.includes(item.operation_id) && ["COMPLETED", "PARTIAL"].includes(item.state),
                   );
+                  const hasSubpath = reference.producers.some(
+                    (producer) => producer === "wf.prepared_mesh" || producer in REFERENCE_FILES,
+                  );
+                  const subpathLabel = reference.producers.includes("wf.prepared_mesh")
+                    ? "Level folder"
+                    : "Output file path";
                   return (
-                    <Field
-                      key={reference.name}
-                      label={`${reference.name}${reference.required ? " *" : ""}`}
-                      hint={`output of a completed ${reference.producers.join(" or ")} run`}
-                    >
-                      <Select
-                        value={selected ?? ""}
-                        onChange={(event) =>
-                          setReference(
-                            reference.name,
-                            event.target.value,
-                            sub || reference.producers.map((producer) => REFERENCE_FILES[producer]).find(Boolean) || "",
-                          )
-                        }
+                    <fieldset key={reference.name} className="space-y-2">
+                      <legend className="text-sm font-medium text-stone-200">
+                        {reference.name}
+                        {reference.required ? " *" : ""}
+                      </legend>
+                      <Field
+                        label="Producer run"
+                        hint={`output of a completed ${reference.producers.join(" or ")} run`}
                       >
-                        <option value="">{reference.required ? "select a run…" : "not supplied"}</option>
-                        {candidates.map((item) => (
-                          <option key={item.id} value={item.id}>
-                            {item.name} · {item.state}
-                          </option>
-                        ))}
-                      </Select>
-                      {reference.producers.some(
-                        (producer) => producer === "wf.prepared_mesh" || producer in REFERENCE_FILES,
-                      ) ? (
-                        <Input
-                          className="mt-2"
-                          placeholder={
-                            reference.producers.includes("wf.prepared_mesh")
-                              ? "level folder, e.g. level-0000"
-                              : "file in the run output, e.g. counted.lasagna.json"
+                        <Select
+                          value={selected ?? ""}
+                          onChange={(event) =>
+                            setReference(
+                              reference.name,
+                              event.target.value,
+                              sub ||
+                                reference.producers.map((producer) => REFERENCE_FILES[producer]).find(Boolean) ||
+                                "",
+                            )
                           }
-                          value={sub}
-                          onChange={(event) => setReference(reference.name, selected ?? "", event.target.value)}
-                          disabled={!selected}
-                        />
+                        >
+                          <option value="">{reference.required ? "select a run…" : "not supplied"}</option>
+                          {candidates.map((item) => (
+                            <option key={item.id} value={item.id}>
+                              {item.name} · {item.state}
+                            </option>
+                          ))}
+                        </Select>
+                      </Field>
+                      {hasSubpath ? (
+                        <Field label={subpathLabel}>
+                          <Input
+                            placeholder={
+                              reference.producers.includes("wf.prepared_mesh")
+                                ? "level folder, e.g. level-0000"
+                                : "file in the run output, e.g. counted.lasagna.json"
+                            }
+                            value={sub}
+                            onChange={(event) => setReference(reference.name, selected ?? "", event.target.value)}
+                            disabled={!selected}
+                          />
+                        </Field>
                       ) : null}
                       {producerRuns.isSuccess && !candidates.length ? (
                         <p className="mt-2 text-sm text-amber-200">
                           No completed {reference.producers.join(" or ")} run in this project yet.
                         </p>
                       ) : null}
-                    </Field>
+                    </fieldset>
                   );
                 })}
               </div>
@@ -409,7 +423,11 @@ export function PlanScreen() {
             ) : (
               <p className="text-sm text-muted-foreground">No options for the selected recipe.</p>
             )}
-            {localError ? <p className="mt-3 text-sm text-rose-300">{localError}</p> : null}
+            {localError ? (
+              <InlineNotice as="p" tone="error" className="mt-3 text-sm text-rose-300">
+                {localError}
+              </InlineNotice>
+            ) : null}
             <div className="mt-6 flex flex-wrap items-center gap-3 border-t border-border pt-5">
               <Button
                 variant="primary"
@@ -462,7 +480,7 @@ export function PlanScreen() {
                 />
 
                 {plan.preflight.errors.length ? (
-                  <div>
+                  <InlineNotice tone="error" className="text-inherit">
                     <p className="mb-3 text-sm font-medium text-rose-300">Blocking errors</p>
                     <ul className="space-y-1">
                       {plan.preflight.errors.map((issue, index) => (
@@ -476,10 +494,10 @@ export function PlanScreen() {
                         </li>
                       ))}
                     </ul>
-                  </div>
+                  </InlineNotice>
                 ) : null}
                 {plan.preflight.warnings.length ? (
-                  <div>
+                  <InlineNotice tone="warning" className="text-inherit">
                     <p className="mb-3 text-sm font-medium text-amber-300">Warnings</p>
                     <ul className="space-y-1">
                       {plan.preflight.warnings.map((issue, index) => (
@@ -491,7 +509,7 @@ export function PlanScreen() {
                         </li>
                       ))}
                     </ul>
-                  </div>
+                  </InlineNotice>
                 ) : null}
 
                 {plan.preview ? (
@@ -530,14 +548,11 @@ export function PlanScreen() {
           </Panel>
 
           {plan?.preview ? (
-            <details className="panel p-5">
-              <summary className="cursor-pointer text-sm font-medium text-stone-200">
-                Effective parameters and environment
-              </summary>
-              <pre className="mt-4 max-h-72 overflow-auto font-mono text-sm text-muted-foreground">
+            <Disclosure variant="card" summary="Effective parameters and environment">
+              <pre className="max-h-72 overflow-auto font-mono text-sm text-muted-foreground">
                 {pretty({ parameters: plan.preview.effective_parameters, notes: plan.preview.notes })}
               </pre>
-            </details>
+            </Disclosure>
           ) : null}
         </div>
       </div>

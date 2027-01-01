@@ -95,7 +95,7 @@ class Settings(BaseSettings):
         return value.expanduser().resolve()
 
     @model_validator(mode="after")
-    def _production_checks(self) -> "Settings":
+    def _production_checks(self) -> Settings:
         if self.env == "production":
             if not self.native_only:
                 raise ValueError("production requires the native worker")

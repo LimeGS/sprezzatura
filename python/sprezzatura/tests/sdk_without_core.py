@@ -165,6 +165,76 @@ class Standalone(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "hash"):
             prepared._load(config, False)
 
+    def test_edge_rows_numpy_python_parity(self):
+        from sprezzatura import FieldProblem, problem
+
+        shape = (2, 3, 5)
+        n = int(np.prod(shape))
+        big = sys.float_info.max * 0.75
+        grads = tuple(
+            (
+                big if i in (0, 1) else (i % 5) * 0.25 - 0.5,
+                -1.0 if i == 3 else (1.0 if i == 3 + shape[2] else (i % 3) * 0.5),
+                (i % 4) * 0.125,
+            )
+            for i in range(n)
+        )
+        weights = tuple(big if i in (0, 1) else 1.0 + (i % 7) * 0.25 for i in range(n))
+        spacing = (1.0, 2.0, 3.0)
+        prob = FieldProblem(
+            shape_zyx=shape,
+            spacing_xyz_um=spacing,
+            gradients_xyz=grads,
+            weights=weights,
+            anchors=((0, 0.0), (n - 1, 1.5)),
+            pairs=((0, n - 1, 0.5),),
+        )
+        raw_np = prob.prepared()
+        with patch.object(problem, "_numpy", return_value=None):
+            raw_py = prob.prepared()
+        self.assertEqual(raw_np, raw_py)
+
+        # Halo crop with first > 0, count < len(gradients), storage_shape != shape
+        g_crop = np.asarray(grads, dtype=np.float64).reshape(*shape, 3)[0:2, 1:3, 0:5]
+        w_crop = np.asarray(weights, dtype=np.float64).reshape(shape)[0:2, 1:3, 0:5]
+        halo_kwargs = {
+            "first": 5,
+            "count": 5,
+            "storage_shape": (2, 2, 5),
+        }
+        np_lines = list(
+            problem.edge_rows(
+                shape, g_crop.reshape(-1, 3), w_crop.ravel(), spacing, **halo_kwargs
+            )
+        )
+        with patch.object(problem, "_numpy", return_value=None):
+            py_lines = list(
+                problem.edge_rows(
+                    shape, g_crop.reshape(-1, 3), w_crop.ravel(), spacing, **halo_kwargs
+                )
+            )
+        self.assertEqual(np_lines, py_lines)
+
+        # Cancellation, subnormal, and target underflow match across paths
+        for g_bad, sp_bad in (
+            (((5e-324, 0.0, 0.0), (0.0, 0.0, 0.0)), (1.0, 1.0, 1.0)),
+            (
+                ((sys.float_info.min, 0.0, 0.0), (-sys.float_info.min * 0.5, 0.0, 0.0)),
+                (1.0, 1.0, 1.0),
+            ),
+            (
+                ((sys.float_info.min, 0.0, 0.0), (sys.float_info.min, 0.0, 0.0)),
+                (1e-20, 1.0, 1.0),
+            ),
+        ):
+            with self.assertRaises(ValueError):
+                list(problem.edge_rows((1, 1, 2), g_bad, (1.0, 1.0), sp_bad))
+            with (
+                patch.object(problem, "_numpy", return_value=None),
+                self.assertRaises(ValueError),
+            ):
+                list(problem.edge_rows((1, 1, 2), g_bad, (1.0, 1.0), sp_bad))
+
     def test_grid_budget_before_observations(self):
         config = {
             "grid": {"shape_zyx": [32, 32, 64]},

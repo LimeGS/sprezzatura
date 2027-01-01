@@ -17,9 +17,9 @@ import shutil
 import signal
 import socket
 import subprocess
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Mapping
 
 MAX_ARGV = 512
 MAX_ARG_BYTES = 8192

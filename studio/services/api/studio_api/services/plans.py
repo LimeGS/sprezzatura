@@ -13,7 +13,7 @@ import math
 import os
 import re
 import stat
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -50,7 +50,7 @@ REUSE_PATH_PARAMETERS = {"reuse_from", "reuse_from_sha256"}
 
 
 def _utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def resolve_reuse_source(session: Session, project_id: str, run_id: str) -> dict:

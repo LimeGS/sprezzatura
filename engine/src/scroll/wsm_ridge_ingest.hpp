@@ -944,13 +944,6 @@ inline void load_init_sol_into(const std::string& path, size_t nz, size_t ny, si
     if (zero_origin_pin && nodes > 0) out[0] = 0.0;
 }
 
-inline std::vector<double> load_init_sol_resampled(const std::string& path, size_t nz, size_t ny, size_t nx,
-                                                   bool zero_origin_pin = true) {
-    std::vector<double> out;
-    load_init_sol_into(path, nz, ny, nx, out, zero_origin_pin);
-    return out;
-}
-
 // Load 2D Dirichlet boundary plane from .npy (exact shape OR bilinearly resampled).
 inline std::vector<double> load_pin_plane_2d(const std::string& path, size_t ny, size_t nx) {
     MappedNpy arr(path);

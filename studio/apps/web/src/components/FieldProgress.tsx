@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Check, Layers3 } from "lucide-react";
 import type { FieldMonitor } from "../api/types";
-import { formatBytes } from "../ui";
+import { Disclosure, formatBytes } from "../ui";
 import { ProgressBar } from "./ui/progress";
 
 const number = (value: number) => value.toLocaleString("en-US", { maximumSignificantDigits: 7 });
@@ -308,9 +308,12 @@ export function FieldSweepHistory({ field, stale }: { field: FieldMonitor; stale
                         >
                           Observed {new Date(row.verification.observed_at * 1000).toLocaleString()}
                         </time>
-                        <details className="mt-1 text-muted-foreground">
-                          <summary className="cursor-pointer">Measurement details</summary>
-                          <div className="space-y-1 pt-1">
+                        <Disclosure
+                          summary="Measurement details"
+                          variant="subtle"
+                          className="mt-1 text-muted-foreground"
+                        >
+                          <div className="space-y-1">
                             <p>Residual L2: {row.verification.residual_l2}</p>
                             <p>RHS L2: {row.verification.rhs_l2}</p>
                             <p>Global convergence: {row.verification.global_converged ? "Reached" : "Not reached"}</p>
@@ -318,7 +321,7 @@ export function FieldSweepHistory({ field, stale }: { field: FieldMonitor; stale
                               Checkpoint SHA-256: {row.verification.checkpoint_sha256}
                             </p>
                           </div>
-                        </details>
+                        </Disclosure>
                       </>
                     ) : (
                       "No global verification recorded"
@@ -837,14 +840,13 @@ export function FieldProgress({
           <div className="space-y-3">
             <FieldSpecificationTable rows={primarySpecs} />
             {additionalSpecs.length ? (
-              <details className="rounded-lg border border-border">
-                <summary className="cursor-pointer rounded-lg p-3 text-sm font-medium">
-                  Additional specifications · {additionalSpecs.length}
-                </summary>
-                <div className="px-3 pb-3">
-                  <FieldSpecificationTable rows={additionalSpecs} secondary />
-                </div>
-              </details>
+              <Disclosure
+                summary={`Additional specifications · ${additionalSpecs.length}`}
+                variant="bordered"
+                contentClassName="p-3"
+              >
+                <FieldSpecificationTable rows={additionalSpecs} secondary />
+              </Disclosure>
             ) : null}
           </div>
         ) : (
@@ -855,9 +857,12 @@ export function FieldProgress({
             <p className="text-[11px] text-muted-foreground">Committed work · includes saved checkpoints.</p>
           </>
         )}
-        <details className="border-t border-border pt-3 text-xs text-muted-foreground">
-          <summary className="w-fit cursor-pointer py-1">Field step history</summary>
-          <ol aria-label="Field phases" className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <Disclosure
+          summary="Field step history"
+          variant="subtle"
+          className="border-t border-border pt-3 text-xs text-muted-foreground"
+        >
+          <ol aria-label="Field phases" className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             {field.phases.map((phase, index) => (
               <li key={phase.id} className="flex min-w-0 gap-2">
                 <span className="flex size-5 shrink-0 items-center justify-center rounded-full border border-border">
@@ -876,10 +881,13 @@ export function FieldProgress({
               </li>
             ))}
           </ol>
-        </details>
-        <details className="border-t border-border pt-3 text-xs text-muted-foreground">
-          <summary className="w-fit cursor-pointer rounded-sm py-1">Technical details</summary>
-          <div className="mt-3 space-y-2">
+        </Disclosure>
+        <Disclosure
+          summary="Technical details"
+          variant="subtle"
+          className="border-t border-border pt-3 text-xs text-muted-foreground"
+        >
+          <div className="space-y-2">
             {solves ? (
               <p>
                 Across all sweeps: {visits !== null ? number(visits) : "—"} / {total !== null ? number(total) : "—"}{" "}
@@ -911,7 +919,7 @@ export function FieldProgress({
               progress is unknown.
             </p>
           </div>
-        </details>
+        </Disclosure>
       </div>
     </section>
   );

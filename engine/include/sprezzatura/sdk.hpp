@@ -66,7 +66,9 @@ private:
 }
 
 /// Run a command given as its words and a map of options. Each key is an option
-/// name without the leading dashes. Only "online" and "once" accept "true" as a flag.
+/// name without the leading dashes. These 13 flags accept `"true"`: `online`,
+/// `once`, `spiral`, `stitch`, `spill-rows`, `audit`, `sheet-lock`, `keep`,
+/// `json`, `heartbeats`, `no-write-npy`, `pixel-lock` and `turn-metric-strict`.
 /// Use the command-word overload for all other valueless flags.
 [[nodiscard]] inline Result run(const std::vector<std::string>& command,
                                 const std::map<std::string, std::string>& options) {

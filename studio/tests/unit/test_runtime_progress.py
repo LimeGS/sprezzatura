@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -50,7 +50,7 @@ def test_rejects_invalid_sidecar(changes):
 
 
 def test_attempt_timestamp_rejects_prelaunch_report():
-    attempt = SimpleNamespace(id="attempt", process_identity={}, created_at=datetime.fromtimestamp(200, timezone.utc))
+    attempt = SimpleNamespace(id="attempt", process_identity={}, created_at=datetime.fromtimestamp(200, UTC))
     assert parse(payload(), attempt, 205) is None
 
 

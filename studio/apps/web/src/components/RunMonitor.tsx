@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronDown, Clock, Cpu, X } from "lucide-react";
+import { Check, Clock, Cpu, X } from "lucide-react";
 import { api } from "../api/client";
 import type { Attempt, RunMonitoring } from "../api/types";
-import { Button, Empty, ErrorNotice, KeyValue, Loading, Panel, Select, formatBytes } from "../ui";
-import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "./ui/collapsible";
+import { Button, Disclosure, Empty, ErrorNotice, KeyValue, Loading, Panel, Select, formatBytes } from "../ui";
 import { ProgressBar } from "./ui/progress";
 import { FieldProgress, FieldSweepHistory } from "./FieldProgress";
 import { MeshProgress } from "./MeshProgress";
@@ -332,104 +331,114 @@ export function RunMonitor({
                     Saved checkpoint · retained work, not new work in this attempt.
                   </p>
                 ) : null}
-                <details className="text-xs text-muted-foreground">
-                  <summary className="cursor-pointer py-1">Stage details</summary>
-                  <div className="space-y-3 py-3">
-                    <p>{stage.detail}</p>
-                    <KeyValue
-                      rows={[
-                        ["Stage elapsed", duration(stage.seconds)],
-                        ["Attempt elapsed", duration(data.timing.attempt_seconds)],
-                        ["Queue time", duration(data.timing.queue_seconds)],
-                        ...Object.entries(stage.counters).map(
-                          ([key, value]) =>
-                            [metricLabel(key), value.toLocaleString(undefined, { maximumSignificantDigits: 6 })] as [
-                              string,
-                              string,
-                            ],
-                        ),
-                      ]}
-                    />
-                    <p>Stage counters are not overall completion or scientific convergence.</p>
-                    {stage.checkpoint ? (
-                      <div>
-                        <p className="break-all font-mono">{stage.checkpoint.file}</p>
-                        <p>{stage.checkpoint.note}</p>
-                      </div>
-                    ) : null}
-                  </div>
-                </details>
+                <Disclosure
+                  summary="Stage details"
+                  variant="subtle"
+                  className="text-xs text-muted-foreground"
+                  contentClassName="space-y-3 py-3"
+                >
+                  <p>{stage.detail}</p>
+                  <KeyValue
+                    rows={[
+                      ["Stage elapsed", duration(stage.seconds)],
+                      ["Attempt elapsed", duration(data.timing.attempt_seconds)],
+                      ["Queue time", duration(data.timing.queue_seconds)],
+                      ...Object.entries(stage.counters).map(
+                        ([key, value]) =>
+                          [metricLabel(key), value.toLocaleString(undefined, { maximumSignificantDigits: 6 })] as [
+                            string,
+                            string,
+                          ],
+                      ),
+                    ]}
+                  />
+                  <p>Stage counters are not overall completion or scientific convergence.</p>
+                  {stage.checkpoint ? (
+                    <div>
+                      <p className="break-all font-mono">{stage.checkpoint.file}</p>
+                      <p>{stage.checkpoint.note}</p>
+                    </div>
+                  ) : null}
+                </Disclosure>
               </>
             ) : (
               <Empty title="Waiting for a current-step report" />
             )}
           </section>
-          <details className="text-xs text-muted-foreground">
-            <summary className="cursor-pointer py-1">Run history &amp; retained checkpoints</summary>
-            <div className="mt-3 space-y-3">
-              <Select
-                aria-label="Monitor attempt"
-                value={attemptId}
-                onChange={(e) => onAttempt(e.target.value)}
-                className="max-w-56"
-              >
-                <option value="">Latest attempt{latestNo ? ` · #${latestNo}` : ""}</option>
-                {[...attempts]
-                  .sort((a, b) => b.attempt_no - a.attempt_no)
-                  .map((a) => (
-                    <option key={a.id} value={a.id}>
-                      Attempt #{a.attempt_no} · {a.state.toLowerCase()}
-                    </option>
-                  ))}
-              </Select>
-            </div>
-          </details>
-          <Collapsible className="rounded-lg border border-border">
-            <CollapsibleTrigger className="flex w-full flex-wrap items-center gap-3 px-4 py-3 text-left text-sm [&[data-state=open]>svg:last-child]:rotate-180">
-              <Cpu className="size-5" />
-              <span className="font-semibold">Resources</span>
-              <span className="border-l border-border pl-3 text-xs text-muted-foreground">
-                {!hasResources
-                  ? "Telemetry unavailable"
-                  : sampleAge == null
-                    ? "Sample time unavailable"
-                    : `Sample ${duration(sampleAge)} ago${sampleAge > 30 ? " · stale" : ""}`}
-              </span>
-              <ChevronDown className="ml-auto size-4" />
-            </CollapsibleTrigger>
-            <CollapsibleContent>
-              <section aria-label="Run resources" className="border-t border-border p-4">
-                <div className="grid grid-cols-2 gap-4 text-sm md:grid-cols-3 xl:grid-cols-6">
-                  {[
-                    ["Process-group CPU", resource("cpu_percent")],
-                    ["Process-group RAM", resource("rss_bytes", true)],
-                    ["Process GPU memory", resource("gpu_memory_bytes", true)],
-                    ["Host GPU max utilization", resource("host_gpu_max_utilization_percent")],
-                    ["Output disk free · host", resource("disk_free_bytes", true)],
-                    ["Process I/O written", resource("write_bytes", true)],
-                  ].map(([name, value]) => (
-                    <div key={name}>
-                      <p className="text-xs text-muted-foreground">{name}</p>
-                      <p className="mt-1 font-mono">{value}</p>
-                    </div>
-                  ))}
-                </div>
-                <p className="mt-3 text-xs text-muted-foreground">
-                  CPU can exceed 100% across cores. Host GPU and disk measurements include other work. Unavailable
-                  metrics do not mean zero usage.
-                </p>
-              </section>
-            </CollapsibleContent>
-          </Collapsible>
+          <Disclosure
+            summary="Run history & retained checkpoints"
+            variant="subtle"
+            className="text-xs text-muted-foreground"
+            contentClassName="space-y-3 pt-3"
+          >
+            <Select
+              aria-label="Monitor attempt"
+              value={attemptId}
+              onChange={(e) => onAttempt(e.target.value)}
+              className="max-w-56"
+            >
+              <option value="">Latest attempt{latestNo ? ` · #${latestNo}` : ""}</option>
+              {[...attempts]
+                .sort((a, b) => b.attempt_no - a.attempt_no)
+                .map((a) => (
+                  <option key={a.id} value={a.id}>
+                    Attempt #{a.attempt_no} · {a.state.toLowerCase()}
+                  </option>
+                ))}
+            </Select>
+          </Disclosure>
+          <Disclosure
+            variant="bordered"
+            summary={
+              <>
+                <Cpu className="size-5" aria-hidden="true" />
+                <span className="font-semibold">Resources</span>
+                <span className="border-l border-border pl-3 text-xs font-normal text-muted-foreground">
+                  {!hasResources
+                    ? "Telemetry unavailable"
+                    : sampleAge == null
+                      ? "Sample time unavailable"
+                      : `Sample ${duration(sampleAge)} ago${sampleAge > 30 ? " · stale" : ""}`}
+                </span>
+              </>
+            }
+            contentClassName="p-0"
+          >
+            <section aria-label="Run resources" className="p-4">
+              <div className="grid grid-cols-2 gap-4 text-sm md:grid-cols-3 xl:grid-cols-6">
+                {[
+                  ["Process-group CPU", resource("cpu_percent")],
+                  ["Process-group RAM", resource("rss_bytes", true)],
+                  ["Process GPU memory", resource("gpu_memory_bytes", true)],
+                  ["Host GPU max utilization", resource("host_gpu_max_utilization_percent")],
+                  ["Output disk free · host", resource("disk_free_bytes", true)],
+                  ["Process I/O written", resource("write_bytes", true)],
+                ].map(([name, value]) => (
+                  <div key={name}>
+                    <p className="text-xs text-muted-foreground">{name}</p>
+                    <p className="mt-1 font-mono">{value}</p>
+                  </div>
+                ))}
+              </div>
+              <p className="mt-3 text-xs text-muted-foreground">
+                CPU can exceed 100% across cores. Host GPU and disk measurements include other work. Unavailable metrics
+                do not mean zero usage.
+              </p>
+            </section>
+          </Disclosure>
           {data.diagnostics.length ? (
-            <details className="text-sm text-muted-foreground">
-              <summary className="cursor-pointer">Monitoring limitations · {data.diagnostics.length}</summary>
-              <ul className="mt-2 space-y-1">
+            <Disclosure
+              summary={`Monitoring limitations · ${data.diagnostics.length}`}
+              variant="subtle"
+              className="text-sm text-muted-foreground"
+              triggerClassName="text-sm"
+            >
+              <ul className="space-y-1">
                 {data.diagnostics.map((text, i) => (
                   <li key={i}>{text}</li>
                 ))}
               </ul>
-            </details>
+            </Disclosure>
           ) : null}
         </div>
       ) : !query.isPending && !query.error ? (

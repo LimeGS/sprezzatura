@@ -20,7 +20,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 RECIPE = "ct.demo.classical"
 TERMINAL = {
@@ -172,7 +172,7 @@ def main(argv: list[str] | None = None) -> int:
         raise SmokeError(f"recipe {RECIPE} is missing")
     ok(f"recipes: {len(recipes)}")
 
-    slug = f"smoke-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6]}"
+    slug = f"smoke-{datetime.now(UTC).strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6]}"
     project = request(base, user, "POST", "/v1/projects", {"name": f"Smoke {slug}", "slug": slug})
     project_id = project["id"]
     ok(f"project {project_id}")

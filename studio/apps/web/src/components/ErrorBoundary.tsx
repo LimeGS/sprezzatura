@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { Button } from "./ui/button";
+import { Disclosure } from "../ui";
 
 export interface ErrorBoundaryProps {
   children: ReactNode;
@@ -75,12 +76,17 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
           </Button>
         </div>
         {technical ? (
-          <details className="mt-4 text-xs">
-            <summary className="cursor-pointer text-rose-200/75 hover:text-rose-200">Technical details</summary>
-            <pre className="mt-2 max-h-56 overflow-auto rounded bg-black/30 p-3 font-mono text-[11px] text-rose-100/75">
+          <Disclosure
+            summary="Technical details"
+            variant="subtle"
+            forceMount
+            className="mt-4 text-xs"
+            triggerClassName="text-rose-200/75 hover:text-rose-200"
+          >
+            <pre className="max-h-56 overflow-auto rounded bg-black/30 p-3 font-mono text-[11px] text-rose-100/75">
               {technical}
             </pre>
-          </details>
+          </Disclosure>
         ) : null}
       </section>
     );

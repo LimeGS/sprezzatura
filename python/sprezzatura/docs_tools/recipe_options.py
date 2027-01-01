@@ -64,6 +64,41 @@ INLINE: dict[str, tuple[str, str, str]] = {
         "`lscm`",
         "Requires --level. Use LSCM for an initial chart, SLIM for refinement or fibre-SLIM for frame alignment. Other routes need JSON.",
     ),
+    "extractor": (
+        "`tetra` or `surface-nets`",
+        "`tetra`",
+        "Requires --level. Use tetrahedra for bounded slabs or Surface Nets for a smooth guide.",
+    ),
+    "sheet-lock": (
+        "Switch without a value",
+        "Off",
+        "Requires --level. Enable bounded CT sheet locking and select Surface Nets.",
+    ),
+    "slab-cells": (
+        "Integer 1–(Z−1)",
+        "No slabs",
+        "Requires --level. Limit tetrahedral extraction memory along Z.",
+    ),
+    "surface-cuda": (
+        _DIGEST,
+        _OPTIONAL,
+        "Requires --level. Pin WF_SURFACE_CUDA_LIBRARY for supported GPU surface operations.",
+    ),
+    "surface-precision": (
+        "`auto`, `fp64` or `mixed`",
+        "`auto`",
+        "Requires --level. Choose the GPU surface solver precision. Compare mixed results against FP64.",
+    ),
+    "cudss": (
+        _DIGEST,
+        _OPTIONAL,
+        "Requires --level. Pin WF_SLIM_LIBRARY for cuda-slim or fibre-slim.",
+    ),
+    "tiff-compression-level": (
+        "Integer 1–9",
+        "6",
+        "Requires --level. Set the zlib deflate compression level for TIFXYZ output.",
+    ),
     "fibres": (
         "AFV v1 path",
         _OPTIONAL,
@@ -138,6 +173,26 @@ INLINE: dict[str, tuple[str, str, str]] = {
         "Nonnegative integer in bytes",
         "0",
         "Leave space on the output volume for other work. This setting does not reserve RAM.",
+    ),
+    "robust-delta": (
+        _POS,
+        _ABSENT,
+        "Apply Huber outlier weights for the relations method. Supply a positive threshold.",
+    ),
+    "local-rtol": (
+        "Number in (0, 1)",
+        "1e-12",
+        "Resident Schwarz only. Set the relative residual target for each local window solve.",
+    ),
+    "local-maxiter": (
+        "Integer 1–1000000",
+        "4000",
+        "Resident Schwarz only. Limit iterations for each local window solve.",
+    ),
+    "spill-rows": (
+        "Switch without a value",
+        "Off",
+        "Page constraint rows to disk to reduce resident memory use.",
     ),
 }
 
@@ -999,6 +1054,11 @@ RECIPE.update(
             "`auto`, `fp64`, `mixed`",
             "`auto`",
             "Choose the GPU surface solver precision. Compare mixed results against FP64 before you rely on them.",
+        ),
+        "surface.tiff_compression_level": (
+            "Integer 1–9",
+            "6",
+            "Set the zlib deflate compression level for TIFXYZ output. Lower values write faster with larger files.",
         ),
         "surface.turn": (
             "Object",

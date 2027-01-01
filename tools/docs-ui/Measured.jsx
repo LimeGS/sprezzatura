@@ -70,6 +70,7 @@ function Raster({ title, shape, pixels, paint, point, select, flag, caption }) {
           height={h}
           onClick={click}
           onKeyDown={key}
+          role={select ? 'application' : 'img'}
           aria-label={title + (select ? '. Select a pixel or use arrow keys.' : '')}
           tabIndex={select ? 0 : undefined}
         />

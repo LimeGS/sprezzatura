@@ -289,3 +289,40 @@ def test_original_download_is_bound_to_open_handle_before_path_replacement(
         )
     )
     assert bytes(received) == raw
+
+
+def test_components_support_if_none_match_304_and_invalidate_on_tamper(client, headers, project_id, worker):
+    run_id, root = output(client, headers, project_id, worker)
+    directory, name, *_ = chart(root)
+    url = f"/v1/projects/{project_id}/runs/{run_id}/mesh-models"
+    model = client.get(url, headers=headers).json()["models"][0]
+
+    for part in ("geometry", "texture", "original"):
+        component_url = f"{url}/{model['id']}/components/{part}"
+        first = client.get(component_url, headers=headers)
+        assert first.status_code == 200, first.text
+        assert first.headers["cache-control"] == "private, no-cache"
+        etag = first.headers["etag"]
+        assert etag == f'"{model["binding"]}-{part}"'
+
+        not_modified = client.get(component_url, headers={**headers, "If-None-Match": etag})
+        assert not_modified.status_code == 304
+        assert not_modified.content == b""
+        assert not_modified.headers["etag"] == etag
+        assert not_modified.headers["x-studio-mesh-binding"] == model["binding"]
+        assert not_modified.headers["cache-control"] == "private, no-cache"
+
+        weak = client.get(component_url, headers={**headers, "If-None-Match": f"W/{etag}"})
+        assert weak.status_code == 304
+
+        mismatched = client.get(component_url, headers={**headers, "If-None-Match": '"different-etag"'})
+        assert mismatched.status_code == 200
+        assert mismatched.content == first.content
+
+    # Tampering with a cached texture invalidates both preview cache and ETag and returns 409.
+    tex_url = f"{url}/{model['id']}/components/texture"
+    tex_etag = f'"{model["binding"]}-texture"'
+    png_path = directory / (name + ".png")
+    png_path.write_bytes(png_path.read_bytes() + b"tampered")
+    assert client.get(tex_url, headers={**headers, "If-None-Match": tex_etag}).status_code == 409
+    assert client.get(tex_url, headers=headers).status_code == 409

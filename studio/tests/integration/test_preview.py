@@ -128,3 +128,48 @@ def test_missing_chunks_render_but_stay_marked(preview):
     )
     assert response.status_code == 200
     assert response.content.startswith(b"\x89PNG")
+
+
+def test_mesh_render_cache_hits_bypass_science_semaphore_and_invalidate_on_change(preview, tmp_path, monkeypatch):
+    from studio_preview import main as preview_main
+
+    from tests.unit.test_science_mesh import chart
+
+    directory, name, *_ = chart(tmp_path)
+    obj_path = directory / (name + ".obj")
+    geo_args = {"root": str(tmp_path), "path": str(obj_path), "family": "chart", "part": "geometry"}
+    tex_args = {"root": str(tmp_path), "path": str(obj_path), "family": "chart", "part": "texture"}
+
+    first_geo = preview.post("/science/mesh.render", json={"args": geo_args}, headers=TOKEN)
+    assert first_geo.status_code == 200, first_geo.text
+    assert first_geo.headers["x-cache"] == "MISS"
+
+    first_tex = preview.post("/science/mesh.render", json={"args": tex_args}, headers=TOKEN)
+    assert first_tex.status_code == 200, first_tex.text
+    assert first_tex.headers["x-cache"] == "MISS"
+    assert first_tex.content.startswith(b"\x89PNG")
+
+    # Occupy every slot in the SCIENCE semaphore; cached hits must still succeed immediately.
+    monkeypatch.setattr(preview_main, "SCIENCE_WAIT_SECONDS", 0.05)
+    for _ in range(preview_main.SCIENCE_CONCURRENCY):
+        assert preview_main.SCIENCE.acquire(blocking=False)
+    try:
+        hit_geo = preview.post("/science/mesh.render", json={"args": geo_args}, headers=TOKEN)
+        assert hit_geo.status_code == 200, hit_geo.text
+        assert hit_geo.headers["x-cache"] == "HIT"
+        assert hit_geo.content == first_geo.content
+
+        hit_tex = preview.post("/science/mesh.render", json={"args": tex_args}, headers=TOKEN)
+        assert hit_tex.status_code == 200, hit_tex.text
+        assert hit_tex.headers["x-cache"] == "HIT"
+        assert hit_tex.content == first_tex.content
+    finally:
+        for _ in range(preview_main.SCIENCE_CONCURRENCY):
+            preview_main.SCIENCE.release()
+
+    # Modifying a publication file on disk invalidates the cache and fails checksum validation.
+    png_path = directory / (name + ".png")
+    png_path.write_bytes(png_path.read_bytes() + b"corrupt")
+    tampered = preview.post("/science/mesh.render", json={"args": tex_args}, headers=TOKEN)
+    assert tampered.status_code == 422
+    assert "checksum" in tampered.json()["message"]

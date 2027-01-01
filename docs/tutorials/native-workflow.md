@@ -440,7 +440,10 @@ multiple explicit levels. It solves or imports the field once and
 stores a separate local field copy for each surface by default. With an
 external field, set `surface.slab_cells` to share pinned arrays across
 levels. The
-[stdio MCP adapter](../ref/native-mcp.md) exposes six local CPU tools.
+[stdio MCP adapter](../ref/native-mcp.md) exposes 70 local CPU tools
+across six families. These cover core workflow, diagnostics, scroll and
+reconstruction, mesh and field utilities, geometry operations and
+config-driven scientific operations.
 
 For the optional CUDA field plugin, configure `-DWF_CUDA=ON`.
 Set `WF_CUDA_LIBRARY` to the absolute canonical library path.

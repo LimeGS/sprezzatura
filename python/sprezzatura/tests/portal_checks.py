@@ -596,6 +596,59 @@ class ReferenceChecks(unittest.TestCase):
                 resolved.is_file(),
                 f"Broken link in docs/ref/formats.md: {target} -> {resolved}",
             )
+    def test_mcp_docs_generator(self) -> None:
+        import generate_mcp_docs as mcp_docs
+
+        cpp_text = mcp_docs.MCP_SOURCE.read_text(encoding="utf-8")
+        schemas = mcp_docs.parse_schemas(cpp_text)
+        tools = mcp_docs.parse_tools(cpp_text)
+        self.assertEqual(len(tools), 70)
+
+        counts: dict[str, int] = {}
+        for tool in tools:
+            counts[tool.family] = counts.get(tool.family, 0) + 1
+            self.assertIn(tool.kind, schemas)
+        self.assertEqual(list(counts.values()), [6, 8, 13, 5, 13, 25])
+
+        self.assertEqual(schemas["doctor"], mcp_docs.ToolSchema((), ()))
+        self.assertEqual(
+            schemas["run"],
+            mcp_docs.ToolSchema(("config", "output"), ("until", "iterations")),
+        )
+        self.assertEqual(
+            schemas["logs"],
+            mcp_docs.ToolSchema(
+                (),
+                (
+                    "output",
+                    "log",
+                    "level",
+                    "attempt",
+                    "stage",
+                    "component",
+                    "json",
+                    "heartbeats",
+                ),
+            ),
+        )
+        self.assertEqual(
+            schemas["decimate_obj"],
+            mcp_docs.ToolSchema(("input", "factor", "output"), ()),
+        )
+
+        self.assertEqual(mcp_docs.main(["--check"]), 0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            stale = Path(tmp) / "native-mcp.md"
+            original = mcp_docs.DOC_PATH.read_text(encoding="utf-8")
+            stale.write_text(
+                original.replace("| `splice-turns` |", "| `stale-tool` |", 1),
+                encoding="utf-8",
+            )
+            self.assertEqual(mcp_docs.main(["--check"], doc_path=stale), 1)
+            self.assertEqual(mcp_docs.main([], doc_path=stale), 0)
+            self.assertEqual(mcp_docs.main(["--check"], doc_path=stale), 0)
+            self.assertEqual(stale.read_text(encoding="utf-8"), original)
 
 
 if __name__ == "__main__":

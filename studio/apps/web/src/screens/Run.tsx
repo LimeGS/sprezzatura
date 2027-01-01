@@ -438,7 +438,7 @@ export function RunScreen({ runId }: { runId: string }) {
           </div>
         ) : null}
         {act.data && typeof act.data === "object" && "result" in (act.data as Record<string, unknown>) ? (
-          <p className="text-xs text-stone-500">Action accepted.</p>
+          <p className="text-xs text-muted-foreground">Action accepted.</p>
         ) : null}
 
         <RunMonitor
@@ -704,9 +704,9 @@ export function RunScreen({ runId }: { runId: string }) {
                               <Badge tone={stateTone(attempt.state)} title={attempt.state}>
                                 {displayState(attempt.state)}
                               </Badge>
-                              <span className="text-stone-500">{attempt.action}</span>
-                              <span className="text-stone-600">exit {attempt.exit_code ?? "—"}</span>
-                              <span className="ml-auto text-stone-600">
+                              <span className="text-muted-foreground">{attempt.action}</span>
+                              <span className="text-text-subtle">exit {attempt.exit_code ?? "—"}</span>
+                              <span className="ml-auto text-text-subtle">
                                 {attempt.worker_id?.slice(0, 8) ?? "no worker"}
                               </span>
                             </summary>
@@ -730,8 +730,8 @@ export function RunScreen({ runId }: { runId: string }) {
                                 </pre>
                               ) : null}
                               <details>
-                                <summary className="cursor-pointer text-stone-500">Observation</summary>
-                                <pre className="mt-1 max-h-48 overflow-auto rounded bg-black/40 p-2 font-mono text-[10px] text-stone-500">
+                                <summary className="cursor-pointer text-muted-foreground">Observation</summary>
+                                <pre className="mt-1 max-h-48 overflow-auto rounded bg-black/40 p-2 font-mono text-[10px] text-muted-foreground">
                                   {pretty(attempt.observation)}
                                 </pre>
                               </details>

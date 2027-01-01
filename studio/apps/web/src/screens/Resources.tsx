@@ -569,7 +569,7 @@ export function ResourcesScreen() {
                 I confirm this Lasagna uses the selected CT's native base grid; record this as my binding assertion if
                 the producer omitted CT identity.
               </label>
-              <p className="text-xs text-stone-500">
+              <p className="text-xs text-muted-foreground">
                 {mode === "lasagna_stream"
                   ? "Only metadata is imported. Channel chunks stream on demand with vc_reader and a bounded shared cache; no TAR download or ZeroGPU call. Channel scaledown and CT level remain separate."
                   : "Studio preserves the original manifest and channels, saves a separate CT-bound manifest and verifies local dependencies. No channel data is copied. Wait until the download is complete before importing."}
@@ -1048,8 +1048,8 @@ function ResourceBody({
                 >
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge tone={location.is_managed ? "good" : "warn"}>{location.scheme}</Badge>
-                    <span className="text-stone-500">{location.read_only ? "read-only" : "writable"}</span>
-                    <span className="text-stone-600">{formatBytes(location.size)}</span>
+                    <span className="text-muted-foreground">{location.read_only ? "read-only" : "writable"}</span>
+                    <span className="text-text-subtle">{formatBytes(location.size)}</span>
                   </div>
                   <p className="mt-1 break-all font-mono text-[11px] text-stone-400">
                     {role === "admin" ? location.path : location.path.replace(/^.*\//, "…/")}
@@ -1067,12 +1067,12 @@ function ResourceBody({
                   <li key={verification.id} className="flex flex-wrap items-center gap-2">
                     <Badge tone={stateTone(verification.status)}>{verification.status}</Badge>
                     <span className="text-stone-400">{verification.method}</span>
-                    <span className="text-stone-600">{formatDate(verification.created_at)}</span>
+                    <span className="text-text-subtle">{formatDate(verification.created_at)}</span>
                   </li>
                 ))}
               </ul>
             ) : (
-              <p className="text-xs text-stone-500">No verification receipt recorded.</p>
+              <p className="text-xs text-muted-foreground">No verification receipt recorded.</p>
             )}
           </div>
 
@@ -1104,7 +1104,7 @@ function ResourceBody({
           ) : null}
 
           <details>
-            <summary className="cursor-pointer text-xs text-stone-500">Scientific metadata (raw)</summary>
+            <summary className="cursor-pointer text-xs text-muted-foreground">Scientific metadata (raw)</summary>
             <pre className="mt-2 max-h-64 overflow-auto rounded bg-black/30 p-3 font-mono text-[11px] text-stone-400">
               {pretty(revision.scientific_metadata)}
             </pre>

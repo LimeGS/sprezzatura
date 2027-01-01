@@ -257,7 +257,7 @@ export function RunsScreen({ embedded = false }: { embedded?: boolean }) {
                     <Link to={`/runs/${run.id}`} className="font-medium text-stone-100 hover:text-amber-100">
                       {run.name}
                     </Link>
-                    <div className="font-mono text-[10px] text-stone-600">
+                    <div className="font-mono text-[10px] text-text-subtle">
                       {run.id.slice(0, 8)} · {run.operation_id}
                     </div>
                   </TableCell>

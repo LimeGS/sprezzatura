@@ -242,7 +242,7 @@ export function ExplorerScreen() {
 
               {metadata.error ? <ErrorNotice error={metadata.error} /> : null}
               {metadata.error instanceof ApiError && metadata.error.code === "PREVIEW_REQUIRES_COPY" ? (
-                <p className="text-xs text-stone-500">
+                <p className="text-xs text-muted-foreground">
                   Registered read-only inputs are not rendered in place. Copy the input into managed storage to preview
                   it.
                 </p>

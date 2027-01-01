@@ -148,7 +148,9 @@ test.describe("Mesh extractor (native C++)", () => {
     const fixture = await setup(page);
     await page.goto("/mesh-extractor");
     await expect(page.getByRole("heading", { name: "Mesh extractor", exact: true })).toBeVisible();
-    expect(fixture.cursors).toContain("page-two");
+    expect(fixture.cursors.length).toBeGreaterThanOrEqual(1);
+    expect(fixture.cursors.every((c) => c === null)).toBe(true);
+    await expect(page.getByRole("button", { name: "Load more", exact: true })).toBeVisible();
     await page.getByLabel("Field source", { exact: true }).selectOption("asset:field");
     await page.getByLabel("Level entry").selectOption("list");
     await page.getByLabel("Raw phi levels", { exact: true }).fill("3.5");
@@ -169,6 +171,8 @@ test.describe("Mesh extractor (native C++)", () => {
   test("declares bare asset geometry and supports engine source + Zarr stream registration", async ({ page }) => {
     const fixture = await setup(page, "operator", true);
     await page.goto("/mesh-extractor");
+    await page.getByRole("button", { name: "Load more", exact: true }).click();
+    await expect.poll(() => fixture.cursors).toContain("page-two");
     await page.getByLabel("Field source", { exact: true }).selectOption("asset:unknown");
     await page.getByLabel("Coordinate frame", { exact: true }).fill("PHercParis4:L2");
     await page.getByLabel("Micrometres per world unit", { exact: true }).fill("9.6");
@@ -190,6 +194,8 @@ test.describe("Mesh extractor (native C++)", () => {
   test("viewers cannot register streams or launch extractions", async ({ page }) => {
     const fixture = await setup(page, "viewer");
     await page.goto("/mesh-extractor");
+    await page.getByRole("button", { name: "Load more", exact: true }).click();
+    await expect.poll(() => fixture.cursors).toContain("page-two");
     await page.getByLabel("Field source", { exact: true }).selectOption(`engine:${engineId}/field.npy`);
     await expect(page.getByRole("button", { name: "Start C++ extraction", exact: true })).toBeDisabled();
     await page.getByText("Register Zarr stream", { exact: true }).click();

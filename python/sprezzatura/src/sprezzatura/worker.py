@@ -9,8 +9,9 @@ import os
 import re
 import stat
 import sys
+import threading
 import uuid
-from collections import deque
+from collections import OrderedDict, deque
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
@@ -1361,6 +1362,112 @@ def _iter_public_events(
         yield _public_event(line), stream.tell()
 
 
+_ATTEMPT_REPORT_CACHE_MAXSIZE = 256
+
+
+@dataclass(frozen=True)
+class _AttemptReportEntry:
+    st_dev: int
+    st_ino: int
+    st_size: int
+    st_mtime_ns: int
+    offset: int
+    event_count: int
+    stages: tuple[str, ...]
+    counts_by_level: dict[str, int]
+    warnings: tuple[str, ...]
+    errors: tuple[str, ...]
+    elapsed_s: float | None
+    exit_code: int | None
+
+
+class _AttemptReportCache:
+    """Thread-safe bounded LRU cache for incremental attempt_report aggregation."""
+
+    def __init__(self, maxsize: int = _ATTEMPT_REPORT_CACHE_MAXSIZE) -> None:
+        self._maxsize = maxsize
+        self._lock = threading.Lock()
+        self._entries: OrderedDict[Path, _AttemptReportEntry] = OrderedDict()
+
+    def get_fresh(self, key: Path, st: os.stat_result) -> _AttemptReportEntry | None:
+        with self._lock:
+            entry = self._entries.get(key)
+            if (
+                entry is not None
+                and entry.st_dev == st.st_dev
+                and entry.st_ino == st.st_ino
+                and entry.st_size == st.st_size
+                and entry.st_mtime_ns == st.st_mtime_ns
+                and entry.offset == st.st_size
+            ):
+                self._entries.move_to_end(key)
+                return entry
+            return None
+
+    def get(self, key: Path) -> _AttemptReportEntry | None:
+        with self._lock:
+            return self._entries.get(key)
+
+    def put(self, key: Path, entry: _AttemptReportEntry) -> None:
+        with self._lock:
+            existing = self._entries.get(key)
+            if (
+                existing is not None
+                and existing.st_dev == entry.st_dev
+                and existing.st_ino == entry.st_ino
+                and entry.st_mtime_ns <= existing.st_mtime_ns
+                and (
+                    entry.st_size < existing.st_size
+                    or (
+                        entry.st_size == existing.st_size
+                        and entry.st_mtime_ns == existing.st_mtime_ns
+                        and entry.offset < existing.offset
+                    )
+                )
+            ):
+                self._entries.move_to_end(key)
+                return
+            self._entries[key] = entry
+            self._entries.move_to_end(key)
+            while len(self._entries) > self._maxsize:
+                self._entries.popitem(last=False)
+
+    def invalidate(self, key: Path) -> None:
+        with self._lock:
+            self._entries.pop(key, None)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._entries.clear()
+
+
+_ATTEMPT_REPORT_CACHE = _AttemptReportCache()
+
+
+def _format_attempt_report(
+    attempt: str,
+    state: dict[str, Any],
+    terminal: bool,
+    entry: _AttemptReportEntry,
+) -> dict[str, Any]:
+    exit_code = (
+        entry.exit_code if entry.exit_code is not None else state.get("exit_code")
+    )
+    return {
+        "attempt_id": attempt,
+        "status": state["status"],
+        "terminal": terminal,
+        "event_count": entry.event_count,
+        "stages": list(entry.stages),
+        "counts_by_level": dict(entry.counts_by_level),
+        "warnings": list(entry.warnings),
+        "errors": list(entry.errors),
+        "elapsed_s": entry.elapsed_s,
+        "exit_code": exit_code,
+        "diagnostic": state.get("diagnostic"),
+    }
+
+
 @dataclass(frozen=True)
 class WorkerQueue:
     """A server-owned queue. Run directories live under the private root."""
@@ -2480,54 +2587,123 @@ class WorkerQueue:
         self._check(folder)
         with _event_history_errors():
             state, attempt, terminal, log = self._resolve_attempt_log(folder, metadata)
-            counts = dict.fromkeys(LOG_LEVELS, 0)
-            stages_seen: list[str] = []
-            warnings: list[str] = []
-            errors: list[str] = []
-            event_count = 0
-            elapsed_s: float | None = None
-            exit_code: int | None = state.get("exit_code")
-            if log is not None:
-                with log.open("rb") as stream:
-                    for ev, _ in _iter_public_events(stream, terminal=terminal):
-                        event_count += 1
-                        if "elapsed_s" in ev:
-                            elapsed_s = float(ev["elapsed_s"])
-                        if "exit_code" in ev:
-                            exit_code = int(ev["exit_code"])
-                        st = ev.get("stage")
-                        if st and st not in stages_seen:
-                            stages_seen.append(st)
-                        lvl = ev.get("level")
-                        if lvl in counts:
-                            counts[lvl] += 1
-                        elif ev["event"] in ("error", "crash"):
-                            counts["ERROR"] += 1
-                        elif ev["event"] == "warning":
-                            counts["WARN"] += 1
-                        else:
-                            counts["INFO"] += 1
-                        if ev["event"] == "warning" and len(warnings) < 50:
-                            warnings.append(
-                                ev.get("stage") or ev.get("component") or "warning"
-                            )
-                        if ev["event"] in ("error", "crash") and len(errors) < 50:
-                            errors.append(
-                                ev.get("stage") or ev.get("component") or ev["event"]
-                            )
-            return {
-                "attempt_id": attempt,
-                "status": state["status"],
-                "terminal": terminal,
-                "event_count": event_count,
-                "stages": stages_seen,
-                "counts_by_level": counts,
-                "warnings": warnings,
-                "errors": errors,
-                "elapsed_s": elapsed_s,
-                "exit_code": exit_code,
-                "diagnostic": state.get("diagnostic"),
-            }
+            if log is None:
+                _ATTEMPT_REPORT_CACHE.invalidate(
+                    folder
+                    / "work"
+                    / (".events-" + metadata["assignment_sha256"] + ".jsonl")
+                )
+                return {
+                    "attempt_id": attempt,
+                    "status": state["status"],
+                    "terminal": terminal,
+                    "event_count": 0,
+                    "stages": [],
+                    "counts_by_level": dict.fromkeys(LOG_LEVELS, 0),
+                    "warnings": [],
+                    "errors": [],
+                    "elapsed_s": None,
+                    "exit_code": state.get("exit_code"),
+                    "diagnostic": state.get("diagnostic"),
+                }
+
+            stat_res = log.stat()
+            fresh = _ATTEMPT_REPORT_CACHE.get_fresh(log, stat_res)
+            if fresh is not None:
+                return _format_attempt_report(attempt, state, terminal, fresh)
+
+            cached = _ATTEMPT_REPORT_CACHE.get(log)
+            with log.open("rb") as stream:
+                open_stat = os.fstat(stream.fileno())
+                resumed = False
+                if (
+                    cached is not None
+                    and cached.st_dev == open_stat.st_dev
+                    and cached.st_ino == open_stat.st_ino
+                    and cached.offset > 0
+                    and (
+                        open_stat.st_size > cached.st_size
+                        or (
+                            open_stat.st_size == cached.st_size
+                            and open_stat.st_mtime_ns == cached.st_mtime_ns
+                            and open_stat.st_size > cached.offset
+                        )
+                    )
+                ):
+                    stream.seek(cached.offset - 1)
+                    if stream.read(1) == b"\n":
+                        resumed = True
+                    else:
+                        _ATTEMPT_REPORT_CACHE.invalidate(log)
+                        stream.seek(0)
+                elif cached is not None:
+                    _ATTEMPT_REPORT_CACHE.invalidate(log)
+
+                if resumed and cached is not None:
+                    counts = dict(cached.counts_by_level)
+                    stages_seen = list(cached.stages)
+                    warnings = list(cached.warnings)
+                    errors = list(cached.errors)
+                    event_count = cached.event_count
+                    elapsed_s = cached.elapsed_s
+                    log_exit_code = cached.exit_code
+                    offset = cached.offset
+                else:
+                    counts = dict.fromkeys(LOG_LEVELS, 0)
+                    stages_seen = []
+                    warnings = []
+                    errors = []
+                    event_count = 0
+                    elapsed_s = None
+                    log_exit_code = None
+                    offset = 0
+
+                for ev, next_offset in _iter_public_events(stream, terminal=terminal):
+                    offset = next_offset
+                    event_count += 1
+                    if "elapsed_s" in ev:
+                        elapsed_s = float(ev["elapsed_s"])
+                    if "exit_code" in ev:
+                        log_exit_code = int(ev["exit_code"])
+                    st = ev.get("stage")
+                    if st and st not in stages_seen:
+                        stages_seen.append(st)
+                    lvl = ev.get("level")
+                    if lvl in counts:
+                        counts[lvl] += 1
+                    elif ev["event"] in ("error", "crash"):
+                        counts["ERROR"] += 1
+                    elif ev["event"] == "warning":
+                        counts["WARN"] += 1
+                    else:
+                        counts["INFO"] += 1
+                    if ev["event"] == "warning" and len(warnings) < 50:
+                        warnings.append(
+                            ev.get("stage") or ev.get("component") or "warning"
+                        )
+                    if ev["event"] in ("error", "crash") and len(errors) < 50:
+                        errors.append(
+                            ev.get("stage") or ev.get("component") or ev["event"]
+                        )
+
+                final_stat = os.fstat(stream.fileno())
+                entry = _AttemptReportEntry(
+                    st_dev=final_stat.st_dev,
+                    st_ino=final_stat.st_ino,
+                    st_size=final_stat.st_size,
+                    st_mtime_ns=final_stat.st_mtime_ns,
+                    offset=offset,
+                    event_count=event_count,
+                    stages=tuple(stages_seen),
+                    counts_by_level=dict(counts),
+                    warnings=tuple(warnings),
+                    errors=tuple(errors),
+                    elapsed_s=elapsed_s,
+                    exit_code=log_exit_code,
+                )
+                _ATTEMPT_REPORT_CACHE.put(log, entry)
+
+            return _format_attempt_report(attempt, state, terminal, entry)
 
     def product(self, folder: Path, name: str) -> tuple[Path, str]:
         stream, expected = self.open_product(folder, name)

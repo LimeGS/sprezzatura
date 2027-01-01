@@ -58,7 +58,7 @@ def _project(root: Path, name: str) -> dict:
 
 
 BASE = "1e95682f688d"
-HEAD = "20261111_import_roots"
+HEAD = "20261231_drop_unused_tables"
 PSQL = ("docker", "compose", "exec", "-T", "db", "psql", "-XqAt", "-v", "ON_ERROR_STOP=1", "-U", "studio", "studio")
 PAYLOAD = b'{"test":true}\n'
 
@@ -66,6 +66,9 @@ PAYLOAD = b'{"test":true}\n'
 def _check_ledger(work: Path, env: dict, revision: str, sentinel: Path) -> None:
     query = b"""
         SELECT version_num, to_regclass('public.import_roots') IS NOT NULL,
+               to_regclass('public.bundle_members') IS NOT NULL,
+               to_regclass('public.annotations') IS NOT NULL,
+               to_regclass('public.credential_refs') IS NOT NULL,
                p.name, r.workspace_rel, r.execution_state, r.publication_state, r.numerical_state, r.physical_review,
                a.relative_path, a.verified, a.sha256, a.bytes
         FROM alembic_version CROSS JOIN projects p
@@ -74,8 +77,10 @@ def _check_ledger(work: Path, env: dict, revision: str, sentinel: Path) -> None:
     """
     record = subprocess.check_output(PSQL, cwd=work, env=env, input=query).decode().splitlines()
     digest = hashlib.sha256(PAYLOAD).hexdigest()
+    has_import_roots = "t" if revision == HEAD else "f"
+    has_dropped = "f" if revision == HEAD else "t"
     expected = (
-        f"{revision}|{'t' if revision == HEAD else 'f'}|probe_project|workspaces/run|"
+        f"{revision}|{has_import_roots}|{has_dropped}|{has_dropped}|{has_dropped}|probe_project|workspaces/run|"
         f"COMPLETED|PUBLISHED|RECORDED|UNVALIDATED|receipt.json|t|{digest}|{len(PAYLOAD)}"
     )
     if record != [expected] or sentinel.read_bytes() != PAYLOAD:

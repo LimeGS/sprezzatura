@@ -67,9 +67,8 @@ recipe, as a stage action on an existing run or as the `resume` action
 The durable model (see `services/api/studio_api/models.py`) covers:
 
 - projects, users, memberships (viewer/operator/admin)
-- resources, immutable revisions, locations, bundle members, lineage,
-  verification, annotations
-- upload sessions, import jobs, storage reservations, pins, credentials
+- resources, immutable revisions, locations, lineage, verification
+- upload sessions, import jobs, storage reservations, pins
 - recipes, plans, runs, attempts, action requests, artifacts, events
 - workers, runtime profiles, audit events, idempotency records
 - experiments, trials, evaluations, bookmarks, archives, restore jobs,

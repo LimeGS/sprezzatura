@@ -47,6 +47,14 @@ std::string steps(const Json& list, bool allow_local_deps = false) {
             const auto action = step.at("uses").get<std::string>();
             const bool local_ok = action == guard || (allow_local_deps && action == ubuntu_deps);
             require(local_ok || std::regex_match(action, pinned), "unpinned action: " + action);
+            if (action.starts_with("actions/checkout@")) {
+                require(step.value("with", Json::object()).value("persist-credentials", "") == "false",
+                        "unsafe checkout");
+            }
+            if (action.starts_with("actions/setup-node@")) {
+                require(step.value("with", Json::object()).value("package-manager-cache", "") != "false",
+                        "disabled npm cache");
+            }
         }
         if (step.contains("run")) {
             const auto command = step.at("run").get<std::string>();
@@ -59,11 +67,38 @@ std::string steps(const Json& list, bool allow_local_deps = false) {
     return commands;
 }
 
+void has_cache(const Json& list, const std::string& path_probe, const std::string& key_probe) {
+    for (const auto& step : list) {
+        if (step.contains("uses") && step.at("uses").get<std::string>().starts_with("actions/cache@")) {
+            const auto with = step.value("with", Json::object());
+            const auto path = with.value("path", std::string{});
+            const auto key = with.value("key", std::string{});
+            if (path.find(path_probe) != std::string::npos && key.find(key_probe) != std::string::npos) {
+                return;
+            }
+        }
+    }
+    throw std::runtime_error("missing cache for " + path_probe);
+}
+
+void check_node_cache(const Json& list, const std::string& lockfile) {
+    for (const auto& step : list) {
+        if (step.contains("uses") && step.at("uses").get<std::string>().starts_with("actions/setup-node@")) {
+            const auto with = step.value("with", Json::object());
+            require(with.value("package-manager-cache", "") == "true", "missing npm cache");
+            require(with.value("cache-dependency-path", "") == lockfile, "wrong npm cache lockfile");
+            return;
+        }
+    }
+    throw std::runtime_error("missing actions/setup-node");
+}
+
 void sanitizers(const Json& list) {
     const auto& asan = list.at(list.size() - 2);
     const auto& tsan = list.at(list.size() - 1);
     for (const auto* step : {&asan, &tsan}) {
-        includes(step->at("run"), {"-DWF_WERROR=ON", "-DWF_CT=ON", "--no-tests=error"});
+        includes(step->at("run"), {"-DWF_WERROR=ON", "-DWF_CT=ON", "--no-tests=error",
+                                   "-DCMAKE_CXX_COMPILER_LAUNCHER=ccache"});
     }
     includes(asan.at("env").at("UBSAN_OPTIONS"), {"halt_on_error=1"});
     includes(tsan.at("env").at("TSAN_OPTIONS"), {"halt_on_error=1"});
@@ -79,8 +114,10 @@ void job(const std::string& name, const Json& config) {
     require(std::regex_match(timeout, positive), "invalid timeout");
     const auto predicate = config.value("if", std::string{});
     excludes(predicate, {"github.event.repository.private"});
-    if (name == "fast") {
+    const bool fast_job = name == "plan" || name == "docs" || name == "native" || name == "fast";
+    if (fast_job) {
         excludes(predicate, {"head.repo.full_name"});
+        require(std::stoul(timeout) <= 30, "fast budget exceeded");
     } else if (name == "proofs-and-bridges") {
         includes(predicate, {"github.repository == 'LimeGS/sprezzatura'", "github.ref == 'refs/heads/main'"});
     } else {
@@ -92,10 +129,24 @@ void job(const std::string& name, const Json& config) {
     const auto& list = config.at("steps");
     const bool hosted = name != "hardware" && name != "preflight" && name != "native-arm64";
     const auto commands = steps(list, hosted);
+    if (name == "fast") {
+        require(config.at("runs-on") == "ubuntu-latest", "expected ubuntu-latest runner");
+        require(config.at("needs") == Json::array({"plan", "docs", "native"}), "unexpected fast gate needs");
+        require(predicate == "always()", "fast gate must run always()");
+        includes(commands, {"PLAN_RESULT", "DOCS_RESULT", "NATIVE_RESULT"});
+        return;
+    }
     const auto& checkout = list.at(0);
-    const auto& setup = list.at(1);
     require(checkout.at("uses").get<std::string>().starts_with("actions/checkout@") &&
             checkout.at("with").at("persist-credentials") == "false", "unsafe checkout");
+    if (name == "plan") {
+        require(config.at("runs-on") == "ubuntu-latest", "expected ubuntu-latest runner");
+        require(checkout.at("with").value("fetch-depth", "") == "0", "plan needs full history");
+        require(config.at("outputs").contains("native"), "missing native plan output");
+        includes(commands, {"tools/repo/check.sh affected"});
+        return;
+    }
+    const auto& setup = list.at(1);
     if (name == "native-arm64") {
         require(config.at("runs-on") == Json::array({"self-hosted", "macOS", "ARM64", "sprezzatura-ci"}),
                 "unexpected Mac runner");
@@ -119,32 +170,59 @@ void job(const std::string& name, const Json& config) {
     }
     require(config.at("runs-on") == "ubuntu-latest", "expected ubuntu-latest runner");
     require(setup.at("uses") == ubuntu_deps, "missing ubuntu-deps action");
-    if (name == "fast" || name == "site")
+    if (name == "docs" || name == "site") {
+        check_node_cache(list, "tools/docs-ui/package-lock.json");
         includes(commands, {"python -m pip install --require-hashes -r docs/requirements.txt",
                             "make docs-ste PYTHON=python", "npm ci --prefix tools/docs-ui --ignore-scripts",
                             "make docs-site PYTHON=python"});
+    }
     if (name == "site") {
         require(config.at("permissions") == Json{{"contents", "read"}, {"pages", "write"}, {"id-token", "write"}} &&
                 config.at("environment").at("name") == "github-pages" &&
                 list.back().at("if") == "vars.SPREZZATURA_PAGES_READY == 'true'", "unsafe Pages deployment");
-    } else if (name == "fast") {
-        require(std::stoul(timeout) <= 30, "fast budget exceeded");
+    } else if (name == "docs") {
+        require(config.at("needs") == "plan", "docs must depend on plan");
+        require(setup.value("with", Json::object()).value("browser", "false") == "true", "docs needs browser deps");
+        has_cache(list, "PLAYWRIGHT_BROWSERS_PATH", "tools/docs-ui/package-lock.json");
         includes(commands, {"make -j4 docs-audit build/repo/specs pilot-tools\n",
-            "make check-fast", "make docs-check", "make docs-browser-test", "-DCMAKE_BUILD_TYPE=Release",
+            "make -C studio env-docs-check PY=python", "bash tests/integration/ci_workflows.sh",
+            "make docs-check", "make docs-browser-test"});
+        excludes(commands, {"WF_SANITIZE", "WF_TSAN", "clang-tidy", "pytest"});
+    } else if (name == "native") {
+        require(config.at("needs") == "plan", "native must depend on plan");
+        require(setup.value("with", Json::object()).value("browser", "false") == "false",
+                "native must not install browser deps");
+        has_cache(list, "CCACHE_DIR", "ccache-ci-fast");
+        includes(commands, {"make check-fast", "-DCMAKE_BUILD_TYPE=Release",
+            "-DCMAKE_CXX_COMPILER_LAUNCHER=ccache",
             "-DWF_WERROR=ON", "-DWF_WORKFLOW=OFF", "-DWF_CT=ON", "-DWF_NN=ON",
             "make verify-pilot PYTHON=python BINARY=\"$RUNNER_TEMP/fast/sprezzatura-native\"",
             "\nctest --test-dir \"$RUNNER_TEMP/fast\" --parallel 4 --output-on-failure --no-tests=error\n"});
         excludes(commands, {"WF_SANITIZE", "WF_TSAN", "clang-tidy", "pytest"});
+    } else if (name == "cpp") {
+        has_cache(list, "CCACHE_DIR", "ccache-cpp");
+        includes(commands, {"-DCMAKE_CXX_COMPILER_LAUNCHER=ccache"});
+    } else if (name == "studio-web") {
+        check_node_cache(list, "studio/apps/web/package-lock.json");
+        has_cache(list, "PLAYWRIGHT_BROWSERS_PATH", "studio/apps/web/package-lock.json");
     } else if (name == "pilot" || name == "native-sanitizers" || name == "installed-science") {
         includes(predicate, {"github.event_name == 'schedule'", "inputs.target == 'linux'"});
         if (name == "pilot") {
-            includes(commands, {"bash tools/ci/run_coverage.sh", "--min-line-coverage 10",
+            has_cache(list, "CCACHE_DIR", "ccache-pilot");
+            includes(commands, {"-DCMAKE_CXX_COMPILER_LAUNCHER=ccache", "bash tools/ci/run_coverage.sh",
+                                "--min-line-coverage 10",
                                 "make bench-workflow-check BUILD=\"$RUNNER_TEMP/cpu\""});
         } else if (name == "native-sanitizers") {
+            has_cache(list, "CCACHE_DIR", "ccache-native-sanitizers");
             includes(commands, {"-DWF_FUZZ=ON"});
             sanitizers(list);
         } else {
-            includes(commands, {"-DCMAKE_BUILD_TYPE=Release", "-DWF_WORKFLOW=ON", "-DWF_CT=ON",
+            check_node_cache(list, "studio/apps/web/package-lock.json");
+            has_cache(list, "CCACHE_DIR", "ccache-installed-science");
+            has_cache(list, "UV_CACHE_DIR", "studio/uv.lock");
+            has_cache(list, "PLAYWRIGHT_BROWSERS_PATH", "studio/apps/web/package-lock.json");
+            includes(commands, {"-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_CXX_COMPILER_LAUNCHER=ccache",
+                "-DWF_WORKFLOW=ON", "-DWF_CT=ON",
                 "-DWF_WERROR=ON", "-DWF_FUZZ=ON", "uv sync --frozen", "npm run build", "tools/ci/native_studio.sh",
                 "bash tools/ci/run_clang_tidy.sh", "clang-tidy-19", "clang-tidy-17", "ruff check", "ruff format", "pytest",
                 "\nctest --test-dir \"$RUNNER_TEMP/grid\" --output-on-failure --no-tests=error "
@@ -225,7 +303,7 @@ int main(int argc, char** argv) try {
              {"preflight", "native-sanitizers", "cpp", "pilot", "studio-web", "installed-science", "native-arm64"});
     workflow(docs, "lean-pilot", {"workflow_call", "schedule", "workflow_dispatch"}, {"proofs-and-bridges"});
     workflow(docs, "gpu-qualification", {"workflow_dispatch"}, {"hardware"});
-    workflow(docs, "ci-fast", {"pull_request", "push", "workflow_dispatch"}, {"fast"});
+    workflow(docs, "ci-fast", {"pull_request", "push", "workflow_dispatch"}, {"plan", "docs", "native", "fast"});
     workflow(docs, "pages", {"push", "workflow_dispatch"}, {"site"});
     context = "dispatch";
     const auto& gpu = docs.at("gpu-qualification").at("on").at("workflow_dispatch").at("inputs");
@@ -242,17 +320,30 @@ int main(int argc, char** argv) try {
     context = ubuntu_deps;
     const auto& deps_action = docs.at("ubuntu-deps").at("runs").at("steps");
     static const std::regex pinned(R"(^actions/[-\w/]+@[a-f0-9]{40}$)");
+    std::string deps_commands;
+    bool has_python_cache = false;
     for (const auto& step : deps_action) {
         if (step.contains("uses")) {
             const auto u = step.at("uses").get<std::string>();
             require(std::regex_match(u, pinned), "unpinned action: " + u);
+            if (u.starts_with("actions/setup-python@")) {
+                const auto with = step.value("with", Json::object());
+                require(with.value("cache", "") == "pip", "ubuntu-deps pip cache");
+                require(!with.value("cache-dependency-path", "").empty(), "ubuntu-deps pip cache dependency path");
+                has_python_cache = true;
+            }
         }
         if (step.contains("run")) {
             static const std::regex expression(R"(\$\{\{.*?\}\})");
             const auto cmd = step.at("run").get<std::string>();
             std::cout << std::regex_replace(cmd, expression, "placeholder") << '\0';
+            deps_commands += cmd + '\n';
         }
     }
+    require(has_python_cache, "missing ubuntu-deps pip cache");
+    includes(deps_commands, {"ccache", "PIP_CACHE_DIR=", "UV_CACHE_DIR=",
+                             "npm_config_cache=", "CCACHE_DIR=", "PLAYWRIGHT_BROWSERS_PATH="});
+    excludes(deps_commands, {"PIP_NO_CACHE_DIR=1"});
     pins(argv[1]);
     return !std::cout.flush();
 } catch (const std::exception& error) {

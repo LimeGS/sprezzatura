@@ -1,6 +1,10 @@
 #include "wf/benchmark.hpp"
+#include "wf/events.hpp"
 #include "wf/json.hpp"
+#include "../src/workflow/subprocess_exec.hpp"
 
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -310,6 +314,120 @@ void test_validation_rejects_bad_inputs() {
     }
 }
 
+void test_subprocess_exec_helper() {
+    TempDir td("subproc_exec");
+
+    // 1. Normal exit captures stdout and stderr.
+    {
+        SubprocessExecOptions opts;
+        opts.error_prefix = "unit-test";
+        const SubprocessResult res = run_subprocess_capture(
+            "/bin/sh", {"-c", "printf 'hello-out\\n'; printf 'hello-err\\n' >&2"}, opts);
+        check(!res.cancelled, "normal exit should not be cancelled");
+        check(res.exit_code == 0, "normal exit code should be 0");
+        check(res.output.find("hello-out") != std::string::npos, "missing stdout");
+        check(res.output.find("hello-err") != std::string::npos, "missing stderr");
+    }
+
+    // 2. Non-zero exit preserves exit code and output.
+    {
+        SubprocessExecOptions opts;
+        opts.error_prefix = "unit-test";
+        const SubprocessResult res = run_subprocess_capture(
+            "/bin/sh", {"-c", "printf 'boom-msg\\n' >&2; exit 7"}, opts);
+        check(!res.cancelled, "non-zero exit should not be cancelled");
+        check(res.exit_code == 7, "expected exit code 7");
+        check(res.output.find("boom-msg") != std::string::npos, "missing non-zero output");
+    }
+
+    // 3. Head vs RollingTail capture limits.
+    {
+        const std::string payload = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        SubprocessExecOptions head_opts;
+        head_opts.error_prefix = "unit-test";
+        head_opts.max_capture_bytes = 16;
+        head_opts.capture_mode = SubprocessCaptureMode::Head;
+        const SubprocessResult head_res = run_subprocess_capture(
+            "/bin/sh", {"-c", "printf '%s' '" + payload + "'"}, head_opts);
+        check(!head_res.cancelled && head_res.exit_code == 0, "head capture exit");
+        check(head_res.output == payload.substr(0, 16),
+              "head capture mismatch: got '" + head_res.output + "'");
+
+        SubprocessExecOptions tail_opts;
+        tail_opts.error_prefix = "unit-test";
+        tail_opts.max_capture_bytes = 16;
+        tail_opts.capture_mode = SubprocessCaptureMode::RollingTail;
+        const SubprocessResult tail_res = run_subprocess_capture(
+            "/bin/sh",
+            {"-c", "printf '0123456789'; sleep 0.02; printf 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'"},
+            tail_opts);
+        check(!tail_res.cancelled && tail_res.exit_code == 0, "rolling-tail capture exit");
+        check(tail_res.output == payload.substr(payload.size() - 16),
+              "rolling-tail capture mismatch: got '" + tail_res.output + "'");
+    }
+
+    // 4. Cancellation (SIGTERM) + trailing partial-line streaming flush.
+    {
+        const Path log_file = td.path / "subproc.events.jsonl";
+        events::Limits lim;
+        lim.watchdog = false;
+        lim.install_crash_handler = false;
+        events::open(log_file, "subprocess_exec_test", std::string(64, 'f'), td.path, lim);
+        SubprocessResult res;
+        try {
+            const auto start = std::chrono::steady_clock::now();
+            SubprocessExecOptions opts;
+            opts.error_prefix = "unit-test";
+            opts.capture_mode = SubprocessCaptureMode::RollingTail;
+            opts.stream_log_component = "test.subproc";
+            opts.stop = [start]() {
+                return std::chrono::steady_clock::now() - start > std::chrono::milliseconds(150);
+            };
+            res = run_subprocess_capture(
+                "/bin/sh", {"-c", "printf 'first-line\\ntrailing-no-newline'; exec sleep 30"}, opts);
+        } catch (...) {
+            events::close("failed", 1);
+            throw;
+        }
+        events::close("ok", 0);
+        check(res.cancelled, "expected SIGTERM cancellation");
+        std::ifstream in(log_file);
+        const std::string log_text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        check(log_text.find("first-line") != std::string::npos, "missing streamed complete line");
+        check(log_text.find("trailing-no-newline") != std::string::npos,
+              "missing flushed trailing partial line on cancellation");
+    }
+
+    // 5. Cancellation escalates from SIGTERM to SIGKILL when child ignores SIGTERM.
+    {
+        const auto start = std::chrono::steady_clock::now();
+        SubprocessExecOptions opts;
+        opts.error_prefix = "unit-test";
+        opts.stop = [start]() {
+            return std::chrono::steady_clock::now() - start > std::chrono::milliseconds(80);
+        };
+        const SubprocessResult res = run_subprocess_capture(
+            "/bin/sh", {"-c", "trap '' TERM; sleep 30"}, opts);
+        const auto elapsed_ms =
+            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+        check(res.cancelled, "expected SIGKILL escalation cancellation");
+        check(elapsed_ms < 5000, "SIGKILL escalation took too long");
+    }
+
+    // 6. Spawn failure throws with error_prefix.
+    {
+        bool threw = false;
+        try {
+            SubprocessExecOptions opts;
+            opts.error_prefix = "unit-test";
+            (void)run_subprocess_capture(td.path / "no_such_binary", {}, opts);
+        } catch (const std::runtime_error& e) {
+            threw = std::string(e.what()).find("unit-test: posix_spawn() failed") != std::string::npos;
+        }
+        check(threw, "expected runtime_error with error_prefix on spawn failure");
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -319,6 +437,7 @@ int main() {
         test_cancellation_reports_cancelled();
         test_paris4_cuda_solver_mock();
         test_validation_rejects_bad_inputs();
+        test_subprocess_exec_helper();
         std::cout << "workflow_benchmark_test: PASS\n";
         return 0;
     } catch (const std::exception& e) {

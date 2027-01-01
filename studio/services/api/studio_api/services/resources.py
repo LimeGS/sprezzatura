@@ -680,7 +680,6 @@ def _process_managed_copy_import(
         session.info["managed_import"] = directory
         base = directory / "r1"
         member_entries: list[dict] = []
-        quarantined = False
         if source.is_file():
             target = base / (upload_name or source.name)
             sha, size, member_entries = _copy_file_safe(
@@ -696,21 +695,12 @@ def _process_managed_copy_import(
             )
             scope = "FULL_TREE_SHA256"
         location_path = str(target.resolve())
-        if resource_kind == "bundle_manifest":
-            ok, results = _verify_bundle_manifest(
-                target if target.is_file() else target / source.name,
-                inspection.get("payload") or {},
-                max_bytes=config.max_import_bytes,
-            )
-            inspection["bundle_verification"] = {"ok": ok, "members": results}
-            quarantined = not ok
-
-        if resource_kind in {"unknown"}:
-            status = "UNSUPPORTED"
-        elif quarantined:
-            status = "QUARANTINED"
-        else:
-            status = "AVAILABLE"
+        status = _verify_and_classify_import(
+            resource_kind,
+            target if target.is_file() else target / source.name,
+            inspection,
+            max_bytes=config.max_import_bytes,
+        )
 
         # Phase 3: Finalize metadata and release staging reservation under short lock.
         lock_storage_admission(session)
@@ -729,7 +719,7 @@ def _process_managed_copy_import(
             current_upload = session.get(UploadSession, upload_id)
             if current_upload is not None:
                 current_upload.state = "CONSUMED"
-        revision = _record_revision(
+        finalize_import_revision(
             session,
             resource,
             job,
@@ -741,8 +731,8 @@ def _process_managed_copy_import(
             is_managed=True,
             verification_scope=scope,
             members=member_entries,
+            correlation_id=correlation_id,
         )
-        _finish(session, job, resource, revision, correlation_id)
         release_storage_reservation(session, reservation_id)
         session.commit()
         return resource
@@ -819,29 +809,12 @@ def _process_import_job(session: Session, job: ImportJob, config: Settings, *, c
 
             base = managed_data_root(resource.project_id) / resource.id / "r1"
             _path, inspection = materialize_stream(session, resource.project_id, job.request, base)
-            resource.kind = "receipt"
-            resource.status = "AVAILABLE"
-            sha, size, members = _tree_digest(base, max_bytes=MAX_METADATA_READ * 4)
-            revision = _record_revision(
-                session,
-                resource,
-                job,
-                sha=sha,
-                size=size,
-                inspection=inspection,
-                location_path=str(base),
-                scheme="managed",
-                is_managed=True,
-                verification_scope="FULL_TREE_SHA256",
-                members=members,
-            )
-            _finish(session, job, resource, revision, correlation_id)
-            return resource
+            return _finalize_managed_receipt(session, resource, job, base, inspection, correlation_id=correlation_id)
         if mode == "remote":
             resource.status = "REMOTE_UNVERIFIED"
             resource.kind = (job.request or {}).get("kind_hint") or "remote_reference"
             inspection = {"kind": "remote", "url": job.source_path}
-            revision = _record_revision(
+            finalize_import_revision(
                 session,
                 resource,
                 job,
@@ -853,8 +826,8 @@ def _process_import_job(session: Session, job: ImportJob, config: Settings, *, c
                 is_managed=False,
                 verification_scope="REMOTE_UNVERIFIED",
                 members=[],
+                correlation_id=correlation_id,
             )
-            _finish(session, job, resource, revision, correlation_id)
             return resource
 
         assert source is not None
@@ -872,24 +845,7 @@ def _process_import_job(session: Session, job: ImportJob, config: Settings, *, c
 
             base = managed_data_root(resource.project_id) / resource.id / "r1"
             inspection = materialize_local_binding(session, job.project_id, job.request, source, base, config)
-            resource.kind = "receipt"
-            resource.status = "AVAILABLE"
-            sha, size, members = _tree_digest(base, max_bytes=MAX_METADATA_READ * 4)
-            revision = _record_revision(
-                session,
-                resource,
-                job,
-                sha=sha,
-                size=size,
-                inspection=inspection,
-                location_path=str(base),
-                scheme="managed",
-                is_managed=True,
-                verification_scope="FULL_TREE_SHA256",
-                members=members,
-            )
-            _finish(session, job, resource, revision, correlation_id)
-            return resource
+            return _finalize_managed_receipt(session, resource, job, base, inspection, correlation_id=correlation_id)
         inspection["registered_dependencies"] = _registered_dependencies(
             source, inspection, config, effective_import_roots(session, job.project_id, config)
         )
@@ -898,7 +854,6 @@ def _process_import_job(session: Session, job: ImportJob, config: Settings, *, c
             job.state = "VALIDATING"
 
         member_entries: list[dict] = []
-        quarantined = False
         resolved = source.resolve()
         if resolved.is_file():
             sha, size = payload_sha(resolved, limit=config.max_import_bytes)
@@ -909,12 +864,12 @@ def _process_import_job(session: Session, job: ImportJob, config: Settings, *, c
         location_path = str(resolved)
         is_managed = False
         scheme = "local"
-        if resource.kind == "bundle_manifest":
-            ok, results = _verify_bundle_manifest(
-                resolved, inspection.get("payload") or {}, max_bytes=config.max_import_bytes
-            )
-            inspection["bundle_verification"] = {"ok": ok, "members": results}
-            quarantined = not ok
+        status = _verify_and_classify_import(
+            resource.kind,
+            resolved,
+            inspection,
+            max_bytes=config.max_import_bytes,
+        )
         if resolved.is_dir() and (resolved / "RUN.json").is_file():
             hashed = {entry["path"]: entry["sha256"] for entry in member_entries}
             if "RUN.json" not in hashed:
@@ -923,14 +878,9 @@ def _process_import_job(session: Session, job: ImportJob, config: Settings, *, c
                     {"path": "RUN.json", "sha256": sha_file, "bytes": (resolved / "RUN.json").stat().st_size}
                 )
 
-        if resource.kind in {"unknown"}:
-            resource.status = "UNSUPPORTED"
-        elif quarantined:
-            resource.status = "QUARANTINED"
-        else:
-            resource.status = "AVAILABLE"
+        resource.status = status
 
-        revision = _record_revision(
+        finalize_import_revision(
             session,
             resource,
             job,
@@ -942,8 +892,8 @@ def _process_import_job(session: Session, job: ImportJob, config: Settings, *, c
             is_managed=is_managed,
             verification_scope=scope,
             members=member_entries,
+            correlation_id=correlation_id,
         )
-        _finish(session, job, resource, revision, correlation_id)
         return resource
     except BaseException as error:
         job.state = "FAILED"
@@ -1029,9 +979,87 @@ def _record_revision(
     return revision
 
 
-def _finish(
-    session: Session, job: ImportJob, resource: Resource, revision: ResourceRevision, correlation_id: str
-) -> None:
+def _verify_and_classify_import(
+    resource_kind: str,
+    manifest_path: Path,
+    inspection: dict,
+    *,
+    max_bytes: int,
+) -> str:
+    quarantined = False
+    if resource_kind == "bundle_manifest":
+        ok, results = _verify_bundle_manifest(
+            manifest_path,
+            inspection.get("payload") or {},
+            max_bytes=max_bytes,
+        )
+        inspection["bundle_verification"] = {"ok": ok, "members": results}
+        quarantined = not ok
+
+    if resource_kind in {"unknown"}:
+        return "UNSUPPORTED"
+    if quarantined:
+        return "QUARANTINED"
+    return "AVAILABLE"
+
+
+def _finalize_managed_receipt(
+    session: Session,
+    resource: Resource,
+    job: ImportJob,
+    base: Path,
+    inspection: dict,
+    *,
+    correlation_id: str,
+) -> Resource:
+    resource.kind = "receipt"
+    resource.status = "AVAILABLE"
+    sha, size, members = _tree_digest(base, max_bytes=MAX_METADATA_READ * 4)
+    finalize_import_revision(
+        session,
+        resource,
+        job,
+        sha=sha,
+        size=size,
+        inspection=inspection,
+        location_path=str(base),
+        scheme="managed",
+        is_managed=True,
+        verification_scope="FULL_TREE_SHA256",
+        members=members,
+        correlation_id=correlation_id,
+    )
+    return resource
+
+
+def finalize_import_revision(
+    session: Session,
+    resource: Resource,
+    job: ImportJob,
+    *,
+    sha: str,
+    size: int,
+    inspection: dict,
+    location_path: str,
+    scheme: str,
+    is_managed: bool,
+    verification_scope: str,
+    members: list[dict],
+    correlation_id: str,
+) -> ResourceRevision:
+    revision = _record_revision(
+        session,
+        resource,
+        job,
+        sha=sha,
+        size=size,
+        inspection=inspection,
+        location_path=location_path,
+        scheme=scheme,
+        is_managed=is_managed,
+        verification_scope=verification_scope,
+        members=members,
+    )
     job.resource_id = resource.id
     job.state = "COMPLETED"
     job.error = None
@@ -1046,6 +1074,7 @@ def _finish(
         detail={"kind": resource.kind, "status": resource.status, "revision": revision.id},
         correlation_id=correlation_id,
     )
+    return revision
 
 
 # ---------------------------------------------------------------- views

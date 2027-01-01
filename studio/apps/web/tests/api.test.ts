@@ -276,6 +276,276 @@ test("digest computes SHA-256 across single and multi-chunk blobs, reports progr
     (err) => isAbortError(err),
   );
   assert.equal(midSlices, 1);
+
+  // Fallback yields to the event loop between chunks so timers are not starved.
+  let timerFiredBeforeSecondChunk = false;
+  let yieldSlices = 0;
+  const yieldingBlob = {
+    size: 8 * 1024 * 1024 + 4,
+    slice() {
+      yieldSlices += 1;
+      if (yieldSlices === 1) {
+        setTimeout(() => {
+          timerFiredBeforeSecondChunk = true;
+        }, 0);
+      }
+      return new Blob(["ab"]);
+    },
+  } as unknown as Blob;
+  await digest(yieldingBlob);
+  assert.equal(yieldSlices, 2);
+  assert.equal(timerFiredBeforeSecondChunk, true);
+});
+
+test("digest delegates to module Web Worker when Worker is available, reports progress, handles abort and errors, and avoids main-thread slicing", async () => {
+  type PostedMessage = { file: Blob };
+  type WorkerMsg =
+    | { type: "progress"; loaded: number; total: number }
+    | { type: "done"; digest: string }
+    | { type: "error"; error: string };
+
+  interface FakeWorkerRecord {
+    url: URL | string;
+    options?: WorkerOptions;
+    posted: PostedMessage[];
+    terminated: boolean;
+    instance: FakeWorker;
+  }
+
+  const created: FakeWorkerRecord[] = [];
+  let behavior: (worker: FakeWorker, data: PostedMessage) => void = () => {};
+
+  class FakeWorker {
+    onmessage: ((event: MessageEvent<WorkerMsg>) => void) | null = null;
+    onerror: ((event: ErrorEvent) => void) | null = null;
+    onmessageerror: ((event: MessageEvent) => void) | null = null;
+    readonly record: FakeWorkerRecord;
+
+    constructor(url: URL | string, options?: WorkerOptions) {
+      this.record = { url, options, posted: [], terminated: false, instance: this };
+      created.push(this.record);
+    }
+
+    postMessage(data: PostedMessage) {
+      this.record.posted.push(data);
+      behavior(this, data);
+    }
+
+    terminate() {
+      this.record.terminated = true;
+    }
+
+    emitMessage(data: WorkerMsg) {
+      this.onmessage?.({ data } as MessageEvent<WorkerMsg>);
+    }
+
+    emitError(message: string) {
+      this.onerror?.({ message } as ErrorEvent);
+    }
+
+    emitMessageError() {
+      this.onmessageerror?.({} as MessageEvent);
+    }
+  }
+
+  const prevWorker = (globalThis as Record<string, unknown>).Worker;
+  Object.defineProperty(globalThis, "Worker", { value: FakeWorker, configurable: true, writable: true });
+
+  try {
+    // 1. Empty file resolves immediately without spawning a Worker.
+    const emptyProgress: Array<[number, number]> = [];
+    const emptyObjProgress: Array<{ loaded: number; total: number }> = [];
+    assert.equal(
+      await digest(new Blob([]), { onProgress: (loaded, total) => emptyProgress.push([loaded, total]) }),
+      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    );
+    assert.deepEqual(emptyProgress, [[0, 0]]);
+    assert.equal(
+      await digest(new Blob([]), (p) => emptyObjProgress.push(p)),
+      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    );
+    assert.deepEqual(emptyObjProgress, [{ loaded: 0, total: 0 }]);
+    assert.equal(created.length, 0);
+
+    // 2. Pre-aborted signal rejects immediately without spawning a Worker.
+    const preAborted = new AbortController();
+    preAborted.abort();
+    await assert.rejects(
+      () => digest(new Blob(["abc"]), { signal: preAborted.signal }),
+      (err) => isAbortError(err),
+    );
+    assert.equal(created.length, 0);
+
+    // 3. Regression test: when Worker is available, digest delegates off the main thread and never calls file.slice() synchronously.
+    let mainThreadSliceCalls = 0;
+    const trackedBlob = {
+      size: 1024,
+      slice() {
+        mainThreadSliceCalls += 1;
+        throw new Error("file.slice() must not run on the main thread when Worker is available");
+      },
+    } as unknown as Blob;
+    behavior = (worker) => {
+      queueMicrotask(() => {
+        worker.emitMessage({ type: "progress", loaded: 512, total: 1024 });
+        worker.emitMessage({ type: "progress", loaded: 1024, total: 1024 });
+        worker.emitMessage({ type: "done", digest: "deadbeef".repeat(8) });
+      });
+    };
+    const progressCalls: Array<[number, number]> = [];
+    const result = await digest(trackedBlob, {
+      onProgress: (loaded, total) => progressCalls.push([loaded, total]),
+    });
+    assert.equal(mainThreadSliceCalls, 0);
+    assert.equal(result, "deadbeef".repeat(8));
+    assert.deepEqual(progressCalls, [
+      [512, 1024],
+      [1024, 1024],
+    ]);
+    assert.equal(created.length, 1);
+    assert.equal(created[0].options?.type, "module");
+    assert.match(String(created[0].url), /digest\.worker\.(ts|js)$/);
+    assert.equal(created[0].posted[0].file, trackedBlob);
+    assert.equal(created[0].terminated, true);
+
+    // 4. Function callback form receives progress objects and terminates worker.
+    const objProgress: Array<{ loaded: number; total: number }> = [];
+    const res2 = await digest(new Blob(["xyz"]), (p) => objProgress.push(p));
+    assert.equal(res2, "deadbeef".repeat(8));
+    assert.deepEqual(objProgress, [
+      { loaded: 512, total: 1024 },
+      { loaded: 1024, total: 1024 },
+    ]);
+    assert.equal(created.at(-1)!.terminated, true);
+
+    // 5. Aborting mid-hash terminates worker immediately and rejects with AbortError.
+    const midAbort = new AbortController();
+    behavior = () => {};
+    const pendingAbort = digest(new Blob(["large"]), { signal: midAbort.signal });
+    const abortWorker = created.at(-1)!;
+    assert.equal(abortWorker.terminated, false);
+    midAbort.abort();
+    await assert.rejects(
+      () => pendingAbort,
+      (err) => isAbortError(err),
+    );
+    assert.equal(abortWorker.terminated, true);
+
+    // 6. Worker error message rejects and terminates worker.
+    behavior = (worker) => {
+      queueMicrotask(() => worker.emitMessage({ type: "error", error: "disk read failed" }));
+    };
+    await assert.rejects(() => digest(new Blob(["err"])), /disk read failed/);
+    assert.equal(created.at(-1)!.terminated, true);
+
+    // 7. Worker onerror rejects and terminates worker.
+    behavior = (worker) => {
+      queueMicrotask(() => worker.emitError("worker crashed"));
+    };
+    await assert.rejects(() => digest(new Blob(["err"])), /worker crashed/);
+    assert.equal(created.at(-1)!.terminated, true);
+
+    // 8. Worker onmessageerror rejects and terminates worker.
+    behavior = (worker) => {
+      queueMicrotask(() => worker.emitMessageError());
+    };
+    await assert.rejects(() => digest(new Blob(["err"])), /deserialization failed/);
+    assert.equal(created.at(-1)!.terminated, true);
+
+    // 9. Synchronous postMessage throw rejects and terminates worker.
+    behavior = () => {
+      throw new Error("DataCloneError");
+    };
+    await assert.rejects(() => digest(new Blob(["err"])), /DataCloneError/);
+    assert.equal(created.at(-1)!.terminated, true);
+  } finally {
+    if (prevWorker === undefined) {
+      delete (globalThis as Record<string, unknown>).Worker;
+    } else {
+      Object.defineProperty(globalThis, "Worker", { value: prevWorker, configurable: true, writable: true });
+    }
+  }
+});
+
+test("digest.worker hashes empty, single-chunk, and multi-chunk blobs and reports errors", async () => {
+  const posted: Array<
+    | { type: "progress"; loaded: number; total: number }
+    | { type: "done"; digest: string }
+    | { type: "error"; error: string }
+  > = [];
+  const fakeSelf: {
+    onmessage: ((event: MessageEvent<{ file: Blob }>) => Promise<void>) | null;
+    postMessage: (message: (typeof posted)[number]) => void;
+  } = {
+    onmessage: null,
+    postMessage(message) {
+      posted.push(message);
+    },
+  };
+  const prevSelf = (globalThis as Record<string, unknown>).self;
+  Object.defineProperty(globalThis, "self", { value: fakeSelf, configurable: true, writable: true });
+
+  try {
+    await import("../src/api/digest.worker");
+    assert.ok(typeof fakeSelf.onmessage === "function");
+
+    // 1. Empty blob
+    posted.length = 0;
+    await fakeSelf.onmessage!({ data: { file: new Blob([]) } } as MessageEvent<{ file: Blob }>);
+    assert.deepEqual(posted, [
+      { type: "progress", loaded: 0, total: 0 },
+      { type: "done", digest: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+    ]);
+
+    // 2. Single-chunk blob
+    posted.length = 0;
+    await fakeSelf.onmessage!({ data: { file: new Blob(["abc"]) } } as MessageEvent<{ file: Blob }>);
+    assert.deepEqual(posted, [
+      { type: "progress", loaded: 3, total: 3 },
+      { type: "done", digest: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" },
+    ]);
+
+    // 3. Multi-chunk blob (> 8 MiB)
+    posted.length = 0;
+    let slices = 0;
+    const fakeLarge = {
+      size: 8 * 1024 * 1024 + 4,
+      slice() {
+        slices += 1;
+        return new Blob(["ab"]);
+      },
+    } as unknown as Blob;
+    await fakeSelf.onmessage!({ data: { file: fakeLarge } } as MessageEvent<{ file: Blob }>);
+    assert.equal(slices, 2);
+    assert.deepEqual(posted, [
+      { type: "progress", loaded: 8 * 1024 * 1024, total: 8 * 1024 * 1024 + 4 },
+      { type: "progress", loaded: 8 * 1024 * 1024 + 4, total: 8 * 1024 * 1024 + 4 },
+      { type: "done", digest: await digest(new Blob(["abab"])) },
+    ]);
+
+    // 4. Error propagation (Error and non-Error)
+    posted.length = 0;
+    const failingBlob = {
+      size: 16,
+      slice() {
+        throw new Error("slice read error");
+      },
+    } as unknown as Blob;
+    await fakeSelf.onmessage!({ data: { file: failingBlob } } as MessageEvent<{ file: Blob }>);
+    assert.deepEqual(posted, [{ type: "error", error: "slice read error" }]);
+
+    posted.length = 0;
+    const nonErrorBlob = {
+      size: 16,
+      slice() {
+        throw "raw-failure";
+      },
+    } as unknown as Blob;
+    await fakeSelf.onmessage!({ data: { file: nonErrorBlob } } as MessageEvent<{ file: Blob }>);
+    assert.deepEqual(posted, [{ type: "error", error: "SHA-256 digest failed." }]);
+  } finally {
+    Object.defineProperty(globalThis, "self", { value: prevSelf, configurable: true, writable: true });
+  }
 });
 
 test("downloadBlob triggers anchor download and schedules object URL revocation", () => {

@@ -112,6 +112,13 @@ function Side({ base, page, tree }) {
             <BookOpen size={17} />
             Glossary
           </a>
+          <a href="https://github.com/LimeGS/sprezzatura">
+            <svg width="17" height="17" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 .7a11.6 11.6 0 0 0-3.67 22.61c.58.1.8-.25.8-.56v-2.2c-3.24.71-3.92-1.38-3.92-1.38-.53-1.35-1.29-1.7-1.29-1.7-1.05-.73.08-.72.08-.72 1.17.09 1.78 1.21 1.78 1.21 1.03 1.79 2.72 1.27 3.39.97.1-.76.4-1.27.73-1.56-2.59-.29-5.31-1.29-5.31-5.74 0-1.27.46-2.31 1.2-3.12-.12-.3-.52-1.47.12-3.07 0 0 .97-.31 3.2 1.19a11.3 11.3 0 0 1 5.8 0c2.22-1.5 3.2-1.19 3.2-1.19.64 1.6.24 2.77.12 3.07.75.81 1.2 1.85 1.2 3.12 0 4.46-2.73 5.45-5.32 5.74.42.36.8 1.07.8 2.16v3.22c0 .31.21.67.8.56A11.6 11.6 0 0 0 12 .7Z" />
+            </svg>
+            GitHub
+            <ArrowUpRight className="end" size={14} />
+          </a>
         </Group>
         <Group name="All manuals" open={!page.url}>
           {guides.map(link)}
@@ -124,17 +131,20 @@ function Contents({ page, base, items }) {
   const stage = page.stage
   return (
     <aside>
-      <h4>
-        <AlignLeft size={16} />
-        On this page
-      </h4>
-      <nav aria-label="On this page">
-        {items.map(({ id, title }, i) => (
-          <a href={'#' + id} key={id} aria-current={!i ? 'location' : undefined}>
-            {title}
-          </a>
-        ))}
-      </nav>
+      <details className="toc-disclosure" open>
+        <summary>
+          <AlignLeft size={16} />
+          On this page
+          <ChevronDown className="toc-chevron" size={14} />
+        </summary>
+        <nav aria-label="On this page">
+          {items.map(({ id, title }, i) => (
+            <a href={'#' + id} key={id} aria-current={!i ? 'location' : undefined}>
+              {title}
+            </a>
+          ))}
+        </nav>
+      </details>
       {stage && (
         <div className="more">
           <a data-notebook={stage} className="primary" href={base + 'notebooks/real-ct/#' + stage}>

@@ -140,3 +140,101 @@ test('command links, option filters and mobile reference tables', async ({ page 
   await expect(page.locator('article #related-commands')).toBeVisible()
   await expect(page.locator('article a[href$="/ref/cli/field/"]').first()).toBeVisible()
 })
+
+test('320px and 1024px reflow keeps navigation, TOC disclosure, notebook links, and viewer readout accessible', async ({
+  page,
+}) => {
+  const routes = [
+    { path: './', stage: null },
+    { path: 'pipeline/flattening/', stage: 'flattening' },
+    { path: 'pipeline/calibration/', stage: 'calibration' },
+    { path: 'ref/sdk/', stage: null },
+  ]
+
+  await page.setViewportSize({ width: 320, height: 640 })
+  for (const { path, stage } of routes) {
+    await page.goto(path)
+    if (stage === 'flattening') {
+      await expect(page.locator('.host[data-ready=true] canvas')).toBeVisible({ timeout: 10000 })
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+
+    // In-flow <aside> with keyboard-operable On this page disclosure (collapsed by default at <=1050px)
+    const aside = page.locator('aside')
+    await expect(aside).toBeVisible()
+    const disclosure = aside.locator('details.toc-disclosure')
+    const summary = disclosure.locator('summary')
+    await expect(summary).toBeVisible()
+    await expect(disclosure).not.toHaveAttribute('open', '')
+    await summary.focus()
+    await page.keyboard.press('Enter')
+    await expect(disclosure).toHaveAttribute('open', '')
+    expect(await disclosure.locator('nav a').count()).toBeGreaterThanOrEqual(2)
+    await expect(disclosure.locator('nav a').first()).toBeVisible()
+    await page.keyboard.press('Space')
+    await expect(disclosure).not.toHaveAttribute('open', '')
+
+    // Stage pages expose visible Open notebook and Notebook setup links without expanding TOC
+    if (stage) {
+      const openNotebook = aside.locator('a[data-notebook]')
+      const setupLink = aside.getByRole('link', { name: 'Notebook setup' })
+      await expect(openNotebook).toBeVisible()
+      await expect(setupLink).toBeVisible()
+      await expect(openNotebook).toHaveAttribute('href', new RegExp('notebooks/patch/#' + stage + '$'))
+
+      await page.getByRole('tab', { name: 'Real CT', exact: true }).click()
+      await expect(openNotebook).toHaveAttribute(
+        'href',
+        new RegExp('notebooks/real-ct/#' + stage + '$'),
+      )
+      await page.getByRole('tab', { name: 'Synthetic', exact: true }).click()
+      await expect(openNotebook).toHaveAttribute('href', new RegExp('notebooks/patch/#' + stage + '$'))
+    }
+
+    // Flattening viewer timeline output and rotate/zoom guidance remain available at 320px
+    if (stage === 'flattening') {
+      const output = page.locator('.timeline output')
+      await expect(output).toBeVisible()
+      await expect(output).toHaveText('0%')
+      const slider = page.getByRole('slider', { name: 'Flattening progress' })
+      await slider.press('End')
+      await expect(output).toHaveText('100%')
+      await slider.press('Home')
+      await expect(output).toHaveText('0%')
+
+      await page.getByRole('button', { name: 'Play flattening' }).click()
+      await expect
+        .poll(async () => Number.parseInt((await output.textContent()) || '0', 10))
+        .toBeGreaterThan(0)
+      await page.getByRole('button', { name: 'Pause animation' }).click()
+
+      const legend = page.locator('details.legend')
+      await legend.locator('summary').click()
+      await expect(legend).toContainText(/rotate/i)
+      await expect(legend).toContainText(/zoom/i)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+    }
+
+    // Navigation drawer exposes a visible, keyboard-focusable GitHub link under Resources
+    await page.getByRole('button', { name: 'Navigation' }).click()
+    const drawerGithub = page.locator('#navigation a[href="https://github.com/LimeGS/sprezzatura"]')
+    await expect(drawerGithub).toBeVisible()
+    await drawerGithub.focus()
+    await expect(drawerGithub).toBeFocused()
+    await page.getByRole('button', { name: 'Close navigation' }).click()
+  }
+
+  // 1024x720 tablet reflow: <aside> visible in flow with keyboard-operable TOC and stage actions
+  await page.setViewportSize({ width: 1024, height: 720 })
+  await page.goto('pipeline/flattening/')
+  await expect(page.locator('aside')).toBeVisible()
+  const tabletDisclosure = page.locator('aside details.toc-disclosure')
+  await expect(tabletDisclosure).not.toHaveAttribute('open', '')
+  await tabletDisclosure.locator('summary').focus()
+  await page.keyboard.press('Enter')
+  await expect(tabletDisclosure).toHaveAttribute('open', '')
+  await expect(tabletDisclosure.locator('nav a').first()).toBeVisible()
+  await expect(page.locator('aside a[data-notebook]')).toBeVisible()
+  await expect(page.locator('aside').getByRole('link', { name: 'Notebook setup' })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1024)
+})

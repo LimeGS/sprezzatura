@@ -19,6 +19,15 @@ const items = Array.from(document.querySelectorAll('aside nav a')).map((link) =>
   link,
   document.getElementById(decodeURIComponent(link.hash.slice(1))),
 ])
+const tocDisclosure = document.querySelector('aside details.toc-disclosure')
+if (tocDisclosure) {
+  const desktopToc = window.matchMedia('(min-width: 1051px)')
+  const syncToc = () => {
+    tocDisclosure.open = desktopToc.matches
+  }
+  syncToc()
+  desktopToc.addEventListener('change', syncToc)
+}
 function highlight() {
   let current = items[0]?.[0]
   for (const [link, target] of items)

@@ -397,18 +397,23 @@ def _tree_files(root: Path, *, max_bytes: int):
             yield path, relative, size
 
 
-def _tree_digest(root: Path, *, max_bytes: int) -> tuple[str, int, list[dict]]:
+def _tree_digest(root: Path, *, max_bytes: int) -> tuple[str, int]:
     from .job_progress import begin, report
 
     begin("Hashing source tree", unit="files")
+    hasher = hashlib.sha256()
     total = 0
-    entries: list[dict] = []
+    count = 0
     for path, relative, size in _tree_files(root, max_bytes=max_bytes):
         sha, _ = payload_sha(path, limit=max_bytes - total)
-        entries.append({"path": relative, "sha256": sha, "bytes": size})
+        hasher.update(relative.encode())
+        hasher.update(b"\0")
+        hasher.update(sha.encode())
+        hasher.update(b"\n")
         total += size
-        report(len(entries), verified_bytes=total)
-    return tree_identity(entries), total, entries
+        count += 1
+        report(count, verified_bytes=total)
+    return hasher.hexdigest(), total
 
 
 def tree_identity(entries: list[dict]) -> str:
@@ -466,7 +471,7 @@ def _estimate_import_bytes(source: Path, dest_root: Path, *, max_bytes: int) -> 
     return reserved
 
 
-def _copy_file_safe(source: Path, target: Path, *, max_bytes: int, on_progress=None) -> tuple[str, int, list[dict]]:
+def _copy_file_safe(source: Path, target: Path, *, max_bytes: int, on_progress=None) -> tuple[str, int]:
     from .job_progress import begin, report
 
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -495,12 +500,12 @@ def _copy_file_safe(source: Path, target: Path, *, max_bytes: int, on_progress=N
         sha, _ = payload_sha(staged, limit=max_bytes)
         os.replace(staged, target)
         _sync_managed_parents(target)
-        return sha, copied, [{"path": target.name, "sha256": sha, "bytes": copied}]
+        return sha, copied
     finally:
         staged.unlink(missing_ok=True)
 
 
-def _copy_tree_safe(source: Path, target: Path, *, max_bytes: int, on_progress=None) -> tuple[str, int, list[dict]]:
+def _copy_tree_safe(source: Path, target: Path, *, max_bytes: int, on_progress=None) -> tuple[str, int]:
     from .job_progress import begin, report
 
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -533,11 +538,11 @@ def _copy_tree_safe(source: Path, target: Path, *, max_bytes: int, on_progress=N
                         if on_progress is not None:
                             on_progress()
                 shutil.copystat(path, destination, follow_symlinks=False)
-        sha, copied, entries = _tree_digest(staged, max_bytes=max_bytes)
+        sha, copied = _tree_digest(staged, max_bytes=max_bytes)
         if copied != total:
             raise ApiError(409, "COPY_CHANGED", "source tree changed during copy")
         os.replace(staged, target)
-        return sha, copied, entries
+        return sha, copied
     finally:
         if staged.exists():
             shutil.rmtree(staged, ignore_errors=True)
@@ -611,7 +616,7 @@ def _registered_dependencies(
         if requested in records:
             continue
         if path.is_dir():
-            sha, size, _ = _tree_digest(path, max_bytes=config.max_import_bytes - total)
+            sha, size = _tree_digest(path, max_bytes=config.max_import_bytes - total)
         elif path.is_file():
             sha, size = payload_sha(path, limit=config.max_import_bytes - total)
         elif path.exists():
@@ -679,21 +684,16 @@ def _process_managed_copy_import(
         directory.mkdir()
         session.info["managed_import"] = directory
         base = directory / "r1"
-        member_entries: list[dict] = []
         quarantined = False
         if source.is_file():
             target = base / (upload_name or source.name)
-            sha, size, member_entries = _copy_file_safe(
-                source, target, max_bytes=config.max_import_bytes, on_progress=refresh
-            )
+            sha, size = _copy_file_safe(source, target, max_bytes=config.max_import_bytes, on_progress=refresh)
             scope = "FULL_FILE_SHA256"
             if mode == "upload" and (size != expected_upload_bytes or sha != expected_upload_sha):
                 raise ApiError(422, "UPLOAD_HASH_MISMATCH", "completed upload changed before import")
         else:
             target = base
-            sha, size, member_entries = _copy_tree_safe(
-                source, target, max_bytes=config.max_import_bytes, on_progress=refresh
-            )
+            sha, size = _copy_tree_safe(source, target, max_bytes=config.max_import_bytes, on_progress=refresh)
             scope = "FULL_TREE_SHA256"
         location_path = str(target.resolve())
         if resource_kind == "bundle_manifest":
@@ -740,7 +740,6 @@ def _process_managed_copy_import(
             scheme="managed",
             is_managed=True,
             verification_scope=scope,
-            members=member_entries,
         )
         _finish(session, job, resource, revision, correlation_id)
         release_storage_reservation(session, reservation_id)
@@ -821,7 +820,7 @@ def _process_import_job(session: Session, job: ImportJob, config: Settings, *, c
             _path, inspection = materialize_stream(session, resource.project_id, job.request, base)
             resource.kind = "receipt"
             resource.status = "AVAILABLE"
-            sha, size, members = _tree_digest(base, max_bytes=MAX_METADATA_READ * 4)
+            sha, size = _tree_digest(base, max_bytes=MAX_METADATA_READ * 4)
             revision = _record_revision(
                 session,
                 resource,
@@ -833,7 +832,6 @@ def _process_import_job(session: Session, job: ImportJob, config: Settings, *, c
                 scheme="managed",
                 is_managed=True,
                 verification_scope="FULL_TREE_SHA256",
-                members=members,
             )
             _finish(session, job, resource, revision, correlation_id)
             return resource
@@ -852,7 +850,6 @@ def _process_import_job(session: Session, job: ImportJob, config: Settings, *, c
                 scheme="remote",
                 is_managed=False,
                 verification_scope="REMOTE_UNVERIFIED",
-                members=[],
             )
             _finish(session, job, resource, revision, correlation_id)
             return resource
@@ -874,7 +871,7 @@ def _process_import_job(session: Session, job: ImportJob, config: Settings, *, c
             inspection = materialize_local_binding(session, job.project_id, job.request, source, base, config)
             resource.kind = "receipt"
             resource.status = "AVAILABLE"
-            sha, size, members = _tree_digest(base, max_bytes=MAX_METADATA_READ * 4)
+            sha, size = _tree_digest(base, max_bytes=MAX_METADATA_READ * 4)
             revision = _record_revision(
                 session,
                 resource,
@@ -886,7 +883,6 @@ def _process_import_job(session: Session, job: ImportJob, config: Settings, *, c
                 scheme="managed",
                 is_managed=True,
                 verification_scope="FULL_TREE_SHA256",
-                members=members,
             )
             _finish(session, job, resource, revision, correlation_id)
             return resource
@@ -897,14 +893,13 @@ def _process_import_job(session: Session, job: ImportJob, config: Settings, *, c
         if inspection.get("kind") == "run_bundle":
             job.state = "VALIDATING"
 
-        member_entries: list[dict] = []
         quarantined = False
         resolved = source.resolve()
         if resolved.is_file():
             sha, size = payload_sha(resolved, limit=config.max_import_bytes)
             scope = "FULL_FILE_SHA256"
         else:
-            sha, size, member_entries = _tree_digest(resolved, max_bytes=config.max_import_bytes)
+            sha, size = _tree_digest(resolved, max_bytes=config.max_import_bytes)
             scope = "FULL_TREE_SHA256"
         location_path = str(resolved)
         is_managed = False
@@ -915,13 +910,6 @@ def _process_import_job(session: Session, job: ImportJob, config: Settings, *, c
             )
             inspection["bundle_verification"] = {"ok": ok, "members": results}
             quarantined = not ok
-        if resolved.is_dir() and (resolved / "RUN.json").is_file():
-            hashed = {entry["path"]: entry["sha256"] for entry in member_entries}
-            if "RUN.json" not in hashed:
-                sha_file = file_sha256(resolved / "RUN.json")
-                member_entries.append(
-                    {"path": "RUN.json", "sha256": sha_file, "bytes": (resolved / "RUN.json").stat().st_size}
-                )
 
         if resource.kind in {"unknown"}:
             resource.status = "UNSUPPORTED"
@@ -941,7 +929,6 @@ def _process_import_job(session: Session, job: ImportJob, config: Settings, *, c
             scheme=scheme,
             is_managed=is_managed,
             verification_scope=scope,
-            members=member_entries,
         )
         _finish(session, job, resource, revision, correlation_id)
         return resource
@@ -965,7 +952,6 @@ def _record_revision(
     scheme: str,
     is_managed: bool,
     verification_scope: str,
-    members: list[dict],
 ) -> ResourceRevision:
     if job.source_kind == "register":
         from .runs import lock_storage_admission
@@ -1013,8 +999,6 @@ def _record_revision(
             read_only=True,
         )
     )
-
-    _ = members
 
     derived = (job.request or {}).get("derived_from_revision_id")
     if derived:
@@ -1369,7 +1353,7 @@ def _check_registered_payload(
                     size = path.stat().st_size
             elif path.is_dir():
                 if rehash:
-                    actual, size, _ = _tree_digest(path, max_bytes=remaining)
+                    actual, size = _tree_digest(path, max_bytes=remaining)
                 else:
                     size = sum(size for _, _, size in _tree_files(path, max_bytes=remaining))
             else:
@@ -1473,7 +1457,7 @@ def _verify_revision(session: Session, revision: ResourceRevision, actor: str, c
             status = "VERIFIED" if sha == revision.content_sha256 else "MISMATCH"
             raw.update({"sha256": sha, "bytes": size})
         elif path.is_dir() and scope == "FULL_TREE_SHA256":
-            sha, size, _ = _tree_digest(path, max_bytes=1 << 40)
+            sha, size = _tree_digest(path, max_bytes=1 << 40)
             status = "VERIFIED" if sha == revision.content_sha256 else "MISMATCH"
             raw.update({"sha256": sha, "bytes": size})
         else:

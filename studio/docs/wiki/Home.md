@@ -3,8 +3,8 @@
 > **Archived / legacy `wf` (`winding-field-cli`) reference.** Parts of this wiki document the historical
 > Python `wf` (`winding-field-cli`) recipes and compatibility surface. For the current native C++20
 > `sprezzatura` Studio deployment (web UI, REST API, MCP, and queued C++/CUDA worker), start at
-> [studio/README.md](../../README.md), [docs/operator/studio.md](../../../docs/operator/studio.md),
-> and the [Sprezzatura documentation portal](../../../docs/README.md).
+> [studio/README.md](../../README.md), [docs/operator/studio.md](https://limegs.github.io/sprezzatura/operator/studio/),
+> and the [Sprezzatura documentation portal](https://limegs.github.io/sprezzatura/).
 
 Studio is the web app, API and MCP server for Sprezzatura. Native mesh extraction and flattening run
 directly on the C++20 `sprezzatura` engine; the `Recipes`, `WF Builder`, `Stage actions and resume`, and

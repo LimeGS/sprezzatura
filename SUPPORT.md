@@ -5,7 +5,7 @@ Use these channels for questions, documentation, and bug reports about Sprezzatu
 ## Documentation
 
 Read the [documentation portal](https://limegs.github.io/sprezzatura/) first.
-Start with the [quick start](docs/tutorials/quick-start.md) or the [troubleshooting guide](docs/troubleshooting/README.md).
+Start with the [quick start](https://limegs.github.io/sprezzatura/tutorials/quick-start/) or the [troubleshooting guide](https://limegs.github.io/sprezzatura/troubleshooting/).
 
 ## Questions and discussion
 

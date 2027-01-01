@@ -14,7 +14,7 @@ Sprezzatura is research software. Read the [deployment warning](README.md) befor
 
 - **Inputs.** The engine reads local files and remote Zarr arrays that the caller declares.
   Treat recipes, archives and checkpoints from other people as untrusted input.
-- **Local services.** The worker and the [MCP tools](docs/ref/native-mcp.md) are for the local machine.
+- **Local services.** The worker and the [MCP tools](https://limegs.github.io/sprezzatura/ref/native-mcp/) are for the local machine.
   Do not expose them on a network.
 - **Studio.** The web service has its own [security policy](studio/SECURITY.md).
 - **Components.** [Core](components/core/SECURITY.md) keeps its own policy.

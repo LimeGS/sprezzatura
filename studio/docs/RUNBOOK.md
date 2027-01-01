@@ -1,6 +1,6 @@
 # Runbook
 
-> **Archived (historical CLI-image deployment):** This runbook documents the retired CLI-image and Docker-socket deployment and is retained only for historical traceability. For active native Studio setup, local host development, and production deployment, use [docs/guides/studio/runbook.md](../../docs/guides/studio/runbook.md), [docs/guides/studio/architecture.md](../../docs/guides/studio/architecture.md), and [studio/README.md](../README.md).
+> **Archived (historical CLI-image deployment):** This runbook documents the retired CLI-image and Docker-socket deployment and is retained only for historical traceability. For active native Studio setup, local host development, and production deployment, use [docs/guides/studio/runbook.md](https://limegs.github.io/sprezzatura/guides/studio/runbook/), [docs/guides/studio/architecture.md](https://limegs.github.io/sprezzatura/guides/studio/architecture/), and [studio/README.md](../README.md).
 
 ## Native installation and development
 
@@ -161,7 +161,7 @@ Avoid `down -v` because it deletes the named database volume.
 If an old stack uses generated secrets, keep them; changing `POSTGRES_PASSWORD`
 in `.env` does not change an existing database's password.
 
-The current worker uses the [native deployment](../../docs/guides/studio/runbook.md).
+The current worker uses the [native deployment](https://limegs.github.io/sprezzatura/guides/studio/runbook/).
 The following CLI capture procedure applies only to the historical integrated
 CUDA image. Use its original checkout and matching packages for replay.
 
@@ -182,7 +182,7 @@ GPU execution requires NVIDIA Container Toolkit and a CUDA 12.8-compatible drive
 
 To check a separate CPU SDK image, use its local image ID or immutable
 registry digest. From `studio/`, supply the distribution used for
-[SDK staging](../../docs/migration/image.md#verify-a-separate-sdk-image)
+[SDK staging](https://limegs.github.io/sprezzatura/migration/image/#verify-a-separate-sdk-image)
 and the passing SDK profile for the same revision:
 
 ```bash

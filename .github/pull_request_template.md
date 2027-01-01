@@ -15,7 +15,7 @@
 - [ ] `make check-fast PYTHON=python3.12`
 - [ ] `make docs-check` (when public headers in `engine/include/wf/` or docs change)
 - [ ] `make verify-pilot PYTHON=python3.12` (when `engine/`, `apps/native/`, `engine/tests/`, or `fixtures/` change)
-- [ ] `make docs-ste` and [Issue 9 review](../docs/engineering/writing.md#check-the-language) for documentation changes
+- [ ] `make docs-ste` and [Issue 9 review](https://limegs.github.io/sprezzatura/engineering/writing/#check-the-language) for documentation changes
 - [ ] Independent diff review completed
 
 ## Handoff checklist

@@ -3,7 +3,7 @@
 > **Legacy reference (`wf` / `winding-field-cli`).** This generated page documents the historical
 > Python `winding-field-cli` compatibility recipes and command contract. For the current native C++20
 > `sprezzatura` Studio workflow, see [studio/README.md](../../README.md) and the
-> [Sprezzatura documentation portal](../../../docs/README.md).
+> [Sprezzatura documentation portal](https://limegs.github.io/sprezzatura/).
 
 # Exports (sheets, spiral crossings, surfaces)
 

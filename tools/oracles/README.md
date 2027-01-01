@@ -20,7 +20,7 @@ The pilot uses `bash tools/oracles/run.sh oracle --native "$exe"` and
 The executables run without Python. Keep the checkout and its frozen
 fixtures available. Each run uses private temporary workspaces.
 
-- `oracle` validates the three [exact CPU cases](../../docs/explanation/oracle.md).
+- `oracle` validates the three [exact CPU cases](https://limegs.github.io/sprezzatura/explanation/oracle/).
   Select one with `--case ramp`, `--case coupled` or `--case constant`.
   Omit `--native` for a fixture check with solver status `NOT_RUN`.
 - `schwarz_oracle` checks eight ordered block solves and an interior

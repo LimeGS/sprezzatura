@@ -4,7 +4,7 @@
 
 This reference lists every active `STUDIO_*` environment variable read by Studio services and packages.
 Regenerate this document with `python3 studio/tools/generate_env_reference.py` after configuration changes.
-For native engine and CLI variables (`SPREZZATURA_*`, `WF_*`), see [Runtime environment variables](../../docs/ref/environment.md).
+For native engine and CLI variables (`SPREZZATURA_*`, `WF_*`), see [Runtime environment variables](https://limegs.github.io/sprezzatura/ref/environment/).
 
 ## Production and native readiness rules
 

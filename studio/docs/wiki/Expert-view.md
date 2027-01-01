@@ -2,7 +2,7 @@
 
 > **Legacy note (`wf` / `winding-field-cli`).** The recipe catalog and `wf …` preflight preview described
 > here belong to the historical compatibility mode. For native C++20 `sprezzatura` Studio usage, see
-> [studio/README.md](../../README.md) and [docs/operator/studio.md](../../../docs/operator/studio.md).
+> [studio/README.md](../../README.md) and [docs/operator/studio.md](https://limegs.github.io/sprezzatura/operator/studio/).
 
 Switch **Expert** in the top-right corner. The sidebar becomes: Catalog, Resources, Plan a run, Runs,
 Mesh extractor, Mesh flattener, Mesh viewer, Explorer, Experiments, Admin & library.

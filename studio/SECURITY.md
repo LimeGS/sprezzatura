@@ -8,7 +8,7 @@ the privileges and filesystem access it needs.
 - Quick-start installations are single-user, loopback-only development setups.
   Development identity headers are not an authentication boundary for remote access.
 - Remote/multi-user use requires OIDC, HTTPS, reviewed proxy configuration and
-  qualified runtimes. See the [runbook](../docs/guides/studio/runbook.md#production-deployment).
+  qualified runtimes. See the [runbook](https://limegs.github.io/sprezzatura/guides/studio/runbook/#production-deployment).
 - Keep `.env`, `.studio-runtime.sh`, worker tokens and database credentials private.
   Do not put tokens in repository URLs or paste them into logs/issues.
 - Do not mount the Docker socket, weaken executable allowlists, bypass runtime

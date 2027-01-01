@@ -2,7 +2,7 @@
 
 These rules cover this checkout. Keep client adapters linked here.
 Before editing, read the applicable CLAUDE.md, REVIEW.md, contribution and CI rules.
-Use the [import guide](docs/imports.md) to select the component rules.
+Use the [import guide](https://limegs.github.io/sprezzatura/imports/) to select the component rules.
 Review [Core](components/core/REVIEW.md), [CLI](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/REVIEW.md)
 and [Studio](studio/CONTRIBUTING.md) before modifying their contracts.
 
@@ -11,12 +11,12 @@ and [Studio](studio/CONTRIBUTING.md) before modifying their contracts.
 Keep source repositories read-only. Preserve component licenses, pins and tests.
 Never format vendor files or `surface_render.py`.
 Keep secrets, CT data, weights and bulk results out of Git.
-Keep the [standalone engine](docs/tutorials/native-workflow.md) independent of the Python adapters.
+Keep the [standalone engine](https://limegs.github.io/sprezzatura/tutorials/native-workflow/) independent of the Python adapters.
 
 ## Specify and implement
 
-Write controlled English. Follow the [specification standard](docs/specification.md)
-and [glossary](docs/glossary.md). Use explicit BCP 14 terms for approved obligations.
+Write controlled English. Follow the [specification standard](https://limegs.github.io/sprezzatura/specification/)
+and [glossary](https://limegs.github.io/sprezzatura/glossary/). Use explicit BCP 14 terms for approved obligations.
 Separate observations from decisions. Preserve contract semantics.
 Give each material requirement one observable response.
 Trace changes through the contract, implementation and acceptance check to the evidence.
@@ -44,7 +44,7 @@ Use Python 3.12 at the root. Follow the [build and isolation instructions](READM
 - Inspect the release campaign with `make qualify PLAN=1`.
 
 These checks do not confer release qualification.
-See [qualification](docs/migration/qualification.md) for isolated environments,
+See [qualification](https://limegs.github.io/sprezzatura/migration/qualification/) for isolated environments,
 `make verify`, hardware checks and immutable output directories.
 Report commands, failures and missing evidence. Limit claims to the verified scope.
-Update [status](docs/migration/STATUS.md) and [state](records/state.json) at handoff.
+Update [status](https://limegs.github.io/sprezzatura/migration/STATUS/) and [state](records/state.json) at handoff.

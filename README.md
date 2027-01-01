@@ -7,15 +7,15 @@
 **Virtually unwrap ancient papyrus scrolls from 3D CT scans with one continuous winding field.**
 
 [![Engine: C++20](https://img.shields.io/badge/engine-C%2B%2B20-00599C?logo=cplusplus&logoColor=white)](apps/native/README.md)
-[![GPU: CUDA](https://img.shields.io/badge/GPU-CUDA-76B900?logo=nvidia&logoColor=white)](docs/migration/slim.md#recorded-l4-runs)
-[![SDK: C · C++ · Python](https://img.shields.io/badge/SDK-C%20%C2%B7%20C%2B%2B%20%C2%B7%20Python-3776AB)](docs/ref/workflow-sdk.md)
-[![Docs: ASD-STE100](https://img.shields.io/badge/docs-ASD--STE100-6E40C9)](docs/specification.md)
+[![GPU: CUDA](https://img.shields.io/badge/GPU-CUDA-76B900?logo=nvidia&logoColor=white)](https://limegs.github.io/sprezzatura/migration/slim/#recorded-l4-runs)
+[![SDK: C · C++ · Python](https://img.shields.io/badge/SDK-C%20%C2%B7%20C%2B%2B%20%C2%B7%20Python-3776AB)](https://limegs.github.io/sprezzatura/ref/workflow-sdk/)
+[![Docs: ASD-STE100](https://img.shields.io/badge/docs-ASD--STE100-6E40C9)](https://limegs.github.io/sprezzatura/specification/)
 [![CI: Fast](https://github.com/LimeGS/sprezzatura/actions/workflows/ci-fast.yml/badge.svg)](https://github.com/LimeGS/sprezzatura/actions/workflows/ci-fast.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2EA44F)](LICENSE)
 
 [One Field](#one-field-every-sheet) · [Spiral Fit vs. Sprezzatura](#use-it-instead-of-or-with-spiral-fit) · [Architecture](#how-the-pipeline-works) · [Measured Speed](#measured-speed-and-quality) · [Documentation](#quick-start)
 
-[Documentation portal](docs/README.md) · [Operator manual](docs/operator/README.md) · [Pipeline](docs/pipeline/README.md) · [Reference](docs/ref/README.md)
+[Documentation portal](https://limegs.github.io/sprezzatura/) · [Operator manual](https://limegs.github.io/sprezzatura/operator/) · [Pipeline](https://limegs.github.io/sprezzatura/pipeline/) · [Reference](https://limegs.github.io/sprezzatura/ref/)
 
 </div>
 
@@ -37,7 +37,7 @@ Solve one continuous **winding field** across the scan. Then extract many sheets
 </div>
 
 > [!IMPORTANT]
-> **Research software.** Always check each candidate sheet against the original CT volume. [Production qualification](docs/migration/qualification.md) and physical sheet validation remain open. Do not deploy this build in production.
+> **Research software.** Always check each candidate sheet against the original CT volume. [Production qualification](https://limegs.github.io/sprezzatura/migration/qualification/) and physical sheet validation remain open. Do not deploy this build in production.
 
 ---
 
@@ -66,13 +66,13 @@ Use it as a standalone alternative to spiral fitting, or feed its outputs direct
 | Dimension | Parametric spiral fit (`villa`) | Sprezzatura winding-field pipeline |
 | :--- | :--- | :--- |
 | **Core model** | Fits a cylindrical spiral surface to sparse patches and tracks. | Solves a dense 3D scalar winding field `W(x, y, z)` across the volume first. |
-| **Tight folds and hairpins** | Overhangs and compressed layers can crowd or slip across turns. | [Surface Nets and `turn-slim`](docs/guides/surfaces/native-sheet-extract.md) unfold S-folds in 3D without cylindrical overhang projection. |
+| **Tight folds and hairpins** | Overhangs and compressed layers can crowd or slip across turns. | [Surface Nets and `turn-slim`](https://limegs.github.io/sprezzatura/guides/surfaces/native-sheet-extract/) unfold S-folds in 3D without cylindrical overhang projection. |
 | **Re-extraction cost** | Changing surface targets often needs a new fit. | Extract many levels, single turns, or stitched multi-turn sheets from one solved field. |
-| **CT and fibre locking** | Depends on upstream tracks and patch anchors. | [Locks mesh vertices and pixels to CT peaks and H and V fibres](docs/guides/surfaces/native-sheet-extract.md) with bounded drift guards. |
-| **Interop with `villa`** | Reference community pipeline for Grand Prize work. | Exports [`winding_inference_crossings` v1](docs/guides/surfaces/native-crossings.md), [AFV curves, and Lasagna OME-Zarr](docs/guides/surfaces/native-product-export.md) directly to `villa`. |
-| **Runtime and scale** | Python and VC3D toolchain. | Single native C++20 binary with optional CUDA, disk-backed sweeps, [SDK](docs/ref/workflow-sdk.md), [Web UI](studio/README.md), and [MCP](docs/ref/native-mcp.md). |
+| **CT and fibre locking** | Depends on upstream tracks and patch anchors. | [Locks mesh vertices and pixels to CT peaks and H and V fibres](https://limegs.github.io/sprezzatura/guides/surfaces/native-sheet-extract/) with bounded drift guards. |
+| **Interop with `villa`** | Reference community pipeline for Grand Prize work. | Exports [`winding_inference_crossings` v1](https://limegs.github.io/sprezzatura/guides/surfaces/native-crossings/), [AFV curves, and Lasagna OME-Zarr](https://limegs.github.io/sprezzatura/guides/surfaces/native-product-export/) directly to `villa`. |
+| **Runtime and scale** | Python and VC3D toolchain. | Single native C++20 binary with optional CUDA, disk-backed sweeps, [SDK](https://limegs.github.io/sprezzatura/ref/workflow-sdk/), [Web UI](studio/README.md), and [MCP](https://limegs.github.io/sprezzatura/ref/native-mcp/). |
 
-Already running `villa` spiral fit? Run native C++20 inference and field solving, then call [`export-spiral-crossings`](docs/guides/surfaces/native-crossings.md) to supply dense relative-winding rays to your fitter.
+Already running `villa` spiral fit? Run native C++20 inference and field solving, then call [`export-spiral-crossings`](https://limegs.github.io/sprezzatura/guides/surfaces/native-crossings/) to supply dense relative-winding rays to your fitter.
 
 ---
 
@@ -94,12 +94,12 @@ flowchart TD
 
 | Goal | What Sprezzatura gives you |
 | :--- | :--- |
-| **Find the layers** | [Trace papyrus fibres](docs/guides/field/native-fibres.md) and [predict surface orientation with Winding Surface Model v3 (WSM v3)](docs/guides/field/native-winding.md) with native workers. Import [AFV traces](docs/guides/field/native-afv.md) or [prediction maps](docs/guides/models/native-prediction.md). |
-| **Solve a large scroll** | [Solve overlapping tiles](docs/guides/field/native-scroll.md) or [keep a global field on disk](docs/guides/field/native-sweeps.md) when a volume exceeds RAM. Resume interrupted runs with verified SHA-256 receipts. |
-| **Follow a sheet through the roll** | [Calibrate the scroll axis and phase](docs/guides/surfaces/native-calibration.md), [extract sheet-locked, fibre-aligned meshes](docs/guides/surfaces/native-sheet-extract.md), [render multiple levels](docs/guides/surfaces/native-sheets.md), isolate a [spiral turn](docs/guides/surfaces/native-turn.md), or [stitch adjacent turns](docs/guides/surfaces/native-stitch.md). |
-| **Flatten and inspect ink** | [Flatten meshes with Scalable Locally Injective Mappings (SLIM)](docs/guides/surfaces/native-mesh.md). Sample CT offsets on both sides and export [TIFXYZ images, coordinates, and masks](docs/ref/native-render.md) for visual review or [`sprezzatura-ink`](https://github.com/LimeGS/sprezzatura-ink). |
-| **Review a reconstruction** | Measure [drift along fibres](docs/guides/field/native-correction.md), [check spacing between turns](docs/guides/surfaces/native-spiral-quality.md), and [audit each exported surface against the field and CT](docs/guides/surfaces/native-surface-audit.md). |
-| **Share and interoperate** | [Export crossings for `villa` spiral fit](docs/guides/surfaces/native-crossings.md), [map points between flat sheets and 3D CT](docs/guides/surfaces/native-uvw-query.md), build [Deep Zoom pyramids](docs/guides/surfaces/native-pyramid.md), or [export AFV and Lasagna OME-Zarr](docs/guides/surfaces/native-product-export.md). |
+| **Find the layers** | [Trace papyrus fibres](https://limegs.github.io/sprezzatura/guides/field/native-fibres/) and [predict surface orientation with Winding Surface Model v3 (WSM v3)](https://limegs.github.io/sprezzatura/guides/field/native-winding/) with native workers. Import [AFV traces](https://limegs.github.io/sprezzatura/guides/field/native-afv/) or [prediction maps](https://limegs.github.io/sprezzatura/guides/models/native-prediction/). |
+| **Solve a large scroll** | [Solve overlapping tiles](https://limegs.github.io/sprezzatura/guides/field/native-scroll/) or [keep a global field on disk](https://limegs.github.io/sprezzatura/guides/field/native-sweeps/) when a volume exceeds RAM. Resume interrupted runs with verified SHA-256 receipts. |
+| **Follow a sheet through the roll** | [Calibrate the scroll axis and phase](https://limegs.github.io/sprezzatura/guides/surfaces/native-calibration/), [extract sheet-locked, fibre-aligned meshes](https://limegs.github.io/sprezzatura/guides/surfaces/native-sheet-extract/), [render multiple levels](https://limegs.github.io/sprezzatura/guides/surfaces/native-sheets/), isolate a [spiral turn](https://limegs.github.io/sprezzatura/guides/surfaces/native-turn/), or [stitch adjacent turns](https://limegs.github.io/sprezzatura/guides/surfaces/native-stitch/). |
+| **Flatten and inspect ink** | [Flatten meshes with Scalable Locally Injective Mappings (SLIM)](https://limegs.github.io/sprezzatura/guides/surfaces/native-mesh/). Sample CT offsets on both sides and export [TIFXYZ images, coordinates, and masks](https://limegs.github.io/sprezzatura/ref/native-render/) for visual review or [`sprezzatura-ink`](https://github.com/LimeGS/sprezzatura-ink). |
+| **Review a reconstruction** | Measure [drift along fibres](https://limegs.github.io/sprezzatura/guides/field/native-correction/), [check spacing between turns](https://limegs.github.io/sprezzatura/guides/surfaces/native-spiral-quality/), and [audit each exported surface against the field and CT](https://limegs.github.io/sprezzatura/guides/surfaces/native-surface-audit/). |
+| **Share and interoperate** | [Export crossings for `villa` spiral fit](https://limegs.github.io/sprezzatura/guides/surfaces/native-crossings/), [map points between flat sheets and 3D CT](https://limegs.github.io/sprezzatura/guides/surfaces/native-uvw-query/), build [Deep Zoom pyramids](https://limegs.github.io/sprezzatura/guides/surfaces/native-pyramid/), or [export AFV and Lasagna OME-Zarr](https://limegs.github.io/sprezzatura/guides/surfaces/native-product-export/). |
 
 ---
 
@@ -118,16 +118,16 @@ All numbers below come from recorded benchmarks on pinned revisions, with each b
 
 - **End-to-end SLIM crop export:** On NVIDIA L4, prepare, flatten, and save took `1.12–2.33 s` vs `12.19–23.39 s` on CPU Flatboi (**10.0–10.8× faster**).
 - **Parity:** CUDA SLIM matches CPU Flatboi within `0.000025 µm` with zero inverted triangles, and native Qual V2 matches 99.63% of FP32 bytes.
-- **Drift reduction:** In [12 synthetic tests](docs/guides/field/native-correction.md#drift-on-synthetic-fibres), eight met the gain criteria and cut median fibre drift by **67–92%**.
+- **Drift reduction:** In [12 synthetic tests](https://limegs.github.io/sprezzatura/guides/field/native-correction/#drift-on-synthetic-fibres), eight met the gain criteria and cut median fibre drift by **67–92%**.
 
 <details>
 <summary><b>Additional benchmarks, methodology, and scope limits</b></summary>
 
-- **WSM v3 inference:** On RTX 5090, throughput rose from `1.06` windows per second (Dec 21 Paris4 FP32) to `5.45` (`sprezzatura benchmark` BF16, `~3.01 h` PHerc1447 ETA). Real Paris4 WSM v3 on one RTX 4090 reached `3.78–4.21` non-air windows per second (`579.4 s` across 3,552 windows, [PARIS4_REPORT.md](docs/migration/PARIS4_REPORT.md)). An updated paired benchmark against `villa` PyTorch on SM 80+ GPUs remains pending. See [STATUS.md](docs/migration/STATUS.md) and [v2 checkpoint notes](docs/guides/field/native-networks.md#the-published-v2-checkpoint).
-- **Fibre inference and tracing:** On RTX 5090, `sprezzatura benchmark` measured `39.62` windows per second (`~1.94 h` PHerc1447 ETA, [STATUS.md](docs/migration/STATUS.md)). On A100, published Qual V2 FP32 ran in `48 ms` vs `63 ms` (`1.31×`) and found [56,432 ridge points](docs/guides/field/native-networks.md#the-published-v2-checkpoint) vs 56,693 in PyTorch. On Paris4 512³, `qual` took `234 s` locked (`174 s` unlocked), while `ridge` took `77 s` initially and `78–121 s` after updates ([fibre benchmark](docs/guides/models/fibre-quality.md)). The native worker accepts [explicitly pinned Qual V2 weights](docs/guides/field/native-networks.md#qual-v2) without production qualification.
-- **3D field solve (RTX 4090):** On 331.6M Paris4 nodes at `19.2 µm`, CUDA MG-PCG finished in `56.0 s` wall (`35.5 s` PCG) vs `1,995.2 s` on CPU ([PARIS4_REPORT.md](docs/migration/PARIS4_REPORT.md)).
-- **SLIM solving (NVIDIA L4):** PHerc 1447 ran in `1.124 s` vs `12.185 s` (`10.84×`), and PHerc 0306B ran in `2.334 s` vs `23.389 s` (`10.02×`). Both runs used three warm medians with one CPU thread, excluding startup, CT sampling, and TIFXYZ export. Both solvers hit the 200-step limit on native PHerc 0306B. See [recorded L4 measurements](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/tools/flatboi-recovery/slim-cuda.md#measured-results-2026-12-10-colab-l4) and [L4 scope limits](docs/migration/slim.md#recorded-l4-runs). Whole-scroll performance remains unmeasured.
-- **CPU speedups and drift:** Tiled CPU kernels cut Qual 64³ by `8.71×` and Winding 32³ by `7.04×` on EPYC 9V74 ([CPU measurements](docs/guides/field/native-networks.md#cpu-measurements)). On i7-6700K, Surface Nets runs `10.34×` faster and CPU SLIM runs `3.77–4.15×` faster ([performance audit](docs/explanation/surface-extraction-flattening-performance.md)). Four of 12 synthetic drift tests held 29 fibres each, below the minimum of 30. Physical sheet identity requires real scans.
+- **WSM v3 inference:** On RTX 5090, throughput rose from `1.06` windows per second (Dec 21 Paris4 FP32) to `5.45` (`sprezzatura benchmark` BF16, `~3.01 h` PHerc1447 ETA). Real Paris4 WSM v3 on one RTX 4090 reached `3.78–4.21` non-air windows per second (`579.4 s` across 3,552 windows, [PARIS4_REPORT.md](https://limegs.github.io/sprezzatura/migration/PARIS4_REPORT/)). An updated paired benchmark against `villa` PyTorch on SM 80+ GPUs remains pending. See [STATUS.md](https://limegs.github.io/sprezzatura/migration/STATUS/) and [v2 checkpoint notes](https://limegs.github.io/sprezzatura/guides/field/native-networks/#the-published-v2-checkpoint).
+- **Fibre inference and tracing:** On RTX 5090, `sprezzatura benchmark` measured `39.62` windows per second (`~1.94 h` PHerc1447 ETA, [STATUS.md](https://limegs.github.io/sprezzatura/migration/STATUS/)). On A100, published Qual V2 FP32 ran in `48 ms` vs `63 ms` (`1.31×`) and found [56,432 ridge points](https://limegs.github.io/sprezzatura/guides/field/native-networks/#the-published-v2-checkpoint) vs 56,693 in PyTorch. On Paris4 512³, `qual` took `234 s` locked (`174 s` unlocked), while `ridge` took `77 s` initially and `78–121 s` after updates ([fibre benchmark](https://limegs.github.io/sprezzatura/guides/models/fibre-quality/)). The native worker accepts [explicitly pinned Qual V2 weights](https://limegs.github.io/sprezzatura/guides/field/native-networks/#qual-v2) without production qualification.
+- **3D field solve (RTX 4090):** On 331.6M Paris4 nodes at `19.2 µm`, CUDA MG-PCG finished in `56.0 s` wall (`35.5 s` PCG) vs `1,995.2 s` on CPU ([PARIS4_REPORT.md](https://limegs.github.io/sprezzatura/migration/PARIS4_REPORT/)).
+- **SLIM solving (NVIDIA L4):** PHerc 1447 ran in `1.124 s` vs `12.185 s` (`10.84×`), and PHerc 0306B ran in `2.334 s` vs `23.389 s` (`10.02×`). Both runs used three warm medians with one CPU thread, excluding startup, CT sampling, and TIFXYZ export. Both solvers hit the 200-step limit on native PHerc 0306B. See [recorded L4 measurements](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/tools/flatboi-recovery/slim-cuda.md#measured-results-2026-12-10-colab-l4) and [L4 scope limits](https://limegs.github.io/sprezzatura/migration/slim/#recorded-l4-runs). Whole-scroll performance remains unmeasured.
+- **CPU speedups and drift:** Tiled CPU kernels cut Qual 64³ by `8.71×` and Winding 32³ by `7.04×` on EPYC 9V74 ([CPU measurements](https://limegs.github.io/sprezzatura/guides/field/native-networks/#cpu-measurements)). On i7-6700K, Surface Nets runs `10.34×` faster and CPU SLIM runs `3.77–4.15×` faster ([performance audit](https://limegs.github.io/sprezzatura/explanation/surface-extraction-flattening-performance/)). Four of 12 synthetic drift tests held 29 fibres each, below the minimum of 30. Physical sheet identity requires real scans.
 
 </details>
 
@@ -139,10 +139,10 @@ All numbers below come from recorded benchmarks on pinned revisions, with each b
 
 Read the full documentation at <https://limegs.github.io/sprezzatura/>. Or choose a guide below.
 
-- **Manuals:** [Documentation portal](docs/README.md) · [Repository map and maturity](docs/getting-started/overview.md) · [Operator manual](docs/operator/README.md) · [Advanced operation](docs/advanced/README.md) · [Pipeline](docs/pipeline/README.md) · [Science](docs/science/README.md) · [Developers](docs/developers/README.md) · [Reference](docs/ref/README.md)
-- **Install and first run:** [Installation and CPU demo](docs/tutorials/quick-start.md) · [Replay a real CT crop](docs/tutorials/native-real-crop.md) · [Calibrated CT workflow](docs/tutorials/native-volume.md)
-- **CLI and GPU workflows:** [Flag-driven `reconstruct` guide](docs/guides/field/native-reconstruct.md) · [Whole-scroll CUDA solver](docs/guides/field/native-whole-scroll-cuda.md) · [Google Colab GPU notebooks](notebooks/README.md) · [Native C++20 engine](apps/native/README.md)
-- **Interfaces and automation:** [C, C++, and Python SDK](docs/ref/workflow-sdk.md) · [Studio Web UI](studio/README.md) · [Queued workers](docs/ref/native-worker.md) · [Local Model Context Protocol (MCP) server](docs/ref/native-mcp.md)
+- **Manuals:** [Documentation portal](https://limegs.github.io/sprezzatura/) · [Repository map and maturity](https://limegs.github.io/sprezzatura/getting-started/overview/) · [Operator manual](https://limegs.github.io/sprezzatura/operator/) · [Advanced operation](https://limegs.github.io/sprezzatura/advanced/) · [Pipeline](https://limegs.github.io/sprezzatura/pipeline/) · [Science](https://limegs.github.io/sprezzatura/science/) · [Developers](https://limegs.github.io/sprezzatura/developers/) · [Reference](https://limegs.github.io/sprezzatura/ref/)
+- **Install and first run:** [Installation and CPU demo](https://limegs.github.io/sprezzatura/tutorials/quick-start/) · [Replay a real CT crop](https://limegs.github.io/sprezzatura/tutorials/native-real-crop/) · [Calibrated CT workflow](https://limegs.github.io/sprezzatura/tutorials/native-volume/)
+- **CLI and GPU workflows:** [Flag-driven `reconstruct` guide](https://limegs.github.io/sprezzatura/guides/field/native-reconstruct/) · [Whole-scroll CUDA solver](https://limegs.github.io/sprezzatura/guides/field/native-whole-scroll-cuda/) · [Google Colab GPU notebooks](notebooks/README.md) · [Native C++20 engine](apps/native/README.md)
+- **Interfaces and automation:** [C, C++, and Python SDK](https://limegs.github.io/sprezzatura/ref/workflow-sdk/) · [Studio Web UI](studio/README.md) · [Queued workers](https://limegs.github.io/sprezzatura/ref/native-worker/) · [Local Model Context Protocol (MCP) server](https://limegs.github.io/sprezzatura/ref/native-mcp/)
 
 ---
 
@@ -151,13 +151,13 @@ Read the full documentation at <https://limegs.github.io/sprezzatura/>. Or choos
 > [!NOTE]
 > Numerical convergence, `verify-tifxyz`, and `audit-surface` checks measure mathematical and file consistency only.
 > Automated receipts report `physical_review: "unassessed"` until you inspect the candidate sheet on the original CT scan.
-> Read [current research limits](docs/migration/STATUS.md) and [production qualification](docs/migration/qualification.md) before you rely on any scroll product.
+> Read [current research limits](https://limegs.github.io/sprezzatura/migration/STATUS/) and [production qualification](https://limegs.github.io/sprezzatura/migration/qualification/) before you rely on any scroll product.
 
 <details>
 <summary><b>Documentation map, governance, and project references</b></summary>
 
-- **Guides and troubleshooting:** [All how-to guides](docs/README.md) · [Troubleshooting](docs/tutorials/quick-start.md#troubleshooting) · [Native engine guide](apps/native/README.md)
-- **Standards and workflow:** [Specifications and ASD-STE100 standard](docs/specification.md) · [OpenCode development guide](docs/guides/development/opencode.md) · [Studio runbook](docs/guides/studio/runbook.md)
+- **Guides and troubleshooting:** [All how-to guides](https://limegs.github.io/sprezzatura/) · [Troubleshooting](https://limegs.github.io/sprezzatura/tutorials/quick-start/#troubleshooting) · [Native engine guide](apps/native/README.md)
+- **Standards and workflow:** [Specifications and ASD-STE100 standard](https://limegs.github.io/sprezzatura/specification/) · [OpenCode development guide](https://limegs.github.io/sprezzatura/guides/development/opencode/) · [Studio runbook](https://limegs.github.io/sprezzatura/guides/studio/runbook/)
 - **Community and governance:** [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security](SECURITY.md) · [Support](SUPPORT.md) · [Citation](CITATION.cff) · [Changelog](CHANGELOG.md)
 
 </details>

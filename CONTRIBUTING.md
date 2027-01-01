@@ -9,7 +9,7 @@ Start with the [quick start](README.md#quick-start) to build the command.
 
 1. Open an [issue or discussion](SUPPORT.md) before a large interface change.
 2. Fork the repository and create a branch from `main`.
-3. Keep each pull request focused and follow the [coding standards](docs/ref/coding-standards.md).
+3. Keep each pull request focused and follow the [coding standards](https://limegs.github.io/sprezzatura/ref/coding-standards/).
 4. Run the applicable local checks listed below.
 5. Submit your pull request with the [template](.github/pull_request_template.md).
 
@@ -18,25 +18,25 @@ External pull requests from forks run the fast CI checks automatically on GitHub
 
 ## Before you change code
 
-Read the [repository rules](AGENTS.md), [component guide](docs/imports.md) and [glossary](docs/glossary.md).
-Before you change an interface, check its [contract and acceptance criteria](docs/specification.md).
+Read the [repository rules](AGENTS.md), [component guide](https://limegs.github.io/sprezzatura/imports/) and [glossary](https://limegs.github.io/sprezzatura/glossary/).
+Before you change an interface, check its [contract and acceptance criteria](https://limegs.github.io/sprezzatura/specification/).
 Use Python 3.12 for the repository checks.
 
 Run `make spec-check` to validate the register. Run `make spec-trace` to inspect the requirement matrix.
-The [specification audit](docs/spec-audit.md) records the original review.
+The [specification audit](https://limegs.github.io/sprezzatura/spec-audit/) records the original review.
 To replay the evidence, use the [snapshot that includes the results](https://github.com/LimeGS/sprezzatura/tree/a1634952c60286c4e749bb408f80328902929dae).
 
 Before you replace a scientific function, check the native inventory and
 compatibility routes. For an interface change,
-[compare the operation routes](docs/migration/native-studio.md) and
-[test Studio on localhost](docs/guides/studio/runbook.md).
+[compare the operation routes](https://limegs.github.io/sprezzatura/migration/native-studio/) and
+[test Studio on localhost](https://limegs.github.io/sprezzatura/guides/studio/runbook/).
 
 The repository rules cover boundaries, controlled English, verification and handoff.
 Never weaken a check to make it pass.
 
 ## Use OpenCode for a change
 
-See the [OpenCode guide](docs/guides/development/opencode.md) for examples,
+See the [OpenCode guide](https://limegs.github.io/sprezzatura/guides/development/opencode/) for examples,
 agent permissions, Hindsight and `/docs-audit`.
 
 Run `/context <topic>` to check Hindsight coverage against this checkout.
@@ -78,8 +78,8 @@ Prefer one-time approval. Shell commands run with the host user's access.
 1. Run `/experiment <hypothesis>` to prepare the experiment record. This command does not start the adapters.
    Before you take measurements, fix the input and acceptance criteria.
 2. Run `/benchmark <approved protocol and paths>` for a
-   [paired CPU case](docs/migration/benchmarks.md) or a
-   [stage estimate](docs/guides/operations/benchmark.md). Keep the completed
+   [paired CPU case](https://limegs.github.io/sprezzatura/migration/benchmarks/) or a
+   [stage estimate](https://limegs.github.io/sprezzatura/guides/operations/benchmark/). Keep the completed
    record with the external campaign. Preserve negative and inconclusive results.
 3. Run `/handoff <scope>` with evidence from the reviewed revision. Keep a
    sanitized summary, blockers and the next command in the session record.
@@ -110,7 +110,7 @@ Install a C++20 compiler and the SQLite 3 development files.
 Install Ruby with Psych for the YAML syntax tree in the CI workflow tests.
 Install `pkg-config` and the libxml2 development files for the documentation audit and its unit tests.
 Install ICU development files for Unicode handling in the specification checker.
-Install OpenSSL 3, Boost, nlohmann/json and zlib development files for the [certificate checks](docs/explanation/certificate.md).
+Install OpenSSL 3, Boost, nlohmann/json and zlib development files for the [certificate checks](https://limegs.github.io/sprezzatura/explanation/certificate/).
 On Linux, install `flock` and `unzip` for the native and local SSH tests.
 
 | Command | Scope |
@@ -122,11 +122,11 @@ On Linux, install `flock` and `unzip` for the native and local SSH tests.
 | `make qualify PLAN=1` | Examine the release plan. This command does not start the campaign. |
 
 Both `make check-fast` and `make verify-pilot` run `make bench-check`.
-Install the [benchmark dependencies](docs/migration/benchmarks.md#commands)
+Install the [benchmark dependencies](https://limegs.github.io/sprezzatura/migration/benchmarks/#commands)
 first. The full CPU workflow job also runs `make bench-workflow-check`.
 The pilot needs no external CT data, model, CUDA, scientific Python libraries or running services.
 It does not run the original component suites.
-Before you use `make verify` or `make qualify`, read the [qualification guide](docs/migration/qualification.md).
+Before you use `make verify` or `make qualify`, read the [qualification guide](https://limegs.github.io/sprezzatura/migration/qualification/).
 
 <details>
 <summary>Build Python packages and check installed products</summary>
@@ -136,7 +136,7 @@ Run `make test-packages OUT=/new/build/path` with an unused path.
 The build packages SDK and Studio wheels and the native archive.
 `science.txt` pins the SDK. `control.txt` pins SDK and Studio.
 
-Use the [isolated installation guide](docs/migration/isolated-products.md).
+Use the [isolated installation guide](https://limegs.github.io/sprezzatura/migration/isolated-products/).
 From the output directory, run `python -m pip install --no-index --no-deps --require-hashes -r science.txt` in the science environment.
 Use `control.txt` in the separate control environment. Install external dependencies beforehand.
 
@@ -153,18 +153,18 @@ The wheel requires external contract and migration files. Keep this test separat
 - Run `make sources-check` to verify the frozen map, import trees, files, modes and reviewed path changes.
   Add `SOURCES=/absolute/path` to check six original Git identities in clean sibling clones.
   See [active sources](provenance/active.lock.json), [historical sources](provenance/sources.lock.json),
-  [reviewed changes](provenance/import.json) and [rollback](docs/migration/rollback.md).
+  [reviewed changes](provenance/import.json) and [rollback](https://limegs.github.io/sprezzatura/migration/rollback/).
 - Run `make parity BINARY=build/cpp/sprezzatura-native` to compare the native
   executable with the independent rational oracles. Use
   `make verify-pilot BINARY=build/cpp/sprezzatura-native` for the fast checks
   and native oracles together. Verify the deployed image separately.
 - Never overwrite an earlier paired measurement campaign. See the
-  [measurement protocol](docs/migration/benchmarks.md) and ramp fixture.
+  [measurement protocol](https://limegs.github.io/sprezzatura/migration/benchmarks/) and ramp fixture.
   To compare the stage throughput of two machines, run the
-  [stage benchmark](docs/guides/operations/benchmark.md) on each.
+  [stage benchmark](https://limegs.github.io/sprezzatura/guides/operations/benchmark/) on each.
 - Review [migration checks](.github/workflows/migration.yml), [Lean proofs](.github/workflows/lean-pilot.yml) and [GPU checks](.github/workflows/gpu-qualification.yml).
   CPU workflows and GitHub Pages run on GitHub-hosted `ubuntu-latest` runners.
-  Use the [self-hosted GPU runner guide](docs/migration/ci-runner.md) only for maintainer-dispatched GPU qualification.
+  Use the [self-hosted GPU runner guide](https://limegs.github.io/sprezzatura/migration/ci-runner/) only for maintainer-dispatched GPU qualification.
   Merge a pull request after its fast checks pass. Examine the nightly Linux and Lean results before a release.
   Run GPU and Apple Silicon checks separately.
 - Examine the CI evidence. Skipped jobs supply no evidence.
@@ -178,7 +178,7 @@ Before you start the checks, enter `sprezzatura`.
 
 ## Write documentation
 
-Use the [writing guide](docs/engineering/writing.md) and [documentation map](docs/README.md).
+Use the [writing guide](https://limegs.github.io/sprezzatura/engineering/writing/) and [documentation map](https://limegs.github.io/sprezzatura/).
 Add each page to the index and the [navigation](tools/docs-ui/navigation.yml). Keep task links stable.
 Run `make docs-examples BUILD=build/cpp` against the Linux workflow build for tutorial changes.
 
@@ -187,16 +187,16 @@ Run `make docs-examples BUILD=build/cpp` against the Linux workflow build for tu
   Put internal helpers in a `detail` namespace.
 - Run `make docs-check`. It builds the C API reference into `build/docs/api`
   and fails on any undocumented public symbol or comment error. It needs Doxygen 1.9 or later.
-- Use the [Issue 9 review](docs/engineering/writing.md#check-the-language) for changes to the documentation.
+- Use the [Issue 9 review](https://limegs.github.io/sprezzatura/engineering/writing/#check-the-language) for changes to the documentation.
 - Run `make docs-audit` from the repository root to check the guide indexes and shell examples.
   `make check-fast` includes the auditor tests (`make docs-audit-test`).
-- Install the [site tools](docs/api.md#build-the-documentation-site) from `docs/requirements.txt`.
+- Install the [site tools](https://limegs.github.io/sprezzatura/api/#build-the-documentation-site) from `docs/requirements.txt`.
   Install the UI with `npm ci --prefix tools/docs-ui --ignore-scripts`.
   Run `make docs-site` to preview the published site. Run the browser tests in the site guide.
   Main deploys it to <https://limegs.github.io/sprezzatura/>.
 - Run `make spec-check`. Among other checks, it fails on a broken local Markdown link or anchor.
 - Record each approved design decision as an architecture decision record in
-  [docs/adr](docs/adr). Use the next free number.
+  [docs/adr](https://limegs.github.io/sprezzatura/adr/). Use the next free number.
 - Add each notable change to the `Unreleased` section of the [changelog](CHANGELOG.md).
 
 ## Continuous integration
@@ -204,6 +204,6 @@ Run `make docs-examples BUILD=build/cpp` against the Linux workflow build for tu
 The [fast checks](.github/workflows/ci-fast.yml), [documentation site](.github/workflows/pages.yml), [Lean proofs](.github/workflows/lean-pilot.yml), and Linux CPU jobs in [migration checks](.github/workflows/migration.yml) run on GitHub-hosted `ubuntu-latest` runners.
 Pull requests from forks run `ci-fast` automatically.
 The [GPU qualification workflow](.github/workflows/gpu-qualification.yml) runs on a maintainer-controlled self-hosted Linux runner (`gpu-1`) for reviewed `main` commits.
-Use the [runner guide](docs/migration/ci-runner.md) to provision that GPU host.
+Use the [runner guide](https://limegs.github.io/sprezzatura/migration/ci-runner/) to provision that GPU host.
 When no runner is available, run `make check-fast`, `make docs-check` and the native CPU tests locally.
 For each pull request, use the [template](.github/pull_request_template.md).

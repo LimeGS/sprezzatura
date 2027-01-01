@@ -14,11 +14,11 @@ docker compose -f studio/docker-compose.yml up --build -d
 
 Open [Studio](http://127.0.0.1:8080/). Use the C++ engine screen to bind a local filename to each registered revision, paste a recipe and queue it. For the synthetic example, first run `sprezzatura demo --output /tmp/sprezzatura-example` with the CMake-built executable. Import its `ct.npy` and select that revision before loading the example.
 
-The API uses the [Python SDK](../docs/ref/workflow-sdk.md) to check the assignment, executable, arguments, event, result and product hashes. Run the worker once to initialize its queue. The SDK checks the executable and catalog digests in `pending/runtime.json` before publication. Readiness additionally requires a live consumer lease. Expand the mesh viewer to open the completed OBJ, or download an individual product. Keep the worker and API on the same build. A different executable cannot resume an existing workspace. Use one worker per queue on a filesystem with working advisory locks and atomic renames.
+The API uses the [Python SDK](https://limegs.github.io/sprezzatura/ref/workflow-sdk/) to check the assignment, executable, arguments, event, result and product hashes. Run the worker once to initialize its queue. The SDK checks the executable and catalog digests in `pending/runtime.json` before publication. Readiness additionally requires a live consumer lease. Expand the mesh viewer to open the completed OBJ, or download an individual product. Keep the worker and API on the same build. A different executable cannot resume an existing workspace. Use one worker per queue on a filesystem with working advisory locks and atomic renames.
 
 ## Native installation and development
 
-With CMake, a C++20 compiler, the [engine dependencies](../docs/tutorials/quick-start.md), uv, Python 3.12 and Node installed, run these commands from `studio/`.
+With CMake, a C++20 compiler, the [engine dependencies](https://limegs.github.io/sprezzatura/tutorials/quick-start/), uv, Python 3.12 and Node installed, run these commands from `studio/`.
 
 ```sh
 make install
@@ -101,11 +101,11 @@ Discover supported operations at `GET /v1/operations`. In native mode `/mcp` exp
 | `list_engine_products` | List the products available for download. |
 | `download_engine_product` | Read a named product. MCP defaults to a 1 MiB range and returns base64 bytes. |
 
-Compose uses the CPU worker. A dedicated host can enable the [pinned CUDA field solver](../docs/ref/native-worker.md#optional-cuda-field-solver).
+Compose uses the CPU worker. A dedicated host can enable the [pinned CUDA field solver](https://limegs.github.io/sprezzatura/ref/native-worker/#optional-cuda-field-solver).
 The Web form offers the `run` example when `cuda_probe_matches` is true and the worker is `ONLINE`.
 For MCP, use `run` with explicit `mode: "resident"` and `device: "cuda:0"` and select FP64 Jacobi PCG.
 Studio rejects this CUDA recipe for `plan`. Check the GPU receipt before accepting hardware results.
-The [release checklist](../docs/migration/native-studio.md) tracks deployment with real OIDC, data recovery, full scientific compatibility and hardware qualification.
+The [release checklist](https://limegs.github.io/sprezzatura/migration/native-studio/) tracks deployment with real OIDC, data recovery, full scientific compatibility and hardware qualification.
 Older CLI contract captures are retained as comparison data.
 
 ## Security and support

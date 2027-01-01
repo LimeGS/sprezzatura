@@ -27,7 +27,7 @@ its evidence have separate limits below.
 
 Use a separate Python 3.12 environment. NumPy and SciPy provide interpolation
 and neighbour search. tifffile memory-maps the uncompressed source CT. No
-dependency is added to the SDK. Use the [native worker](../../../../docs/guides/field/native-networks.md#winding-surface-v3)
+dependency is added to the SDK. Use the [native worker](https://limegs.github.io/sprezzatura/guides/field/native-networks/#winding-surface-v3)
 and its pinned WSM v3 checkpoint. The 31 pairs of SHA-256 digests in
 dataset004.csv identify the [source files](https://dl.ash2txt.org/datasets/fiber-skeletons/Dataset004_sk-fibers-binary-20250728/).
 Keep data, weights and results outside Git. Run from the repository root.

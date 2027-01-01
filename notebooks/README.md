@@ -5,8 +5,8 @@ It checks synthetic CT and imported predictions, early convergence, pause and re
 It does not run Colab, Drive or a trained model.
 
 This directory holds **Colab and GPU execution workflows** (`%%bash` cells with Google Drive storage).
-For the **portal calculation and local PHerc0139 exercises**, use [docs/notebooks/README.md](../docs/notebooks/README.md).
-Each notebook uses controlled English documentation adapted from ASD-STE100 Issue 9 and the [project glossary](../docs/glossary.md).
+For the **portal calculation and local PHerc0139 exercises**, use [docs/notebooks/README.md](https://limegs.github.io/sprezzatura/notebooks/).
+Each notebook uses controlled English documentation adapted from ASD-STE100 Issue 9 and the [project glossary](https://limegs.github.io/sprezzatura/glossary/).
 
 - **Colab GPU notebooks (`00_end_to_end/` to `03_surfaces/`):** These 6 notebooks use `%%bash` cells in a Colab or Jupyter kernel.
   They store inputs and outputs on Google Drive and cache compiled C++20 and CUDA binaries.
@@ -15,7 +15,7 @@ Each notebook uses controlled English documentation adapted from ASD-STE100 Issu
 
 > **NOTE:** Numerical convergence, seam overlap statistics, `verify-tifxyz`, and `audit-surface` reports provide numerical evidence only.
 > Physical sheet identity always stays unassessed (`physical_review: "unassessed"`) until you inspect the original CT scan.
-> See the [qualification guide](../docs/migration/qualification.md) for campaign requirements.
+> See the [qualification guide](https://limegs.github.io/sprezzatura/migration/qualification/) for campaign requirements.
 
 ## Workflow Dataflow
 
@@ -57,7 +57,7 @@ Each Z band has one joint solve for the entire interval.
 
 Use a single band when memory permits. For longer scans start with 72 planes and 16 planes of overlap.
 Increase the overlap if the fit lacks common points.
-The [extraction guide](../docs/guides/surfaces/native-sheet-extract.md) describes the fibre sample and the UV checks.
+The [extraction guide](https://limegs.github.io/sprezzatura/guides/surfaces/native-sheet-extract/) describes the fibre sample and the UV checks.
 
 ### Calibrate and flatten
 
@@ -92,7 +92,7 @@ This experiment always requires review.
 
 In the quality directory, open `material/report.json` and `material/track_flat_ct.npy`.
 Use `material/material_local.npy == 1` for the subset with local anchors and two paths.
-The [CT extraction guide](../docs/guides/surfaces/native-sheet-extract.md#ct-surface-experiment) describes graph limits, files and checks.
+The [CT extraction guide](https://limegs.github.io/sprezzatura/guides/surfaces/native-sheet-extract/#ct-surface-experiment) describes graph limits, files and checks.
 
 ### Track the material in a CT crop
 
@@ -113,7 +113,7 @@ Use the same crop and frame for the volume and the fibres.
 
 Inspect `tracking.json` and the arrays in the new quality directory.
 An incomplete track adds an issue to `audit-summary.json` and requires review.
-The [tracking checks](../docs/guides/surfaces/native-sheet-extract.md#bidirectional-ct-tracking) describe the thresholds and failure cases.
+The [tracking checks](https://limegs.github.io/sprezzatura/guides/surfaces/native-sheet-extract/#bidirectional-ct-tracking) describe the thresholds and failure cases.
 
 | File | Meaning |
 | --- | --- |
@@ -137,7 +137,7 @@ Both fibre families must support each connected patch. The original sweep flags 
 Set `TRACK_PAIR=true` to test two adjacent CT bands together. The default is false.
 This pass requires guarded recovery. It keeps previously accepted XYZ samples fixed before UV refinement.
 Compare the two settings on the same atlas and with the same recovery limit.
-Use the [paired checks](../docs/guides/surfaces/native-sheet-extract.md#ordered-ct-bands) to interpret the maps.
+Use the [paired checks](https://limegs.github.io/sprezzatura/guides/surfaces/native-sheet-extract/#ordered-ct-bands) to interpret the maps.
 
 | Additional file | Meaning |
 | --- | --- |
@@ -198,7 +198,7 @@ See `cut_scores.json` for all angles and `cut.positive_x_joins` for the original
 ### Read the quality report
 
 Open the printed `joint.*/quality.*/audit-summary.json`. Inspect every entry in `issues`.
-The [native audit](../docs/guides/surfaces/native-surface-audit.md) checks support, orientation, CT samples and field projection first.
+The [native audit](https://limegs.github.io/sprezzatura/guides/surfaces/native-surface-audit/) checks support, orientation, CT samples and field projection first.
 In continuous mode, numerical failures retain diagnostic maps. A hard failure such as a folded cell, contact or CT mismatch stops the cell and writes the error to the tile log.
 The subsequent checks retain the maps and stop with `REVIEW_REQUIRED` if a limit fails.
 
@@ -306,7 +306,7 @@ bash tests/integration/colab_workflow.sh "$SPREZZATURA_BIN"
 
 | Notebook | Purpose | Reference guide |
 | --- | --- | --- |
-| [Prepared CPU solver notebook](../python/sprezzatura/examples/prepared_cpu.ipynb) | Solve a 3-voxel problem in memory with `solve_rows` | [Sprezzatura SDK](../docs/ref/sdk.md) |
-| [Prepared mesh notebook](../python/sprezzatura/examples/prepared_mesh.ipynb) | Run a synthetic CPU reconstruction to a mesh | [Standalone scientific workflow](../docs/tutorials/native-workflow.md) |
+| [Prepared CPU solver notebook](../python/sprezzatura/examples/prepared_cpu.ipynb) | Solve a 3-voxel problem in memory with `solve_rows` | [Sprezzatura SDK](https://limegs.github.io/sprezzatura/ref/sdk/) |
+| [Prepared mesh notebook](../python/sprezzatura/examples/prepared_mesh.ipynb) | Run a synthetic CPU reconstruction to a mesh | [Standalone scientific workflow](https://limegs.github.io/sprezzatura/tutorials/native-workflow/) |
 
-See the [documentation map](../docs/README.md) for all specifications, API references, and command guides.
+See the [documentation map](https://limegs.github.io/sprezzatura/) for all specifications, API references, and command guides.

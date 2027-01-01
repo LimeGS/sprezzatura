@@ -54,7 +54,7 @@ for file in "$sdk"/prepared_{cpu,mesh}.ipynb "${books[@]/#/notebooks/}"; do
     grep -Fq "$colab/$file" "$readme"
     jq -e --arg badge "$colab/$file" '
         .cells[0].id=="overview" and .cells[0].cell_type=="markdown" and
-        (.cells[0].source|join("")|contains($badge) and contains("| --- |") and contains("(../../docs/")) and
+        (.cells[0].source|join("")|contains($badge) and contains("| --- |") and contains("(https://limegs.github.io/sprezzatura/")) and
         ([.cells[]|select(.cell_type=="markdown")]|length)>=4
     ' "$file" >/dev/null
     jq -e '

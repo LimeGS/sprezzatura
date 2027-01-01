@@ -37,7 +37,7 @@ HEADER = (
     "> **Legacy reference (`wf` / `winding-field-cli`).** This generated page documents the historical\n"
     "> Python `winding-field-cli` compatibility recipes and command contract. For the current native C++20\n"
     "> `sprezzatura` Studio workflow, see [studio/README.md](../../README.md) and the\n"
-    "> [Sprezzatura documentation portal](../../../docs/README.md).\n\n"
+    "> [Sprezzatura documentation portal](https://limegs.github.io/sprezzatura/).\n\n"
 )
 
 CATEGORIES = {

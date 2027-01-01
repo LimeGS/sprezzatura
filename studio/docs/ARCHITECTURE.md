@@ -1,6 +1,6 @@
 # Architecture
 
-> **Archived (historical CLI-image deployment):** This document describes the retired CLI-image and Docker-socket architecture and is retained only for historical traceability. For the active native Studio architecture and deployment guides, use [docs/guides/studio/architecture.md](../../docs/guides/studio/architecture.md), [docs/guides/studio/runbook.md](../../docs/guides/studio/runbook.md), and [studio/README.md](../README.md).
+> **Archived (historical CLI-image deployment):** This document describes the retired CLI-image and Docker-socket architecture and is retained only for historical traceability. For the active native Studio architecture and deployment guides, use [docs/guides/studio/architecture.md](https://limegs.github.io/sprezzatura/guides/studio/architecture/), [docs/guides/studio/runbook.md](https://limegs.github.io/sprezzatura/guides/studio/runbook/), and [studio/README.md](../README.md).
 
 ## Shape
 

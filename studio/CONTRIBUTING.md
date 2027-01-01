@@ -4,25 +4,30 @@ Sprezzatura Studio is open-source software under the [MIT License](LICENSE). Con
 
 ## Development setup
 
-Use the [host-services installation](README.md) (README → 1. Install → Host services) to provision
-the CLI separately, then install Studio's development tools in **Studio's** `.venv`:
+Follow [Native installation and development](README.md#native-installation-and-development)
+to build the native C++ worker and install Studio's Python and frontend dependencies
+in `studio/`:
 
 ```bash
-uv pip install --python .venv/bin/python -e '.[test,dev]'
-cd apps/web && npm ci && cd ../..
+make install
 make verify
+make smoke
 ```
 
-If `uv` is not on PATH, use `../winding-field-cli/.venv/bin/uv`. The installer leaves
-services stopped. Use `bash tools/local_stack.sh start` for the backend and built
-UI, or `npm run dev` in `apps/web` for frontend live reload at <http://127.0.0.1:5173>.
-Do not install Studio dependencies into the CLI or Lasagna environment.
+For host services, `bash tools/local_stack.sh start` runs the native worker, preview,
+API, and scheduler on the host (set `STUDIO_WEB_ROOT="$PWD/apps/web/dist"` after
+building the frontend to serve the built UI on <http://127.0.0.1:8000>), or run
+`npm run dev` in `apps/web` for frontend live reload at <http://127.0.0.1:5173>.
+The optional Ubuntu installer (`tools/install.sh`) leaves services stopped.
 
 ## Checks
 
 ```bash
-make verify        # lint, contracts, generated client, backend tests, frontend build
-make e2e           # browser suite; dev tooling may choose Docker if available
+make contract-check  # native Studio API and contract verification
+make client-check    # generated frontend OpenAPI client consistency check
+make verify          # lint, contracts, generated client, backend tests, frontend build
+make smoke           # native worker, MCP, and Chromium smoke suite
+make e2e             # runs ../tools/ci/native_studio.sh "$(STUDIO_ENGINE_BIN)" --full
 ```
 
 Tests that install system packages or exercise complete Docker stacks belong in
@@ -34,13 +39,13 @@ Keep interfaces, permissions, cancellation, scientific settings and saved identi
 stable. For UI changes, check keyboard interaction, mobile layouts and existing
 browser tests. Avoid committing data, credentials, local runtime config or build output.
 
-## CLI contract changes
+## Contract and client checks
 
-Studio invokes the CLI as a subprocess; do not move scientific algorithms here.
-The parser snapshot, workflow inventory, capabilities and generated client must
-stay consistent. Follow the [contract workflow](docs/RUNBOOK.md#contract-drift)
-when intentionally changing the supported CLI; do not hand-edit generated digests
-or freeze a new contract as part of ordinary installation.
+Do not move scientific algorithms into Studio; the native C++ worker executes
+scientific workflows. Keep the API contract, capabilities, and generated frontend
+client consistent by running `make contract-check`, `make client-check`,
+`make verify`, and `make smoke` after interface changes. Do not hand-edit
+generated digests or client output.
 
 Describe your change, tests and remaining limits in the pull request. Do not claim
 GPU or production qualification from a CPU smoke test. Review security reporting

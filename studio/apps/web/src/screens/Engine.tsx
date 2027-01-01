@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { CheckCircle2, FileText, Sparkles } from "lucide-react";
 import { api, apiJson, apiUrl, downloadBoundFile } from "../api/client";
 import type {
   EngineAttemptReport,
@@ -10,29 +11,56 @@ import type {
 } from "../api/schema";
 import { newIdempotencyKey } from "../api/idempotency";
 import { listResources } from "../api/resources";
+import { NativeRunMonitor } from "../components/NativeRunMonitor";
+import { extractLatestNativeProgress, nativeStatusTone } from "../components/nativeMonitorHelpers";
 import { navigate, useSearchParam, Link } from "../router";
-import { Button, ErrorNotice, Input, PageHeader, useProject } from "../ui";
+import {
+  Badge,
+  Button,
+  Empty,
+  ErrorNotice,
+  Field,
+  Input,
+  PageHeader,
+  Panel,
+  Select,
+  Textarea,
+  useProject,
+  useStudioView,
+} from "../ui";
 
 import { ModelView } from "./Viewer";
 import {
   allowZeroInputsForOperation,
   assertProductMatchesReceipt,
+  autoBindInputFilename,
   buildEngineActionOptions,
   buildEngineContinueBody,
   buildEngineStartPayload,
   buildInlineRecipe,
   buildNativeMeshModel,
+  buildSimpleModeRecipe,
   canVerifyChunkForOperation,
   filterCompletedWfrowsRuns,
+  formatEngineEvent,
   GPU_SAMPLE_RECIPE as gpuSample,
   initialFormStateForOperation,
   needsCapabilitiesForOperation,
   PRODUCT_ENDPOINT as productEndpoint,
   SAMPLE_RECIPE as sample,
+  SIMPLE_WORKFLOW_PRESETS,
   sortObjProducts,
+  workflowLabelForOperation,
+  type ComputeMode,
   type EngineOperation as Operation,
   type EngineRun,
 } from "./engineHelpers";
+
+const PRESET_ICONS = {
+  "full-ct": Sparkles,
+  "extract-sheet": FileText,
+  "system-check": CheckCircle2,
+} as const;
 
 export function EngineProducts({ project, run }: { project: string; run: EngineRun }) {
   const [error, setError] = useState<unknown>(null);
@@ -66,20 +94,34 @@ export function EngineProducts({ project, run }: { project: string; run: EngineR
   if (!run.products || !Object.keys(run.products).length) return null;
   return (
     <section className="space-y-3">
-      <h2 className="text-xl">Products</h2>
-      {run.partial && <p>Partial results from committed stages. The workflow is paused.</p>}
+      <h3 className="text-base font-medium text-stone-200">Products</h3>
+      {run.partial && (
+        <p className="text-sm text-amber-200">Partial results from committed stages. The workflow is paused.</p>
+      )}
       {error ? <ErrorNotice error={error} /> : null}
       {products.error && <ErrorNotice error={products.error} />}
       <div className="flex flex-wrap gap-2">
         {products.data?.items.map(({ name, sha256, bytes }) => (
-          <Button key={name} title={sha256} variant="subtle" onClick={() => void download(name, sha256, bytes)}>
+          <Button
+            key={name}
+            size="sm"
+            title={sha256}
+            variant="subtle"
+            onClick={() => void download(name, sha256, bytes)}
+          >
             {name}
           </Button>
         ))}
       </div>
-      {cursor && <Button onClick={() => setCursor(null)}>First products</Button>}
+      {cursor && (
+        <Button size="sm" onClick={() => setCursor(null)}>
+          First products
+        </Button>
+      )}
       {products.data?.next_cursor && (
-        <Button onClick={() => setCursor(products.data.next_cursor)}>Next products</Button>
+        <Button size="sm" onClick={() => setCursor(products.data.next_cursor)}>
+          Next products
+        </Button>
       )}
       {model && (
         <details
@@ -87,23 +129,19 @@ export function EngineProducts({ project, run }: { project: string; run: EngineR
             setExpanded(e.currentTarget.open);
           }}
         >
-          <summary className="cursor-pointer py-3">Mesh viewer ({activeMesh})</summary>
+          <summary className="cursor-pointer py-2 text-sm text-stone-300">Mesh viewer ({activeMesh})</summary>
           {objNames.length > 1 && (
-            <label className="mb-2 block text-sm">
-              Mesh product
-              <select
-                aria-label="Mesh product"
-                className="ml-2 rounded border bg-background p-1 font-mono text-xs"
-                value={activeMesh}
-                onChange={(e) => setChosenMesh(e.target.value)}
-              >
-                {objNames.map((name) => (
-                  <option key={name} value={name}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <div className="mb-3 max-w-xs">
+              <Field label="Mesh product">
+                <Select aria-label="Mesh product" value={activeMesh} onChange={(e) => setChosenMesh(e.target.value)}>
+                  {objNames.map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            </div>
           )}
           {expanded && (
             <ModelView
@@ -204,13 +242,14 @@ export function AttemptHistory({
   const logPage = logs.data;
   const rep = report.data;
   return (
-    <details className="space-y-2">
-      <summary className="cursor-pointer">Attempt history &amp; logs</summary>
+    <details className="space-y-3 rounded-lg border border-border/70 p-3">
+      <summary className="cursor-pointer text-sm font-medium text-stone-200">Attempt history &amp; logs</summary>
       {history.error && <ErrorNotice error={history.error} />}
       <div className="flex flex-wrap gap-2">
         {history.data?.attempts.map((item) => (
           <Button
             key={item.attempt_id}
+            size="sm"
             variant="subtle"
             aria-pressed={attempt === item.attempt_id}
             onClick={() => {
@@ -222,13 +261,22 @@ export function AttemptHistory({
           </Button>
         ))}
       </div>
-      {cursor && <Button onClick={() => setCursor(null)}>Newest attempts</Button>}
-      {history.data?.next_cursor && <Button onClick={() => setCursor(history.data.next_cursor)}>Older attempts</Button>}
+      {cursor && (
+        <Button size="sm" onClick={() => setCursor(null)}>
+          Newest attempts
+        </Button>
+      )}
+      {history.data?.next_cursor && (
+        <Button size="sm" onClick={() => setCursor(history.data.next_cursor)}>
+          Older attempts
+        </Button>
+      )}
       <div className="flex flex-wrap gap-2">
         {(["events", "logs", "report"] as const).map((tab) => (
           <Button
             key={tab}
-            variant="subtle"
+            size="sm"
+            variant={view === tab ? "primary" : "subtle"}
             aria-pressed={view === tab}
             onClick={() => {
               setView(tab);
@@ -244,22 +292,45 @@ export function AttemptHistory({
           {events.error && <ErrorNotice error={events.error} />}
           {page && (
             <>
-              <p className="break-all">
-                {attempt} · {page.status}
-              </p>
+              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                <span className="break-all font-mono">{attempt}</span>
+                <Badge tone={nativeStatusTone(page.status)}>{page.status}</Badge>
+              </div>
               {page.diagnostic && (
-                <p>
+                <p className="text-sm text-amber-200">
                   {page.diagnostic.field}: {page.diagnostic.hint}
                 </p>
               )}
-              <ol className="overflow-auto font-mono text-xs">
-                {page.events.map((item, index) => (
-                  <li key={item.seq ?? index}>{JSON.stringify(item)}</li>
-                ))}
+              <ol className="divide-y divide-border/50 overflow-auto rounded-md border border-border/60 bg-black/20 font-mono text-xs">
+                {page.events.map((item, index) => {
+                  const formatted = formatEngineEvent(item);
+                  const levelTone =
+                    formatted.level === "ERROR" || formatted.level === "CRITICAL"
+                      ? "bad"
+                      : formatted.level === "WARN"
+                        ? "warn"
+                        : "neutral";
+                  return (
+                    <li key={item.seq ?? index} className="flex flex-wrap items-center gap-2 px-3 py-1.5">
+                      {formatted.timestamp ? (
+                        <span className="shrink-0 text-muted-foreground tabular-nums">{formatted.timestamp}</span>
+                      ) : null}
+                      {formatted.stage ? <Badge tone="neutral">{formatted.stage}</Badge> : null}
+                      {formatted.level ? <Badge tone={levelTone}>{formatted.level}</Badge> : null}
+                      <span className="min-w-0 break-words text-stone-200">{formatted.message}</span>
+                    </li>
+                  );
+                })}
               </ol>
-              {offset > 0 && <Button onClick={() => setOffset(0)}>First events</Button>}
+              {offset > 0 && (
+                <Button size="sm" onClick={() => setOffset(0)}>
+                  First events
+                </Button>
+              )}
               {page.next_cursor !== null && page.next_cursor > offset && (
-                <Button onClick={() => setOffset(page.next_cursor!)}>Next events</Button>
+                <Button size="sm" onClick={() => setOffset(page.next_cursor!)}>
+                  Next events
+                </Button>
               )}
             </>
           )}
@@ -267,12 +338,10 @@ export function AttemptHistory({
       )}
       {view === "logs" && (
         <>
-          <div className="flex flex-wrap items-end gap-2 text-xs">
-            <label>
-              Level
-              <select
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-4 sm:items-end">
+            <Field label="Level">
+              <Select
                 aria-label="Log level"
-                className="ml-1 rounded border bg-background p-1"
                 value={logLevel}
                 onChange={(e) => {
                   setLogLevel(e.target.value);
@@ -285,33 +354,31 @@ export function AttemptHistory({
                     {lvl}
                   </option>
                 ))}
-              </select>
-            </label>
-            <label>
-              Stage
-              <input
+              </Select>
+            </Field>
+            <Field label="Stage">
+              <Input
                 aria-label="Log stage"
-                className="ml-1 w-28 rounded border bg-background p-1 font-mono"
+                className="font-mono text-xs"
                 value={logStage}
                 onChange={(e) => {
                   setLogStage(e.target.value);
                   setOffset(0);
                 }}
               />
-            </label>
-            <label>
-              Component
-              <input
+            </Field>
+            <Field label="Component">
+              <Input
                 aria-label="Log component"
-                className="ml-1 w-28 rounded border bg-background p-1 font-mono"
+                className="font-mono text-xs"
                 value={logComponent}
                 onChange={(e) => {
                   setLogComponent(e.target.value);
                   setOffset(0);
                 }}
               />
-            </label>
-            <label className="flex items-center gap-1">
+            </Field>
+            <label className="flex h-10 items-center gap-2 text-xs text-stone-300">
               <input
                 type="checkbox"
                 checked={includeHeartbeats}
@@ -326,22 +393,29 @@ export function AttemptHistory({
           {logs.error && <ErrorNotice error={logs.error} />}
           {logPage && (
             <>
-              <p className="break-all">
-                {attempt} · {logPage.status}
-              </p>
-              <ol className="overflow-auto font-mono text-xs">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                <span className="break-all font-mono">{attempt}</span>
+                <Badge tone={nativeStatusTone(logPage.status)}>{logPage.status}</Badge>
+              </div>
+              <ol className="overflow-auto rounded-md border border-border/60 bg-black/20 p-2 font-mono text-xs">
                 {logPage.logs.map((item, index) => (
-                  <li key={item.seq ?? index}>
+                  <li key={item.seq ?? index} className="py-0.5">
                     {item.ts ? `[${item.ts}] ` : ""}
                     {item.level ? `[${item.level}] ` : ""}
                     {item.component ? `[${item.component}] ` : ""}
-                    {item.message ?? JSON.stringify(item)}
+                    {item.message ?? formatEngineEvent(item).message}
                   </li>
                 ))}
               </ol>
-              {offset > 0 && <Button onClick={() => setOffset(0)}>First logs</Button>}
+              {offset > 0 && (
+                <Button size="sm" onClick={() => setOffset(0)}>
+                  First logs
+                </Button>
+              )}
               {logPage.next_cursor !== null && logPage.next_cursor > offset && (
-                <Button onClick={() => setOffset(logPage.next_cursor!)}>Next logs</Button>
+                <Button size="sm" onClick={() => setOffset(logPage.next_cursor!)}>
+                  Next logs
+                </Button>
               )}
             </>
           )}
@@ -351,7 +425,9 @@ export function AttemptHistory({
         <>
           {report.error && <ErrorNotice error={report.error} />}
           {rep && (
-            <pre className="overflow-auto rounded border p-3 font-mono text-xs">{JSON.stringify(rep, null, 2)}</pre>
+            <pre className="overflow-auto rounded-md border border-border/60 bg-black/20 p-3 font-mono text-xs">
+              {JSON.stringify(rep, null, 2)}
+            </pre>
           )}
         </>
       )}
@@ -374,35 +450,196 @@ export function EngineHistory({ project }: { project: string }) {
   if (history.error) return <ErrorNotice error={history.error} />;
   if (!history.data?.runs.length) return null;
   return (
-    <section className="space-y-3">
-      <h2 className="text-xl">Project runs</h2>
-      {history.data.runs.map((r) => (
-        <div key={r.run_id} className="flex flex-wrap gap-3">
-          <Link className="underline" to={"/engine?run=" + r.run_id}>
-            {r.command} · {r.run_id}
-          </Link>
-          <span>{r.status}</span>
+    <Panel title="Project runs">
+      <div className="divide-y divide-border/60">
+        {history.data.runs.map((r) => (
+          <div key={r.run_id} className="flex flex-wrap items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
+            <Link
+              className="min-w-0 truncate text-sm font-medium underline underline-offset-4"
+              to={"/engine?run=" + r.run_id}
+            >
+              {r.command} · {r.run_id}
+            </Link>
+            <Badge tone={nativeStatusTone(r.status)}>{r.status}</Badge>
+          </div>
+        ))}
+      </div>
+      {(cursor || history.data.next_cursor) && (
+        <div className="mt-4 flex flex-wrap gap-2">
+          {cursor && (
+            <Button size="sm" onClick={() => setCursor(null)}>
+              First page
+            </Button>
+          )}
+          {history.data.next_cursor && (
+            <Button size="sm" onClick={() => setCursor(history.data.next_cursor)}>
+              Next page
+            </Button>
+          )}
         </div>
-      ))}
-      {cursor && <Button onClick={() => setCursor(null)}>First page</Button>}
-      {history.data.next_cursor && <Button onClick={() => setCursor(history.data.next_cursor)}>Next page</Button>}
-    </section>
+      )}
+    </Panel>
+  );
+}
+
+function SimpleStatusColumn({ project }: { project: string }) {
+  const history = useQuery({
+    queryKey: ["engine-history", project, null],
+    queryFn: () =>
+      api<{ runs: EngineRun[]; next_cursor: string | null }>(
+        "list_engine_runs_v1_projects__project_id__engine_runs_get",
+        { path: { project_id: project }, query: { cursor: null } },
+      ),
+    refetchInterval: (q) => (q.state.data?.runs.some((r) => ["QUEUED", "RUNNING"].includes(r.status)) ? 2500 : false),
+    retry: false,
+  });
+  const runs = history.data?.runs ?? [];
+  const latest = runs[0];
+
+  const latestEvents = useQuery({
+    queryKey: ["engine-events-monitor", project, latest?.run_id ?? "", latest?.attempt_id ?? "", 0],
+    enabled: Boolean(latest?.attempt_id),
+    queryFn: () =>
+      api<EngineEvents>(
+        "engine_attempt_events_v1_projects__project_id__engine_runs__run_id__attempts__attempt_id__events_get",
+        {
+          path: { project_id: project, run_id: latest!.run_id, attempt_id: latest!.attempt_id },
+          query: { cursor: 0, limit: 100 },
+        },
+      ),
+    refetchInterval: (q) => (q.state.data?.terminal === false ? 2500 : false),
+    retry: false,
+  });
+
+  const latestReport = useQuery({
+    queryKey: ["engine-report", project, latest?.run_id ?? "", latest?.attempt_id ?? ""],
+    enabled: Boolean(latest?.attempt_id),
+    queryFn: () =>
+      api<EngineAttemptReport>(
+        "engine_attempt_report_v1_projects__project_id__engine_runs__run_id__attempts__attempt_id__report_get",
+        { path: { project_id: project, run_id: latest!.run_id, attempt_id: latest!.attempt_id } },
+      ),
+    refetchInterval: (q) => (q.state.data?.terminal === false ? 2500 : false),
+    retry: false,
+  });
+
+  const progress = extractLatestNativeProgress(latestEvents.data?.events);
+  const stages = latestReport.data?.stages ?? [];
+
+  return (
+    <aside className="space-y-5 lg:col-span-4">
+      <Panel
+        title="Latest run"
+        actions={
+          latest ? (
+            <Badge tone={nativeStatusTone(latest.status)}>
+              <span className="inline-flex items-center gap-1.5">
+                {["QUEUED", "RUNNING"].includes(latest.status) ? (
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-400" />
+                ) : null}
+                {latest.operation} · {latest.status}
+              </span>
+            </Badge>
+          ) : undefined
+        }
+      >
+        {history.error ? (
+          <ErrorNotice error={history.error} />
+        ) : latest ? (
+          <div className="space-y-4">
+            {progress ? (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-medium text-stone-200">Stage · {progress.stage}</span>
+                  <span className="font-mono text-muted-foreground tabular-nums">
+                    {progress.done} / {progress.total}
+                    {progress.percent != null ? ` · ${progress.percent}%` : ""}
+                  </span>
+                </div>
+                <div
+                  role="progressbar"
+                  aria-label={`Progress for ${progress.stage}`}
+                  aria-valuemin={0}
+                  aria-valuemax={progress.total}
+                  aria-valuenow={progress.done}
+                  className="h-2 overflow-hidden rounded-full bg-white/10"
+                >
+                  <div className="h-full rounded-full bg-blue-500" style={{ width: `${progress.percent ?? 0}%` }} />
+                </div>
+              </div>
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                {workflowLabelForOperation(latest.operation, latest.command)} ·{" "}
+                <span className="font-mono text-xs">{latest.run_id}</span>
+              </p>
+            )}
+            {stages.length > 0 && (
+              <div className="flex flex-wrap gap-2" aria-label="Reported stages">
+                {stages.map((stage) => (
+                  <Badge
+                    key={stage}
+                    tone={progress?.stage === stage ? "info" : latest.status === "SUCCEEDED" ? "good" : "neutral"}
+                  >
+                    {stage}
+                  </Badge>
+                ))}
+              </div>
+            )}
+            <Link
+              className="inline-block text-xs font-medium text-stone-300 underline underline-offset-4 hover:text-white"
+              to={"/engine?run=" + latest.run_id}
+            >
+              Open run monitor
+            </Link>
+          </div>
+        ) : (
+          <Empty title="No native runs yet">Launch a workflow to monitor progress here.</Empty>
+        )}
+      </Panel>
+
+      <Panel title="Recent runs">
+        {runs.length > 0 ? (
+          <div className="divide-y divide-border/60">
+            {runs.slice(0, 5).map((r) => (
+              <Link
+                key={r.run_id}
+                to={"/engine?run=" + r.run_id}
+                className="group flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
+              >
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-medium text-stone-200 group-hover:text-white">
+                    {workflowLabelForOperation(r.operation, r.command)}
+                  </div>
+                  <div className="truncate font-mono text-xs text-muted-foreground">{r.run_id}</div>
+                </div>
+                <Badge tone={nativeStatusTone(r.status)}>{r.status}</Badge>
+              </Link>
+            ))}
+          </div>
+        ) : (
+          <p className="text-sm text-muted-foreground">Completed and active project runs will appear here.</p>
+        )}
+      </Panel>
+    </aside>
   );
 }
 
 export function EngineScreen({ initialOperation = "run" }: { initialOperation?: string } = {}) {
   const { project } = useProject();
+  const view = useStudioView();
   const path = { project_id: project.id };
   const runId = useSearchParam("run");
+  const initialForm = useMemo(() => initialFormStateForOperation(initialOperation, []), [initialOperation]);
   const [operation, setOperation] = useState(initialOperation);
   const retry = useRef<{ fingerprint: string; key: string } | null>(null);
   const [until, setUntil] = useState("");
-  const [recipe, setRecipe] = useState("");
-  const [source, setSource] = useState("");
+  const [recipe, setRecipe] = useState(initialForm.recipe);
+  const [source, setSource] = useState(initialForm.source);
   const [budget, setBudget] = useState("");
   const [keep, setKeep] = useState("");
   const [chunk, setChunk] = useState("");
-  const [inputs, setInputs] = useState([{ name: "ct.npy", id: "" }]);
+  const [computeMode, setComputeMode] = useState<ComputeMode>("auto");
+  const [inputs, setInputs] = useState(initialForm.inputs);
   const runtime = useQuery({
     queryKey: ["engine-runtime"],
     queryFn: () =>
@@ -461,16 +698,49 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
       }),
     refetchInterval: (q) => (["QUEUED", "RUNNING"].includes(q.state.data?.status ?? "") ? 1200 : false),
   });
+
+  const data = run.data;
+  const operations = runtime.data?.native_operations ?? runtime.data?.operations ?? [];
+  const selected = operations.find((op) => op.invocation === (data?.operation ?? operation));
+  const unavailable = selected?.requires_provider && !capabilities.data?.engine?.inference_authorized;
+  const canChunk = canVerifyChunkForOperation(data?.operation);
+  const allowZeroInputs = allowZeroInputsForOperation(operation);
+  const wfrowsSessions = filterCompletedWfrowsRuns(priorRuns.data?.runs);
+  const availableResources = (resources.data?.resources ?? []).filter(
+    (r) => r.status === "AVAILABLE" && r.latest_revision_id,
+  );
+  const cudaAvailable = Boolean(
+    capabilities.data?.engine?.cuda_probe_matches && capabilities.data.engine.worker_status === "ONLINE",
+  );
+  const activePreset = SIMPLE_WORKFLOW_PRESETS.find((preset) => preset.operation === operation) ?? null;
+  const primaryInput = inputs[0] ?? {
+    name: activePreset?.defaultFilename || "ct.npy",
+    id: "",
+  };
+  const simpleRecipeObject = useMemo(
+    () =>
+      buildSimpleModeRecipe({
+        operation,
+        inputName: primaryInput.name || activePreset?.defaultFilename || "ct.npy",
+        computeMode,
+        cudaAvailable,
+      }),
+    [operation, primaryInput.name, activePreset?.defaultFilename, computeMode, cudaAvailable],
+  );
+  const simpleRecipeJson =
+    Object.keys(simpleRecipeObject).length === 0 ? "{}" : JSON.stringify(simpleRecipeObject, null, 2);
+
   const submit = useMutation({
     mutationFn: async (action: "start" | "verify" | "resume" | "stop") => {
       const options = buildEngineActionOptions(selected, { budget, keep, until, isRunView: Boolean(runId) });
+      const activeRecipe = view === "simple" ? simpleRecipeJson : recipe;
       const fingerprint = JSON.stringify([
         project.id,
         runId,
         run.data?.attempt_id,
         action,
         operation,
-        recipe,
+        activeRecipe,
         inputs,
         source,
         options,
@@ -492,7 +762,7 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
       return apiJson<EngineRun>(
         "start_engine_run_v1_projects__project_id__engine_runs_post",
         { path, headers },
-        buildEngineStartPayload(operation, inputs, options, recipe, source),
+        buildEngineStartPayload(operation, inputs, options, activeRecipe, source),
       );
     },
     onSuccess: async (result) => {
@@ -505,100 +775,130 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
       else await run.refetch();
     },
   });
-  const data = run.data;
-  const operations = runtime.data?.native_operations ?? runtime.data?.operations ?? [];
-  const selected = operations.find((op) => op.invocation === (data?.operation ?? operation));
-  const unavailable = selected?.requires_provider && !capabilities.data?.engine?.inference_authorized;
-  const canChunk = canVerifyChunkForOperation(data?.operation);
-  const allowZeroInputs = allowZeroInputsForOperation(operation);
-  const wfrowsSessions = filterCompletedWfrowsRuns(priorRuns.data?.runs);
-  const style = "min-w-0 w-full rounded border bg-background p-3 font-mono text-sm";
+
+  const selectOperation = (nextOp: string) => {
+    setUntil("");
+    setOperation(nextOp);
+    setKeep("");
+    const nextState = initialFormStateForOperation(nextOp, operations);
+    setRecipe(nextState.recipe);
+    setSource(nextState.source);
+    setInputs(nextState.inputs);
+    setBudget("");
+  };
+
+  const selectSimplePreset = (presetOperation: string) => {
+    const preset = SIMPLE_WORKFLOW_PRESETS.find((item) => item.operation === presetOperation);
+    const nextOpMeta = operations.find((op) => op.invocation === presetOperation);
+    setOperation(presetOperation);
+    setUntil("");
+    setKeep("");
+    setBudget("");
+    setSource("");
+    if (!preset?.requiresInput) {
+      setInputs([]);
+      setRecipe("{}");
+      return;
+    }
+    const existingId = inputs[0]?.id ?? "";
+    const existingResource = availableResources.find((r) => r.latest_revision_id === existingId);
+    const boundName = autoBindInputFilename(existingResource?.name, presetOperation, nextOpMeta?.input_fields);
+    setInputs([{ name: boundName, id: existingId }]);
+    const nextRecipe = buildSimpleModeRecipe({
+      operation: presetOperation,
+      inputName: boundName,
+      computeMode,
+      cudaAvailable,
+    });
+    setRecipe(Object.keys(nextRecipe).length === 0 ? "{}" : JSON.stringify(nextRecipe, null, 2));
+  };
+
+  const selectSimpleRevision = (revisionId: string) => {
+    const resource = availableResources.find((r) => r.latest_revision_id === revisionId);
+    const boundName = autoBindInputFilename(resource?.name, operation, selected?.input_fields);
+    setInputs([{ name: boundName, id: revisionId }]);
+    const nextRecipe = buildSimpleModeRecipe({
+      operation,
+      inputName: boundName,
+      computeMode,
+      cudaAvailable,
+    });
+    setRecipe(Object.keys(nextRecipe).length === 0 ? "{}" : JSON.stringify(nextRecipe, null, 2));
+  };
+
   const stages = (
-    <label className="block text-sm">
-      Stop after stage
-      <select className={style} value={until} onChange={(e) => setUntil(e.target.value)}>
+    <Field label="Stop after stage">
+      <Select aria-label="Stop after stage" value={until} onChange={(e) => setUntil(e.target.value)}>
         <option value="">Full workflow</option>
         {["prepare", "field", "mesh", "flatten", "render"].map((stage) => (
-          <option key={stage}>{stage}</option>
+          <option key={stage} value={stage}>
+            {stage}
+          </option>
         ))}
-      </select>
-    </label>
+      </Select>
+    </Field>
   );
   const iterations = (
-    <label className="block max-w-xs text-sm">
-      Absolute iteration or sweep budget (optional)
+    <Field label="Absolute iteration or sweep budget (optional)">
       <Input type="number" min={0} max={1000000} value={budget} onChange={(e) => setBudget(e.target.value)} />
-    </label>
+    </Field>
   );
   const retention = selected?.keep_sweeps && (
-    <label className="block max-w-xs text-sm">
-      Latest sweep fields to keep (blank keeps all)
+    <Field label="Latest sweep fields to keep (blank keeps all)">
       <Input type="number" min={1} value={keep} onChange={(e) => setKeep(e.target.value)} />
-    </label>
+    </Field>
   );
+
   return (
     <div className="space-y-6">
       <PageHeader
         eyebrow="Sprezzatura · C++"
         title={runId ? "Native run" : "Run a C++ workflow"}
-        description="The C++ worker reads a private copy of each selected project revision. Use local filenames in the recipe."
+        description={
+          runId
+            ? "Monitor live stage progress, inspect verified outputs, or resume paused checkpoints."
+            : view === "simple"
+              ? "Choose a workflow and project scan to launch a native run."
+              : "The C++ worker reads a private copy of each selected project revision. Use local filenames in the recipe."
+        }
       />
       {resources.error && <ErrorNotice error={resources.error} />}
       {runtime.error && <ErrorNotice error={runtime.error} />}
       {submit.error && <ErrorNotice error={submit.error} />}
-      {run.error && <ErrorNotice error={run.error} />}
       {runId ? (
-        <section className="space-y-4">
-          <Link className="underline" to="/engine">
-            New native run
-          </Link>
-          {data && (
-            <>
-              <h2 className="text-xl">
-                {data.command} · <span role="status">{data.status}</span>
-              </h2>
-              <p className="break-all font-mono text-xs">Engine SHA-256 · {data.binary_sha256}</p>
-              {data.cuda_sha256 && (
-                <p className="break-all font-mono text-xs">CUDA field plugin SHA-256 · {data.cuda_sha256}</p>
-              )}
-              {data.surface_cuda_sha256 && (
-                <p className="break-all font-mono text-xs">GPU surface plugin SHA-256 · {data.surface_cuda_sha256}</p>
-              )}
-              {data.cudss_sha256 && (
-                <p className="break-all font-mono text-xs">cuDSS plugin SHA-256 · {data.cudss_sha256}</p>
-              )}
-              {data.result && (
-                <pre className="overflow-auto rounded border p-4">{JSON.stringify(data.result, null, 2)}</pre>
-              )}
-              <EngineProducts key={data.attempt_id} project={project.id} run={data} />
-              <AttemptHistory key={data.attempt_id} project={project.id} run={data} />
-              {selected?.resume && ["RUNNING", "QUEUED"].includes(data.status) && !data.command.endsWith("verify") && (
-                <Button disabled={submit.isPending} onClick={() => submit.mutate("stop")}>
-                  Request stop
-                </Button>
-              )}
-              {submit.data?.status === "STOP_REQUESTED" &&
-                submit.data.attempt_id === data.attempt_id &&
-                ["RUNNING", "QUEUED"].includes(data.status) && (
-                  <p role="status">Stop requested. Waiting for the worker.</p>
-                )}
-              {data.diagnostic ? (
-                <p role="alert">
-                  {data.diagnostic.field}: {data.diagnostic.hint} Attempt: {data.attempt_id}
-                </p>
-              ) : (
-                ["FAILED", "REJECTED", "RECONCILIATION_REQUIRED"].includes(data.status) && (
-                  <p>Check the input revisions and recipe. The worker log contains the diagnostic.</p>
-                )
-              )}
-              {data.manifest_sha256 && selected?.resume && (
-                <>
+        <section className="space-y-5">
+          <NativeRunMonitor
+            projectId={project.id}
+            runId={runId}
+            title="Native run"
+            actions={
+              <Link className="text-sm font-medium underline underline-offset-4" to="/engine">
+                New native run
+              </Link>
+            }
+          />
+          {data &&
+            submit.data?.status === "STOP_REQUESTED" &&
+            submit.data.attempt_id === data.attempt_id &&
+            ["RUNNING", "QUEUED"].includes(data.status) && (
+              <p role="status" className="text-sm text-amber-200">
+                Stop requested. Waiting for the worker.
+              </p>
+            )}
+          {data && !data.diagnostic && ["FAILED", "REJECTED", "RECONCILIATION_REQUIRED"].includes(data.status) && (
+            <p className="text-sm text-amber-200">
+              Check the input revisions and recipe. The worker log contains the diagnostic.
+            </p>
+          )}
+          {data?.manifest_sha256 && selected?.resume && (
+            <Panel title="Continue or verify run">
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   {selected?.budget && iterations}
                   {retention}
                   {selected?.resume_stages && stages}
                   {canChunk && (
-                    <label className="block max-w-xs text-sm">
-                      Verification chunk (optional)
+                    <Field label="Verification chunk (optional)">
                       <Input
                         type="number"
                         min={1}
@@ -606,23 +906,165 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
                         value={chunk}
                         onChange={(e) => setChunk(e.target.value)}
                       />
-                    </label>
+                    </Field>
                   )}
-                  <div className="flex gap-3">
-                    <Button disabled={submit.isPending} onClick={() => submit.mutate("resume")}>
-                      Resume
+                </div>
+                <div className="flex flex-wrap gap-3">
+                  <Button variant="primary" disabled={submit.isPending} onClick={() => submit.mutate("resume")}>
+                    Resume
+                  </Button>
+                  {selected?.verify && (
+                    <Button variant="subtle" disabled={submit.isPending} onClick={() => submit.mutate("verify")}>
+                      Verify
                     </Button>
-                    {selected?.verify && (
-                      <Button disabled={submit.isPending} onClick={() => submit.mutate("verify")}>
-                        Verify
-                      </Button>
-                    )}
-                  </div>
-                </>
-              )}
-            </>
+                  )}
+                </div>
+              </div>
+            </Panel>
           )}
         </section>
+      ) : view === "simple" ? (
+        <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
+          <form
+            className="space-y-5 lg:col-span-8"
+            onSubmit={(e) => {
+              e.preventDefault();
+              submit.mutate("start");
+            }}
+          >
+            <Panel title="1. Workflow">
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                {SIMPLE_WORKFLOW_PRESETS.map((preset) => {
+                  const Icon = PRESET_ICONS[preset.id as keyof typeof PRESET_ICONS];
+                  const active = operation === preset.operation;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => selectSimplePreset(preset.operation)}
+                      className={`rounded-lg border p-4 text-left transition-colors ${
+                        active
+                          ? "border-white bg-white/[0.04] text-white"
+                          : "border-border bg-black/20 text-stone-200 hover:border-white/30"
+                      }`}
+                    >
+                      <div
+                        className={`mb-3 flex h-8 w-8 items-center justify-center rounded-md border ${
+                          active
+                            ? "border-white/25 bg-white/10 text-white"
+                            : "border-border bg-black/30 text-muted-foreground"
+                        }`}
+                      >
+                        <Icon className="size-4" aria-hidden="true" />
+                      </div>
+                      <div className="text-sm font-medium">{preset.title}</div>
+                      <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{preset.description}</p>
+                    </button>
+                  );
+                })}
+              </div>
+              {runtime.isLoading ? (
+                <p role="status" className="mt-3 text-xs text-muted-foreground">
+                  Loading operations…
+                </p>
+              ) : !activePreset && selected ? (
+                <p role="status" className="mt-3 text-xs text-muted-foreground">
+                  Active operation: <code className="font-mono">{selected.invocation}</code> — {selected.summary}
+                </p>
+              ) : null}
+            </Panel>
+
+            <Panel
+              title="2. Project inputs"
+              actions={
+                <Link
+                  className="text-xs font-medium text-muted-foreground underline underline-offset-4 hover:text-white"
+                  to="/resources"
+                >
+                  Import a resource
+                </Link>
+              }
+            >
+              {activePreset?.requiresInput === false || selected?.input_fields?.length === 0 ? (
+                <p className="text-sm text-muted-foreground">No project input revisions required for this workflow.</p>
+              ) : (
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                  <div className="min-w-0 flex-1">
+                    <Field label={activePreset?.inputLabel ?? "Project revision"}>
+                      <Select
+                        required={!allowZeroInputs}
+                        aria-label={activePreset?.inputLabel ?? "Project revision"}
+                        value={primaryInput.id}
+                        onChange={(e) => selectSimpleRevision(e.target.value)}
+                      >
+                        <option value="">Select a revision</option>
+                        {availableResources.map((r) => (
+                          <option key={r.id} value={r.latest_revision_id!}>
+                            {r.name} · v{r.latest_revision_no}
+                          </option>
+                        ))}
+                      </Select>
+                    </Field>
+                  </div>
+                  <div className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-md border border-border bg-black/20 px-3 text-xs text-muted-foreground">
+                    <span className="h-1.5 w-1.5 rounded-full bg-stone-400" />
+                    <span>
+                      Bound as <code className="font-mono text-stone-200">{primaryInput.name || "ct.npy"}</code>
+                    </span>
+                  </div>
+                </div>
+              )}
+            </Panel>
+
+            <Panel title="3. Options">
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  {(selected?.stages || operation === "run") && stages}
+                  <Field label="Compute mode">
+                    <Select
+                      aria-label="Compute mode"
+                      value={computeMode}
+                      onChange={(e) => {
+                        const nextMode = e.target.value as ComputeMode;
+                        setComputeMode(nextMode);
+                        const nextRecipe = buildSimpleModeRecipe({
+                          operation,
+                          inputName: primaryInput.name || activePreset?.defaultFilename || "ct.npy",
+                          computeMode: nextMode,
+                          cudaAvailable,
+                        });
+                        setRecipe(Object.keys(nextRecipe).length === 0 ? "{}" : JSON.stringify(nextRecipe, null, 2));
+                      }}
+                    >
+                      <option value="auto">Auto GPU / CPU</option>
+                      <option value="gpu">GPU only (CUDA)</option>
+                      <option value="cpu">CPU only</option>
+                    </Select>
+                  </Field>
+                  {selected?.budget && iterations}
+                </div>
+
+                <details className="border-t border-border/70 pt-3">
+                  <summary className="cursor-pointer text-xs font-medium text-muted-foreground hover:text-stone-200">
+                    Inspect generated JSON
+                  </summary>
+                  <pre className="mt-3 max-h-64 overflow-auto rounded-md border border-border bg-black/30 p-3 font-mono text-xs text-stone-300">
+                    {simpleRecipeJson}
+                  </pre>
+                </details>
+
+                <div className="flex justify-end">
+                  <Button type="submit" variant="primary" disabled={submit.isPending || !selected || unavailable}>
+                    Queue native run
+                  </Button>
+                </div>
+              </div>
+            </Panel>
+          </form>
+
+          <SimpleStatusColumn project={project.id} />
+        </div>
       ) : (
         <form
           className="space-y-5"
@@ -631,186 +1073,213 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
             submit.mutate("start");
           }}
         >
-          <label className="block text-sm">
-            Operation
-            <select
-              className={style}
-              aria-label="Operation"
-              value={operation}
-              onChange={(e) => {
-                const nextOp = e.target.value;
-                setUntil("");
-                setOperation(nextOp);
-                setKeep("");
-                const nextState = initialFormStateForOperation(nextOp, operations);
-                setRecipe(nextState.recipe);
-                setSource("");
-                setInputs(nextState.inputs);
-                setBudget("");
-              }}
-            >
-              {operations.map((op) => (
-                <option key={op.invocation}>{op.invocation}</option>
-              ))}
-            </select>
-          </label>
-          <p role="status">{runtime.isLoading ? "Loading operations…" : selected?.summary}</p>
-          {selected?.input_fields && (
-            <p>
-              {selected.input_fields.length
-                ? `Input fields: ${selected.input_fields.join(", ")}`
-                : "No input revisions required."}
-            </p>
-          )}
-          <div className="flex items-center justify-between">
-            <h2>Project inputs</h2>
-            <Link className="underline" to="/resources">
-              Import a resource
-            </Link>
-          </div>
-          {inputs.map((input, index) => (
-            <div key={index} className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center">
-              <Input
-                required
-                aria-label={"Filename " + (index + 1)}
-                value={input.name}
-                onChange={(e) =>
-                  setInputs(inputs.map((item, i) => (i === index ? { ...item, name: e.target.value } : item)))
-                }
-              />
-              <select
-                className={style}
-                required
-                aria-label={"Revision " + (index + 1)}
-                value={input.id}
-                onChange={(e) =>
-                  setInputs(inputs.map((item, i) => (i === index ? { ...item, id: e.target.value } : item)))
-                }
-              >
-                <option value="">Select a revision</option>
-                {resources.data?.resources
-                  .filter((r) => r.status === "AVAILABLE" && r.latest_revision_id)
-                  .map((r) => (
-                    <option key={r.id} value={r.latest_revision_id!}>
-                      {r.name} · v{r.latest_revision_no}
+          <Panel title="Operation">
+            <div className="space-y-3">
+              <Field label="Operation">
+                <Select aria-label="Operation" value={operation} onChange={(e) => selectOperation(e.target.value)}>
+                  {operations.map((op) => (
+                    <option key={op.invocation} value={op.invocation}>
+                      {op.invocation}
                     </option>
                   ))}
-                {operation === "wfrows" && wfrowsSessions.length > 0 && (
-                  <optgroup label="Completed WFROWS sessions">
-                    {wfrowsSessions.map((r) => (
-                      <option key={r.run_id} value={`wfrows:${r.run_id}`}>
-                        wfrows:{r.run_id}
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-              </select>
-              {(inputs.length > 1 || allowZeroInputs || selected?.input_fields?.length === 0) && (
-                <Button type="button" variant="subtle" onClick={() => setInputs(inputs.filter((_, i) => i !== index))}>
-                  Remove
-                </Button>
+                </Select>
+              </Field>
+              <p role="status" className="text-sm text-muted-foreground">
+                {runtime.isLoading ? "Loading operations…" : selected?.summary}
+              </p>
+              {selected?.input_fields && (
+                <p className="text-xs text-muted-foreground">
+                  {selected.input_fields.length
+                    ? `Input fields: ${selected.input_fields.join(", ")}`
+                    : "No input revisions required."}
+                </p>
+              )}
+              {selected?.requires_provider && (
+                <p className="text-sm text-stone-300">
+                  {unavailable
+                    ? "This queue has no matching authorized provider and checkpoint."
+                    : `Bind a checkpoint and put the native recipe in config. ${capabilities.data?.engine?.inference_cuda_authorized ? "CPU and CUDA requests are authorized." : "CPU only."}`}
+                </p>
+              )}
+              {operation === "fetch-zarr" && (
+                <p className="text-sm text-stone-300">
+                  Put the pinned manifest in config. Bind a complete cache directory
+                  {capabilities.data?.engine?.online_fetch_authorized
+                    ? " or set online to true and remove the cache input."
+                    : ". Online fetch is disabled."}
+                </p>
+              )}
+              {["extract-sheet", "reconstruct", "benchmark"].includes(operation) && capabilities.data?.engine && (
+                <p className="text-sm text-muted-foreground">
+                  GPU surface plugin:{" "}
+                  {capabilities.data.engine.surface_cuda_authorized &&
+                  capabilities.data.engine.surface_cuda_probe_matches
+                    ? `authorized (${runtime.data?.runtime_identity?.surface_cuda_sha256})`
+                    : "disabled"}
+                  {" · "}cuDSS:{" "}
+                  {capabilities.data.engine.cudss_authorized
+                    ? `authorized (${runtime.data?.runtime_identity?.cudss_sha256})`
+                    : "disabled"}
+                  {operation === "extract-sheet" &&
+                    ` · Remote Zarr: ${capabilities.data.engine.online_fetch_authorized ? "authorized" : "cache-only"}`}
+                </p>
               )}
             </div>
-          ))}
-          <Button
-            type="button"
-            variant="subtle"
-            disabled={selected?.input_fields?.length === 0}
-            onClick={() => setInputs([...inputs, { name: "", id: "" }])}
+          </Panel>
+
+          <Panel
+            title="Project inputs"
+            actions={
+              <Link className="text-sm underline underline-offset-4" to="/resources">
+                Import a resource
+              </Link>
+            }
           >
-            Add input
-          </Button>
-          {selected?.requires_provider && (
-            <p>
-              {unavailable
-                ? "This queue has no matching authorized provider and checkpoint."
-                : `Bind a checkpoint and put the native recipe in config. ${capabilities.data?.engine?.inference_cuda_authorized ? "CPU and CUDA requests are authorized." : "CPU only."}`}
-            </p>
-          )}
-          {operation === "fetch-zarr" && (
-            <p>
-              Put the pinned manifest in config. Bind a complete cache directory
-              {capabilities.data?.engine?.online_fetch_authorized
-                ? " or set online to true and remove the cache input."
-                : ". Online fetch is disabled."}
-            </p>
-          )}
-          {["extract-sheet", "reconstruct", "benchmark"].includes(operation) && capabilities.data?.engine && (
-            <p className="text-sm">
-              GPU surface plugin:{" "}
-              {capabilities.data.engine.surface_cuda_authorized && capabilities.data.engine.surface_cuda_probe_matches
-                ? `authorized (${runtime.data?.runtime_identity?.surface_cuda_sha256})`
-                : "disabled"}
-              {" · "}cuDSS:{" "}
-              {capabilities.data.engine.cudss_authorized
-                ? `authorized (${runtime.data?.runtime_identity?.cudss_sha256})`
-                : "disabled"}
-              {operation === "extract-sheet" &&
-                ` · Remote Zarr: ${capabilities.data.engine.online_fetch_authorized ? "authorized" : "cache-only"}`}
-            </p>
-          )}
-          <label className="block text-sm">
-            Recipe JSON
-            <textarea required className={style} rows={12} value={recipe} onChange={(e) => setRecipe(e.target.value)} />
-          </label>
-          <p className="break-words text-sm">
-            The compact request can contain up to 1 MiB of UTF-8. To use a verified project JSON file up to 1 MiB for
-            the recipe or source, enter <code>{'{"schema":"sprezzatura-revision-v1","revision_id":"…"}'}</code>.
-          </p>
-          {operation === "run" && (
-            <Button type="button" variant="subtle" onClick={() => setRecipe(JSON.stringify(sample, null, 2))}>
-              Load synthetic CT example
-            </Button>
-          )}
-          {selected?.inline_options && (
-            <details>
-              <summary>Inline CT options</summary>
-              <p>Use the input filenames above. The worker reads the grid shape from the CT.</p>
+            <div className="space-y-3">
+              {inputs.map((input, index) => (
+                <div key={index} className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center">
+                  <Input
+                    required
+                    aria-label={"Filename " + (index + 1)}
+                    value={input.name}
+                    onChange={(e) =>
+                      setInputs(inputs.map((item, i) => (i === index ? { ...item, name: e.target.value } : item)))
+                    }
+                  />
+                  <Select
+                    required
+                    aria-label={"Revision " + (index + 1)}
+                    value={input.id}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      const resource = availableResources.find((r) => r.latest_revision_id === nextId);
+                      setInputs(
+                        inputs.map((item, i) =>
+                          i === index
+                            ? {
+                                id: nextId,
+                                name:
+                                  item.name || autoBindInputFilename(resource?.name, operation, selected?.input_fields),
+                              }
+                            : item,
+                        ),
+                      );
+                    }}
+                  >
+                    <option value="">Select a revision</option>
+                    {availableResources.map((r) => (
+                      <option key={r.id} value={r.latest_revision_id!}>
+                        {r.name} · v{r.latest_revision_no}
+                      </option>
+                    ))}
+                    {operation === "wfrows" && wfrowsSessions.length > 0 && (
+                      <optgroup label="Completed WFROWS sessions">
+                        {wfrowsSessions.map((r) => (
+                          <option key={r.run_id} value={`wfrows:${r.run_id}`}>
+                            wfrows:{r.run_id}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                  </Select>
+                  {(inputs.length > 1 || allowZeroInputs || selected?.input_fields?.length === 0) && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="subtle"
+                      onClick={() => setInputs(inputs.filter((_, i) => i !== index))}
+                    >
+                      Remove
+                    </Button>
+                  )}
+                </div>
+              ))}
               <Button
                 type="button"
+                size="sm"
                 variant="subtle"
-                onClick={() => setRecipe(JSON.stringify(buildInlineRecipe(inputs[0]?.name), null, 2))}
+                disabled={selected?.input_fields?.length === 0}
+                onClick={() => setInputs([...inputs, { name: "", id: "" }])}
               >
-                Load inline CT example
+                Add input
               </Button>
-              <dl className="grid grid-cols-2 text-sm">
-                {Object.entries(selected.inline_options).map(([name, type]) => (
-                  <div key={name}>
-                    <dt className="font-mono">{name}</dt>
-                    <dd>{type}</dd>
+            </div>
+          </Panel>
+
+          <Panel title="Recipe & options">
+            <div className="space-y-4">
+              <Field
+                label="Recipe JSON"
+                hint='The compact request can contain up to 1 MiB of UTF-8. To use a verified project JSON file up to 1 MiB for the recipe or source, enter {"schema":"sprezzatura-revision-v1","revision_id":"…"}.'
+              >
+                <Textarea required rows={12} value={recipe} onChange={(e) => setRecipe(e.target.value)} />
+              </Field>
+              <div className="flex flex-wrap gap-2">
+                {operation === "run" && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="subtle"
+                    onClick={() => setRecipe(JSON.stringify(sample, null, 2))}
+                  >
+                    Load synthetic CT example
+                  </Button>
+                )}
+                {operation === "run" && cudaAvailable && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="subtle"
+                    onClick={() => setRecipe(JSON.stringify(gpuSample, null, 2))}
+                  >
+                    Load CUDA field example
+                  </Button>
+                )}
+              </div>
+              {selected?.inline_options && (
+                <details className="rounded-md border border-border/70 p-3">
+                  <summary className="cursor-pointer text-sm font-medium">Inline CT options</summary>
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    Use the input filenames above. The worker reads the grid shape from the CT.
+                  </p>
+                  <div className="mt-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="subtle"
+                      onClick={() => setRecipe(JSON.stringify(buildInlineRecipe(inputs[0]?.name), null, 2))}
+                    >
+                      Load inline CT example
+                    </Button>
                   </div>
-                ))}
-              </dl>
-            </details>
-          )}
-          {operation === "run" &&
-            capabilities.data?.engine?.cuda_probe_matches &&
-            capabilities.data.engine.worker_status === "ONLINE" && (
-              <Button type="button" variant="subtle" onClick={() => setRecipe(JSON.stringify(gpuSample, null, 2))}>
-                Load CUDA field example
+                  <dl className="mt-3 grid grid-cols-2 gap-2 text-xs">
+                    {Object.entries(selected.inline_options).map(([name, type]) => (
+                      <div key={name}>
+                        <dt className="font-mono text-stone-200">{name}</dt>
+                        <dd className="text-muted-foreground">{type}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </details>
+              )}
+              {operation === "scroll run" && (
+                <Field label="source.json">
+                  <Textarea required rows={8} value={source} onChange={(e) => setSource(e.target.value)} />
+                </Field>
+              )}
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                {selected?.stages && stages}
+                {selected?.budget && iterations}
+                {retention}
+              </div>
+              <Button type="submit" variant="primary" disabled={submit.isPending || !selected || unavailable}>
+                Queue native run
               </Button>
-            )}
-          {operation === "scroll run" && (
-            <label className="block">
-              source.json
-              <textarea
-                required
-                rows={8}
-                className={style}
-                value={source}
-                onChange={(e) => setSource(e.target.value)}
-              />
-            </label>
-          )}
-          {selected?.stages && stages}
-          {selected?.budget && iterations}
-          {retention}
-          <Button type="submit" disabled={submit.isPending || !selected || unavailable}>
-            Queue native run
-          </Button>
+            </div>
+          </Panel>
         </form>
       )}
-      {!runId && <EngineHistory key={project.id} project={project.id} />}
+      {!runId && view === "expert" && <EngineHistory key={project.id} project={project.id} />}
     </div>
   );
 }

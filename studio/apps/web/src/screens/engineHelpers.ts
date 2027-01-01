@@ -1,7 +1,175 @@
+import type { EngineEvent } from "../api/schema";
 import type { MeshModel } from "../mesh/geometry";
 
 export const PRODUCT_ENDPOINT =
   "download_engine_product_v1_projects__project_id__engine_runs__run_id__products__name__get" as const;
+
+export type ComputeMode = "auto" | "gpu" | "cpu";
+
+export interface SimpleWorkflowPreset {
+  id: string;
+  operation: string;
+  title: string;
+  description: string;
+  inputLabel: string;
+  defaultFilename: string;
+  requiresInput: boolean;
+}
+
+export const SIMPLE_WORKFLOW_PRESETS: readonly SimpleWorkflowPreset[] = [
+  {
+    id: "full-ct",
+    operation: "run",
+    title: "Full CT workflow",
+    description: "Run reconstruction and surface extraction",
+    inputLabel: "CT scan revision",
+    defaultFilename: "ct.npy",
+    requiresInput: true,
+  },
+  {
+    id: "extract-sheet",
+    operation: "extract-sheet",
+    title: "Extract sheet",
+    description: "Generate meshes from a winding field",
+    inputLabel: "Winding field revision",
+    defaultFilename: "field.npy",
+    requiresInput: true,
+  },
+  {
+    id: "system-check",
+    operation: "demo",
+    title: "System check",
+    description: "Run diagnostics and offline demo",
+    inputLabel: "Project input",
+    defaultFilename: "",
+    requiresInput: false,
+  },
+] as const;
+
+export function workflowLabelForOperation(operation?: string, fallback?: string): string {
+  const preset = SIMPLE_WORKFLOW_PRESETS.find((item) => item.operation === operation);
+  if (preset) return preset.title;
+  if (operation === "doctor") return "System check";
+  if (operation === "sheets") return "Extract sheet";
+  return fallback || operation || "Native run";
+}
+
+export function autoBindInputFilename(
+  resourceName: string | undefined,
+  operation: string,
+  inputFields?: string[] | null,
+): string {
+  if (inputFields && inputFields.length > 0 && inputFields[0]) {
+    return inputFields[0];
+  }
+  const preset = SIMPLE_WORKFLOW_PRESETS.find((item) => item.operation === operation);
+  const fallback = preset?.defaultFilename || "ct.npy";
+  if (!resourceName) return fallback;
+  const base = resourceName.split(/[\\/]/).pop()?.trim() ?? "";
+  if (operation === "run" && (!base || /\.npy$/i.test(base))) {
+    return "ct.npy";
+  }
+  const cleaned = base.replace(/[^A-Za-z0-9_.-]+/g, "_").replace(/^[^A-Za-z0-9]+/, "");
+  const reserved = new Set(["recipe.json", "source.json", "product.events.jsonl", "product", "stop"]);
+  if (!cleaned || reserved.has(cleaned.toLowerCase())) return fallback;
+  return cleaned.slice(0, 132);
+}
+
+export function starterRecipeForOperation(
+  operation: string,
+  inputName?: string,
+  inputFields?: string[] | null,
+): Record<string, unknown> {
+  const boundName =
+    inputName ||
+    (inputFields?.[0] ?? (operation === "extract-sheet" || operation === "sheets" ? "field.npy" : "ct.npy"));
+  if (["demo", "doctor", "resources inspect"].includes(operation)) {
+    return {};
+  }
+  if (["run", "plan", "prepared build"].includes(operation)) {
+    return { ...SAMPLE_RECIPE, ct: boundName };
+  }
+  if (operation === "extract-sheet") {
+    return {
+      schema: "sprezzatura-extract-sheet-v1",
+      source: boundName,
+      level: 0,
+      extractor: "surface-nets",
+    };
+  }
+  if (operation === "sheets") {
+    return {
+      schema: "sprezzatura-sheets-v1",
+      field: boundName,
+      levels: [0],
+    };
+  }
+  if (operation.startsWith("scroll ")) {
+    return {
+      schema: "sprezzatura-scroll-v1",
+      frame: SAMPLE_RECIPE.frame,
+      sheet_step: SAMPLE_RECIPE.sheet_step,
+    };
+  }
+  if (operation === "fetch-zarr") {
+    return { schema: "sprezzatura-fetch-zarr-v1", online: false };
+  }
+  if (operation === "benchmark") {
+    return { schema: "sprezzatura-benchmark-v1" };
+  }
+  if (operation === "wfrows") {
+    return { schema: "sprezzatura-wfrows-v1", source: boundName };
+  }
+  return inputFields && inputFields.length > 0 ? { [inputFields[0]]: boundName } : {};
+}
+
+export function starterSourceForOperation(operation: string, inputName = "ct.npy"): string {
+  if (operation === "scroll run") {
+    return JSON.stringify({ volume: inputName }, null, 2);
+  }
+  return "";
+}
+
+export function buildSimpleModeRecipe(args: {
+  operation: string;
+  inputName?: string;
+  computeMode: ComputeMode;
+  cudaAvailable?: boolean;
+}): Record<string, unknown> {
+  const base = starterRecipeForOperation(args.operation, args.inputName);
+  if (args.operation !== "run") return base;
+  const useGpu = args.computeMode === "gpu" || (args.computeMode === "auto" && Boolean(args.cudaAvailable));
+  return {
+    ...base,
+    solver: useGpu ? { ...GPU_SAMPLE_RECIPE.solver } : { ...SAMPLE_RECIPE.solver },
+  };
+}
+
+export interface FormattedEngineEvent {
+  timestamp: string | null;
+  stage: string | null;
+  level: string | null;
+  message: string;
+}
+
+export function formatEngineEvent(item: EngineEvent): FormattedEngineEvent {
+  const timestamp = item.ts ?? (typeof item.elapsed_s === "number" ? `${item.elapsed_s.toFixed(1)}s` : null);
+  const stage = item.stage ?? item.component ?? null;
+  const level = item.level ?? null;
+  const rawType = (item as { type?: unknown }).type;
+  const label = item.message || item.event || (typeof rawType === "string" ? rawType : "event");
+  const details: string[] = [label];
+  if (typeof item.done === "number" && typeof item.total === "number" && item.total > 0) {
+    details.push(`${item.done}/${item.total}`);
+  }
+  if (typeof item.residual === "number") {
+    details.push(`residual ${item.residual.toExponential(2)}`);
+  }
+  if (typeof item.exit_code === "number") {
+    details.push(`exit ${item.exit_code}`);
+  }
+  return { timestamp, stage, level, message: details.join(" · ") };
+}
 
 export interface EngineOperation {
   invocation: string;
@@ -153,13 +321,16 @@ export function needsCapabilitiesForOperation(
 export function initialFormStateForOperation(
   nextOp: string,
   operations: EngineOperation[],
-): { recipe: string; inputs: Array<{ name: string; id: string }> } {
+): { recipe: string; source: string; inputs: Array<{ name: string; id: string }> } {
   const fields = operations.find((op) => op.invocation === nextOp)?.input_fields;
   const emptyInputs =
     fields?.length === 0 || ["scroll plan", "demo", "doctor", "resources inspect", "benchmark"].includes(nextOp);
+  const defaultInputName = emptyInputs ? "" : autoBindInputFilename(undefined, nextOp, fields);
+  const starter = starterRecipeForOperation(nextOp, defaultInputName || undefined, fields);
   return {
-    recipe: ["demo", "doctor", "resources inspect"].includes(nextOp) ? "{}" : "",
-    inputs: emptyInputs ? [] : [{ name: fields ? "" : "ct.npy", id: "" }],
+    recipe: Object.keys(starter).length === 0 ? "{}" : JSON.stringify(starter, null, 2),
+    source: starterSourceForOperation(nextOp, defaultInputName || "ct.npy"),
+    inputs: emptyInputs ? [] : [{ name: defaultInputName, id: "" }],
   };
 }
 

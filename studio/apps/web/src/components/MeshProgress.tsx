@@ -1,4 +1,5 @@
 import type { MeshMonitor } from "../api/types";
+import { ProgressBar } from "./ui/progress";
 
 function span(seconds: number | null | undefined): string {
   if (seconds == null || !Number.isFinite(seconds)) return "Unavailable";
@@ -36,16 +37,13 @@ export function MeshProgress({ mesh, live }: { mesh: MeshMonitor; live: boolean 
             {percent == null ? "" : ` · ${percent}%`}
           </span>
         </div>
-        <div
-          role="progressbar"
+        <ProgressBar
           aria-label="Field blocks processed"
           aria-valuemin={0}
           aria-valuemax={total ?? undefined}
           aria-valuenow={completed ?? undefined}
-          className="h-2.5 overflow-hidden rounded-full bg-white/10"
-        >
-          <div className="h-full rounded-full bg-blue-400" style={{ width: `${percent ?? 0}%` }} />
-        </div>
+          value={percent ?? 0}
+        />
         <p className="mt-1 text-xs text-muted-foreground">
           A tile is a bounded block of the 3D field volume, not a sheet; every requested layer is extracted inside each
           block.

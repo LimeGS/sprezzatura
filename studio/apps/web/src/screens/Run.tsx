@@ -526,13 +526,13 @@ export function RunScreen({ runId }: { runId: string }) {
                     <Tabs.Trigger
                       key={value}
                       value={value}
-                      className="rounded-md px-3 py-1.5 text-sm text-stone-300 outline-none hover:bg-white/5 focus-visible:ring-2 focus-visible:ring-ring data-[state=active]:bg-stone-100 data-[state=active]:text-stone-950"
+                      className="rounded-md px-3 py-1.5 text-sm text-stone-300 hover:bg-white/5 data-[state=active]:bg-stone-100 data-[state=active]:text-stone-950"
                     >
                       {label}
                     </Tabs.Trigger>
                   ))}
                 </Tabs.List>
-                <Tabs.Content value="events" className="outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                <Tabs.Content value="events">
                   <Panel
                     title="Event stream"
                     actions={
@@ -583,10 +583,7 @@ export function RunScreen({ runId }: { runId: string }) {
                     )}
                   </Panel>
                 </Tabs.Content>
-                <Tabs.Content
-                  value="logs"
-                  className="flex-1 outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=active]:flex data-[state=active]:flex-col"
-                >
+                <Tabs.Content value="logs" className="flex-1 data-[state=active]:flex data-[state=active]:flex-col">
                   <div className="mb-3 flex flex-wrap items-center gap-2">
                     <div className="w-32 shrink-0">
                       <Select
@@ -608,14 +605,14 @@ export function RunScreen({ runId }: { runId: string }) {
                       <RefreshCw />
                       Refresh
                     </Button>
-                    <label className="flex min-w-36 flex-1 items-center gap-2 rounded-md border border-border bg-black/20 px-2.5 py-2 text-sm focus-within:ring-2 focus-within:ring-ring">
+                    <label className="flex min-w-36 flex-1 items-center gap-2 rounded-md border border-input bg-ink-900 px-2.5 py-2 text-sm">
                       <Search className="size-4 shrink-0 text-muted-foreground" />
                       <input
                         aria-label="Search output"
                         placeholder="Search output…"
                         value={searchOutput}
                         onChange={(e) => setSearchOutput(e.target.value)}
-                        className="min-w-0 w-full bg-transparent outline-none"
+                        className="min-w-0 w-full bg-transparent"
                       />
                     </label>
                     <Button size="sm" variant="subtle" onClick={() => setFollowing((value) => !value)}>
@@ -697,7 +694,7 @@ export function RunScreen({ runId }: { runId: string }) {
                     </span>
                   </div>
                 </Tabs.Content>
-                <Tabs.Content value="attempts" className="outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                <Tabs.Content value="attempts">
                   <Panel title="Attempts">
                     {detail.attempts.length ? (
                       <div className="space-y-2">
@@ -748,10 +745,7 @@ export function RunScreen({ runId }: { runId: string }) {
                     )}
                   </Panel>
                 </Tabs.Content>
-                <Tabs.Content
-                  value="configuration"
-                  className="outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
+                <Tabs.Content value="configuration">
                   <KeyValue
                     rows={[
                       [
@@ -780,7 +774,7 @@ export function RunScreen({ runId }: { runId: string }) {
                     </CollapsibleContent>
                   </Collapsible>
                 </Tabs.Content>
-                <Tabs.Content value="actions" className="outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                <Tabs.Content value="actions">
                   {detail.actions.length ? (
                     <ul className="space-y-2 text-xs">
                       {detail.actions.map((action) => (

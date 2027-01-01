@@ -5,6 +5,7 @@ import { api } from "../api/client";
 import type { Attempt, RunMonitoring } from "../api/types";
 import { Button, Empty, ErrorNotice, KeyValue, Loading, Panel, Select, formatBytes } from "../ui";
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "./ui/collapsible";
+import { ProgressBar } from "./ui/progress";
 import { FieldProgress, FieldSweepHistory } from "./FieldProgress";
 import { MeshProgress } from "./MeshProgress";
 import { ResumeActivity } from "./ResumeActivity";
@@ -180,7 +181,7 @@ export function RunMonitor({
                     aria-pressed={s.id === stage?.id}
                     aria-current={s.state === "running" ? "step" : undefined}
                     onClick={() => setStageChoice(s.id)}
-                    className="flex min-w-0 flex-1 items-center gap-3 rounded-md py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="flex min-w-0 flex-1 items-center gap-3 rounded-md py-1 text-left"
                   >
                     <span
                       className={`flex size-9 shrink-0 items-center justify-center rounded-full border text-sm font-medium ${s.state === "running" ? "border-blue-400 bg-blue-500 text-white" : s.state === "complete" ? "border-emerald-400/40 bg-emerald-400/10 text-emerald-200" : "border-stone-500 bg-stone-800/50 text-stone-300"}`}
@@ -280,8 +281,7 @@ export function RunMonitor({
                         {total.toLocaleString()}
                       </span>
                     </div>
-                    <div
-                      role="progressbar"
+                    <ProgressBar
                       aria-label={
                         preparation
                           ? "Confirmed preparation cycles"
@@ -294,13 +294,8 @@ export function RunMonitor({
                       aria-valuemin={0}
                       aria-valuemax={total}
                       aria-valuenow={progress}
-                      className="h-2.5 overflow-hidden rounded-full bg-white/10"
-                    >
-                      <div
-                        className="h-full rounded-full bg-blue-400"
-                        style={{ width: `${(100 * progress) / total}%` }}
-                      />
-                    </div>
+                      value={(100 * progress) / total}
+                    />
                     <p className="text-xs text-muted-foreground">
                       {preparation && stage.counters.preparation_cycles_min !== total ? "Up to " : ""}
                       {(total - progress).toLocaleString()} remaining

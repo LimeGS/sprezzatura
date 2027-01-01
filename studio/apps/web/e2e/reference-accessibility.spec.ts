@@ -122,3 +122,60 @@ test("drawer: short Expert viewport keeps Admin reachable", async ({ page }) => 
   await dialog.getByRole("link", { name: "Admin & library" }).scrollIntoViewIfNeeded();
   await expect(dialog.getByRole("link", { name: "Admin & library" })).toBeInViewport();
 });
+
+test("contrast: controls expose native focus outlines, high-contrast borders, and forced-colors outlines", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1586, height: 992 });
+  await installReferenceApi(page, "section");
+  await page.goto("/simple");
+  const select = page.getByLabel(/^CT/);
+  await select.selectOption("p:PHerc0175A:20250521115057");
+  await page.getByRole("radio", { name: "Specific section", exact: true }).click();
+
+  const zStart = page.getByLabel("Z start");
+  await zStart.focus();
+  await page.keyboard.press("Tab");
+  const zEnd = page.getByLabel("Z end");
+  await expect(zEnd).toBeFocused();
+
+  const focusStyle = await zEnd.evaluate((el) => {
+    const s = getComputedStyle(el);
+    return {
+      outlineStyle: s.outlineStyle,
+      outlineWidth: s.outlineWidth,
+      outlineColor: s.outlineColor,
+      outlineOffset: s.outlineOffset,
+    };
+  });
+  expect(focusStyle).toEqual({
+    outlineStyle: "solid",
+    outlineWidth: "2px",
+    outlineColor: "rgb(212, 212, 212)",
+    outlineOffset: "2px",
+  });
+
+  const selectStyle = await select.evaluate((el) => {
+    const s = getComputedStyle(el);
+    const icon = el.parentElement?.querySelector('[data-slot="native-select-icon"]');
+    const iconStyle = icon ? getComputedStyle(icon) : null;
+    return {
+      borderColor: s.borderTopColor,
+      iconOpacity: iconStyle?.opacity,
+      iconColor: iconStyle?.color,
+    };
+  });
+  expect(selectStyle).toEqual({
+    borderColor: "rgb(110, 115, 115)",
+    iconOpacity: "1",
+    iconColor: "rgb(163, 163, 163)",
+  });
+
+  await page.emulateMedia({ forcedColors: "active" });
+  const forcedFocus = await zEnd.evaluate((el) => {
+    const s = getComputedStyle(el);
+    return { outlineStyle: s.outlineStyle, outlineWidth: s.outlineWidth };
+  });
+  expect(forcedFocus.outlineStyle).toBe("solid");
+  expect(forcedFocus.outlineWidth).toBe("2px");
+});

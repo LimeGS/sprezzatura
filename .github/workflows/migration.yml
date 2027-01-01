@@ -234,6 +234,13 @@ jobs:
         run: |
           npx --no-install playwright install chromium
           npm run test:e2e -- e2e/http-idempotency.spec.ts e2e/native-prepared.spec.ts e2e/mesh-flattener.spec.ts e2e/session-auth.spec.ts e2e/module-inputs.spec.ts
+      - name: Build and smoke-test the non-root Studio web container image
+        working-directory: studio
+        run: |
+          docker build -t sprezzatura-studio-web-test -f deploy/Dockerfile.web .
+          test "$(docker run --rm --entrypoint id sprezzatura-studio-web-test -u)" -ne 0
+          docker run --rm --entrypoint test sprezzatura-studio-web-test -s /usr/share/nginx/html/index.html
+          docker run --rm --add-host api:127.0.0.1 --entrypoint nginx sprezzatura-studio-web-test -t
 
   native-arm64:
     if: >-

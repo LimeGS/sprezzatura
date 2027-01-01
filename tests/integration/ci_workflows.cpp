@@ -135,7 +135,7 @@ void job(const std::string& name, const Json& config) {
             "make verify-pilot PYTHON=python BINARY=\"$RUNNER_TEMP/fast/sprezzatura-native\"",
             "\nctest --test-dir \"$RUNNER_TEMP/fast\" --parallel 4 --output-on-failure --no-tests=error\n"});
         excludes(commands, {"WF_SANITIZE", "WF_TSAN", "clang-tidy", "pytest"});
-    } else if (name == "pilot" || name == "native-sanitizers" || name == "installed-science") {
+    } else if (name == "pilot" || name == "native-sanitizers" || name == "installed-science" || name == "studio-web") {
         includes(predicate, {"github.event_name == 'schedule'", "inputs.target == 'linux'"});
         if (name == "pilot") {
             includes(commands, {"bash tools/ci/run_coverage.sh", "--min-line-coverage 10",
@@ -143,6 +143,9 @@ void job(const std::string& name, const Json& config) {
         } else if (name == "native-sanitizers") {
             includes(commands, {"-DWF_FUZZ=ON"});
             sanitizers(list);
+        } else if (name == "studio-web") {
+            includes(commands, {"docker build", "-f deploy/Dockerfile.web", "--add-host api:127.0.0.1",
+                                "/usr/share/nginx/html/index.html", "nginx"});
         } else {
             includes(commands, {"-DCMAKE_BUILD_TYPE=Release", "-DWF_WORKFLOW=ON", "-DWF_CT=ON",
                 "-DWF_WERROR=ON", "-DWF_FUZZ=ON", "uv sync --frozen", "npm run build", "tools/ci/native_studio.sh",

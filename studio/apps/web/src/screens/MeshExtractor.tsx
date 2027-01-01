@@ -31,6 +31,8 @@ import {
   type NativeFlatteningMode,
 } from "./meshExtractorHelpers";
 
+const W_PAGE_SIZE = 200;
+
 export function MeshExtractorScreen() {
   const { project, role } = useProject();
   const canOperate = role === "operator" || role === "admin";
@@ -42,6 +44,7 @@ export function MeshExtractorScreen() {
   const [wEnd, setWEnd] = useState("0");
   const [wStep, setWStep] = useState("1");
   const [wSearch, setWSearch] = useState("");
+  const [wVisibleLimit, setWVisibleLimit] = useState(W_PAGE_SIZE);
   const [showCustom, setShowCustom] = useState(true);
   const [extractor, setExtractor] = useState<NativeExtractorMode>("surface-nets");
   const [chain, setChain] = useState(false);
@@ -92,6 +95,7 @@ export function MeshExtractorScreen() {
     setWEnd("0");
     setWStep("1");
     setWSearch("");
+    setWVisibleLimit(W_PAGE_SIZE);
     setOmittedW(new Set());
     setWTouched(false);
     setFrame("");
@@ -207,6 +211,7 @@ export function MeshExtractorScreen() {
     if (!detectedW || detectedW.hi < detectedW.lo) return;
     appliedRange.current = detectedKey;
     setWTouched(true);
+    setWVisibleLimit(W_PAGE_SIZE);
     const span = detectedW.hi - detectedW.lo + 1;
     const stride = span > 200 ? 5 : 1;
     setWStart(String(detectedW.lo));
@@ -216,7 +221,9 @@ export function MeshExtractorScreen() {
       { length: Math.floor((detectedW.hi - detectedW.lo) / stride) + 1 },
       (_, index) => detectedW.lo + index * stride,
     );
-    const picks = new Set(all.length <= 128 ? all : spread(all));
+    const singleLevelDefault = !chain || !ctRevisionId || sheetLock || source?.kind === "zarr";
+    const midpoint = all[Math.floor((all.length - 1) / 2)];
+    const picks = new Set(singleLevelDefault ? [midpoint] : all.length <= 128 ? all : spread(all));
     setOmittedW(new Set(all.filter((value) => !picks.has(value))));
   };
 
@@ -228,6 +235,7 @@ export function MeshExtractorScreen() {
   const selectSource = (id: string) => {
     setError(null);
     setSourceId(id);
+    appliedRange.current = "";
     const chosen = catalog.data?.find((item) => item.id === id);
     if (chosen?.kind === "zarr") setFlattening("fibre-slim");
     setFrame("");
@@ -235,6 +243,7 @@ export function MeshExtractorScreen() {
     setOrigin("0,0,0");
     setSpacing("");
     setSheetStep("1");
+    setWVisibleLimit(W_PAGE_SIZE);
     setOmittedW(new Set());
     setWTouched(false);
   };
@@ -252,6 +261,7 @@ export function MeshExtractorScreen() {
     setWStart(String(detectedW.lo));
     setWEnd(String(detectedW.hi));
     setWStep(String(step));
+    setWVisibleLimit(W_PAGE_SIZE);
     setOmittedW(new Set());
   };
 
@@ -404,6 +414,10 @@ export function MeshExtractorScreen() {
       `${item.name} ${item.id} ${item.kind} ${item.reason ?? ""}`.toLowerCase().includes(search.toLowerCase()),
   );
   const wFiltered = windingCandidates.filter((value) => !wSearch.trim() || String(value).includes(wSearch.trim()));
+  const wVisible = wFiltered.slice(0, wVisibleLimit);
+  const wHidden = wFiltered.slice(wVisibleLimit);
+  const hiddenSelectedCount = wHidden.filter((value) => !omittedW.has(value)).length;
+  const nextWBatch = Math.min(W_PAGE_SIZE, wHidden.length);
   const cudssOk = Boolean(capabilities.data?.engine?.cudss_authorized);
   const surfCudaOk = Boolean(
     capabilities.data?.engine?.surface_cuda_authorized && capabilities.data?.engine?.surface_cuda_probe_matches,
@@ -663,20 +677,23 @@ export function MeshExtractorScreen() {
                   </div>
                   <details open={showCustom} onToggle={(e) => setShowCustom(e.currentTarget.open)}>
                     <summary className="cursor-pointer text-xs text-muted-foreground">
-                      {windings.length} W levels selected
+                      {windings.length} W {windings.length === 1 ? "level" : "levels"} selected
                     </summary>
                     <div className="mt-2 space-y-2">
                       <Field label="Search W">
                         <Input
                           aria-label="Search W levels"
                           value={wSearch}
-                          onChange={(e) => setWSearch(e.target.value)}
+                          onChange={(e) => {
+                            setWSearch(e.target.value);
+                            setWVisibleLimit(W_PAGE_SIZE);
+                          }}
                           placeholder="Filter W"
                         />
                       </Field>
                       <div className="max-h-40 overflow-auto rounded border border-border p-2">
                         <ul className="flex flex-wrap gap-2" aria-label="Winding levels">
-                          {wFiltered.slice(0, 200).map((value) => {
+                          {wVisible.map((value) => {
                             const checked = !omittedW.has(value);
                             return (
                               <li key={value}>
@@ -701,6 +718,44 @@ export function MeshExtractorScreen() {
                           })}
                         </ul>
                       </div>
+                      {wHidden.length > 0 ? (
+                        <div
+                          role="status"
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-background/60 px-2.5 py-1.5 text-xs text-muted-foreground"
+                        >
+                          <span>
+                            Showing {wVisible.length} of {wFiltered.length} matching W levels ·{" "}
+                            {hiddenSelectedCount > 0
+                              ? `${hiddenSelectedCount} hidden ${hiddenSelectedCount === 1 ? "level remains" : "levels remain"} selected`
+                              : "0 hidden levels selected"}
+                          </span>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <Button
+                              size="sm"
+                              variant="subtle"
+                              onClick={() => setWVisibleLimit((prev) => prev + W_PAGE_SIZE)}
+                            >
+                              Show {nextWBatch} more
+                            </Button>
+                            {hiddenSelectedCount > 0 ? (
+                              <Button
+                                size="sm"
+                                variant="subtle"
+                                onClick={() => {
+                                  setWTouched(true);
+                                  setOmittedW((prev) => {
+                                    const next = new Set(prev);
+                                    for (const value of wHidden) next.add(value);
+                                    return next;
+                                  });
+                                }}
+                              >
+                                Deselect hidden
+                              </Button>
+                            ) : null}
+                          </div>
+                        </div>
+                      ) : null}
                     </div>
                   </details>
                 </div>
@@ -775,6 +830,12 @@ export function MeshExtractorScreen() {
                   </span>
                 </span>
               </label>
+              {levels.length > 1 && (!chain || !ctRevisionId) && !sheetLock && source?.kind !== "zarr" ? (
+                <p className="rounded-md border border-amber-500/20 bg-amber-500/5 px-3 py-2 text-xs leading-relaxed text-amber-300/90">
+                  Multi-level extraction requires enabling flattening and selecting a CT volume, or selecting a single W
+                  level.
+                </p>
+              ) : null}
               {chain || sheetLock || source?.kind === "zarr" ? (
                 <div className="grid gap-3 sm:grid-cols-2">
                   <Field label="Flattening algorithm">

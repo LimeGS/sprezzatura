@@ -53,10 +53,25 @@ export function ExplorerScreen() {
   const [plane, setPlane] = useState<Plane>("xy");
   const [level, setLevel] = useState("0");
   const [index, setIndex] = useState(0);
+  const [debouncedIndex, setDebouncedIndex] = useState(0);
   const [windowValues, setWindowValues] = useState<WindowValues>({ row0: 0, row1: 256, col0: 0, col1: 256 });
   const [vmin, setVmin] = useState("");
   const [vmax, setVmax] = useState("");
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
+
+  const resetIndex = () => {
+    setIndex(0);
+    setDebouncedIndex(0);
+  };
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedIndex(index);
+    }, 120);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [index]);
 
   const revisionResource = useQuery({
     queryKey: ["resource", project.id, resourceId],
@@ -73,15 +88,17 @@ export function ExplorerScreen() {
 
   const metadata = useQuery({
     queryKey: ["array-info", project.id, source, level],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       isArtifact
         ? api<ArrayInfo>("artifact_array_v1_projects__project_id__artifacts__artifact_id__array_get", {
             path: { project_id: project.id, artifact_id: id },
             query: { level },
+            signal,
           })
         : api<ArrayInfo>("revision_array_v1_projects__project_id__revisions__revision_id__array_get", {
             path: { project_id: project.id, revision_id: id },
             query: { level },
+            signal,
           }),
     enabled: isArtifact || isRevision,
     retry: false,
@@ -91,7 +108,7 @@ export function ExplorerScreen() {
   useEffect(() => {
     if (!metadata.data) return;
     setWindowValues(initialWindow(metadata.data.shape_zyx, plane));
-    setIndex(0);
+    resetIndex();
   }, [metadata.data?.shape_zyx.join(","), metadata.data?.level]);
 
   useEffect(() => {
@@ -109,7 +126,8 @@ export function ExplorerScreen() {
     windowValues.col1 > windowValues.col0 &&
     windowValues.row1 <= (shape[axes.row] ?? 0) &&
     windowValues.col1 <= (shape[axes.col] ?? 0) &&
-    index < planeCount;
+    index < planeCount &&
+    debouncedIndex < planeCount;
 
   const tile = useQuery({
     queryKey: [
@@ -118,7 +136,7 @@ export function ExplorerScreen() {
       source,
       level,
       plane,
-      index,
+      debouncedIndex,
       windowValues.row0,
       windowValues.row1,
       windowValues.col0,
@@ -126,11 +144,11 @@ export function ExplorerScreen() {
       vmin,
       vmax,
     ],
-    queryFn: () => {
+    queryFn: ({ signal }) => {
       const query = {
         level,
         plane,
-        index,
+        index: debouncedIndex,
         y0: windowValues.row0,
         y1: windowValues.row1,
         x0: windowValues.col0,
@@ -142,10 +160,12 @@ export function ExplorerScreen() {
         ? apiBlob("artifact_tile_v1_projects__project_id__artifacts__artifact_id__tiles_get", {
             path: { project_id: project.id, artifact_id: id },
             query,
+            signal,
           })
         : apiBlob("revision_tile_v1_projects__project_id__revisions__revision_id__tiles_get", {
             path: { project_id: project.id, revision_id: id },
             query,
+            signal,
           });
     },
     enabled: (isArtifact || isRevision) && Boolean(metadata.data) && is3d && validWindow,
@@ -153,12 +173,20 @@ export function ExplorerScreen() {
     staleTime: 20_000,
   });
 
+  const previewValid = (isArtifact || isRevision) && Boolean(metadata.data) && is3d && validWindow && !tile.error;
+
   useEffect(() => {
-    if (!tile.data) return;
+    if (!previewValid || !tile.data) {
+      setObjectUrl(null);
+      return;
+    }
     const url = URL.createObjectURL(tile.data);
     setObjectUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [tile.data]);
+    return () => {
+      URL.revokeObjectURL(url);
+      setObjectUrl((current) => (current === url ? null : current));
+    };
+  }, [tile.data, previewValid, source, level, plane, validWindow, tile.error]);
 
   const artifactOptions = useMemo(() => artifacts.data?.artifacts ?? [], [artifacts.data]);
   const revisionOptions = useMemo(
@@ -194,6 +222,7 @@ export function ExplorerScreen() {
                     setResourceId("");
                     setVmin("");
                     setVmax("");
+                    resetIndex();
                   }}
                 >
                   <option value="">select an artifact…</option>
@@ -216,6 +245,7 @@ export function ExplorerScreen() {
                     setSource("");
                     setVmin("");
                     setVmax("");
+                    resetIndex();
                   }}
                 >
                   <option value="">select a resource…</option>
@@ -235,7 +265,10 @@ export function ExplorerScreen() {
                   <Field label="Revision">
                     <Select
                       value={isRevision ? id : ""}
-                      onChange={(event) => setSource(event.target.value ? `revision:${event.target.value}` : "")}
+                      onChange={(event) => {
+                        setSource(event.target.value ? `revision:${event.target.value}` : "");
+                        resetIndex();
+                      }}
                     >
                       <option value="">select a revision…</option>
                       {revisionOptions.map((revision) => (
@@ -279,7 +312,7 @@ export function ExplorerScreen() {
                     value={level}
                     onChange={(event) => {
                       setLevel(event.target.value);
-                      setIndex(0);
+                      resetIndex();
                     }}
                   >
                     {(metadata.data.levels.length ? metadata.data.levels : ["0"]).map((item) => (
@@ -301,7 +334,7 @@ export function ExplorerScreen() {
                         onClick={() => {
                           setPlane(item);
                           setWindowValues(initialWindow(metadata.data!.shape_zyx, item));
-                          setIndex(0);
+                          resetIndex();
                         }}
                       >
                         {item.toUpperCase()}

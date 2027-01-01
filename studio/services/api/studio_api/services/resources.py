@@ -14,6 +14,7 @@ import os
 import shutil
 import stat
 import tempfile
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -54,6 +55,8 @@ from .paths import managed_data_root, upload_root
 
 HASH_FULL_LIMIT = 512 << 20
 MAX_BUNDLE_MEMBERS = 10_000
+TERMINAL_IMPORT_STATES = frozenset({"COMPLETED", "FAILED"})
+_UNSET = object()
 
 
 def _utcnow() -> datetime:
@@ -1072,7 +1075,13 @@ def component_kind(kind: str, inspection: dict) -> str:
 
 
 def resource_source(
-    session: Session, resource: Resource, revision: ResourceRevision | None, *, include_paths: bool, locations=None
+    session: Session,
+    resource: Resource,
+    revision: ResourceRevision | None,
+    *,
+    include_paths: bool,
+    locations=None,
+    lasagna_source_path: str | None | object = _UNSET,
 ) -> dict:
     if revision is None:
         return {"kind": "unknown", "uri": None}
@@ -1117,16 +1126,19 @@ def resource_source(
         location = next(iter(remote or local), None)
         uri = location.path if location else None
         if inspection.get("local_lasagna_binding"):
-            job = session.scalar(
-                select(ImportJob)
-                .where(
-                    ImportJob.resource_id == resource.id,
-                    ImportJob.source_kind == "register",
-                    ImportJob.state == "COMPLETED",
+            if lasagna_source_path is _UNSET:
+                job = session.scalar(
+                    select(ImportJob)
+                    .where(
+                        ImportJob.resource_id == resource.id,
+                        ImportJob.source_kind == "register",
+                        ImportJob.state == "COMPLETED",
+                    )
+                    .order_by(ImportJob.created_at.desc())
                 )
-                .order_by(ImportJob.created_at.desc())
-            )
-            uri = job.source_path if job else uri
+                uri = job.source_path if job else uri
+            elif lasagna_source_path is not None:
+                uri = lasagna_source_path
     if uri and kind in {"remote", "mixed"}:
         uri = _sanitize_remote_url(uri)
     return {"kind": kind, "uri": uri}
@@ -1146,12 +1158,13 @@ def _sanitize_remote_url(uri: str | None) -> str | None:
         return None
 
 
-def resource_page(session: Session, rows, *, include_paths: bool):
+def resource_page(session: Session, rows: Sequence[Resource], *, include_paths: bool) -> list[dict]:
     if not rows:
         return []
+    resource_ids = list(dict.fromkeys(row.id for row in rows))
     latest = (
         select(ResourceRevision.resource_id, func.max(ResourceRevision.revision_no).label("number"))
-        .where(ResourceRevision.resource_id.in_([row.id for row in rows]))
+        .where(ResourceRevision.resource_id.in_(resource_ids))
         .group_by(ResourceRevision.resource_id)
         .subquery()
     )
@@ -1166,10 +1179,32 @@ def resource_page(session: Session, rows, *, include_paths: bool):
         )
     }
     locations = {item.id: [] for item in revisions.values()}
-    for location in session.scalars(
-        select(ResourceLocation).where(ResourceLocation.revision_id.in_(list(locations))).order_by(ResourceLocation.id)
-    ):
-        locations[location.revision_id].append(location)
+    if locations:
+        for location in session.scalars(
+            select(ResourceLocation)
+            .where(ResourceLocation.revision_id.in_(list(locations)))
+            .order_by(ResourceLocation.id)
+        ):
+            locations[location.revision_id].append(location)
+    lasagna_source_paths: dict[str, str] = {}
+    if include_paths:
+        lasagna_resource_ids = [
+            resource_id
+            for resource_id, rev in revisions.items()
+            if ((rev.scientific_meta or {}).get("inspection") or {}).get("local_lasagna_binding")
+        ]
+        if lasagna_resource_ids:
+            for resource_id, source_path in session.execute(
+                select(ImportJob.resource_id, ImportJob.source_path)
+                .where(
+                    ImportJob.resource_id.in_(lasagna_resource_ids),
+                    ImportJob.source_kind == "register",
+                    ImportJob.state == "COMPLETED",
+                )
+                .order_by(ImportJob.resource_id, ImportJob.created_at.desc(), ImportJob.id.desc())
+            ):
+                if resource_id not in lasagna_source_paths:
+                    lasagna_source_paths[resource_id] = source_path
     return [
         _resource_dict(
             session,
@@ -1177,6 +1212,7 @@ def resource_page(session: Session, rows, *, include_paths: bool):
             revisions.get(row.id),
             include_paths,
             locations[revisions[row.id].id] if row.id in revisions else [],
+            lasagna_source_path=lasagna_source_paths.get(row.id),
         )
         for row in rows
     ]
@@ -1191,7 +1227,7 @@ def resource_dict(session: Session, resource: Resource, *, include_paths: bool =
     return _resource_dict(session, resource, latest, include_paths)
 
 
-def _resource_dict(session, resource, latest, include_paths, locations=None):
+def _resource_dict(session, resource, latest, include_paths, locations=None, *, lasagna_source_path=_UNSET):
     return {
         "id": resource.id,
         "project_id": resource.project_id,
@@ -1208,7 +1244,14 @@ def _resource_dict(session, resource, latest, include_paths, locations=None):
         "latest_revision_id": latest.id if latest else None,
         "latest_revision_no": latest.revision_no if latest else None,
         "verification_scope": (latest.scientific_meta or {}).get("verification_scope") if latest else None,
-        "source": resource_source(session, resource, latest, include_paths=include_paths, locations=locations),
+        "source": resource_source(
+            session,
+            resource,
+            latest,
+            include_paths=include_paths,
+            locations=locations,
+            lasagna_source_path=lasagna_source_path,
+        ),
     }
 
 
@@ -1278,10 +1321,13 @@ def revision_dict(session: Session, revision: ResourceRevision) -> dict:
     }
 
 
-def import_job_dict(session: Session, job: ImportJob, *, include_paths: bool = False) -> dict:
-    from .job_progress import read_progress
-
-    resource = session.get(Resource, job.resource_id) if job.resource_id else None
+def _import_job_dict(
+    job: ImportJob,
+    *,
+    resource_payload: dict | None,
+    progress: dict | None,
+    include_paths: bool,
+) -> dict:
     request = job.request or {}
     raw_url = request.get("source_url")
     if raw_url:
@@ -1300,13 +1346,50 @@ def import_job_dict(session: Session, job: ImportJob, *, include_paths: bool = F
         "source": source,
         "resource_id": job.resource_id,
         "producer_run_id": request.get("producer_run_id"),
-        "progress": read_progress(job.project_id, "imports", job.id),
-        "resource": resource_dict(session, resource, include_paths=include_paths) if resource else None,
+        "progress": progress,
+        "resource": resource_payload,
         "error": job.error,
         "created_by": job.created_by,
         "created_at": job.created_at.isoformat(),
         "updated_at": job.updated_at.isoformat(),
     }
+
+
+def import_job_page(session: Session, jobs: Sequence[ImportJob], *, include_paths: bool = False) -> list[dict]:
+    if not jobs:
+        return []
+    from .job_progress import read_progress
+
+    resource_ids = list(dict.fromkeys(job.resource_id for job in jobs if job.resource_id))
+    serialized_resources: dict[str, dict] = {}
+    if resource_ids:
+        resources = list(session.scalars(select(Resource).where(Resource.id.in_(resource_ids))))
+        serialized_resources = {
+            item["id"]: item for item in resource_page(session, resources, include_paths=include_paths)
+        }
+    return [
+        _import_job_dict(
+            job,
+            resource_payload=serialized_resources.get(job.resource_id) if job.resource_id else None,
+            progress=(
+                None if job.state in TERMINAL_IMPORT_STATES else read_progress(job.project_id, "imports", job.id)
+            ),
+            include_paths=include_paths,
+        )
+        for job in jobs
+    ]
+
+
+def import_job_dict(session: Session, job: ImportJob, *, include_paths: bool = False) -> dict:
+    from .job_progress import read_progress
+
+    resource = session.get(Resource, job.resource_id) if job.resource_id else None
+    return _import_job_dict(
+        job,
+        resource_payload=resource_dict(session, resource, include_paths=include_paths) if resource else None,
+        progress=read_progress(job.project_id, "imports", job.id),
+        include_paths=include_paths,
+    )
 
 
 # ---------------------------------------------------------------- resolution
@@ -1506,13 +1589,19 @@ def _verify_revision(session: Session, revision: ResourceRevision, actor: str, c
 def lineage(session: Session, project_id: str, revision_id: str) -> dict:
     parents = list(session.scalars(select(LineageEdge).where(LineageEdge.child_revision_id == revision_id)))
     children = list(session.scalars(select(LineageEdge).where(LineageEdge.parent_revision_id == revision_id)))
+    candidate_ids = {rid for edge in (*parents, *children) for rid in (edge.parent_revision_id, edge.child_revision_id)}
     allowed_project_revision: set[str] = set()
-    for edge in [*parents, *children]:
-        for rid in (edge.parent_revision_id, edge.child_revision_id):
-            revision = session.get(ResourceRevision, rid)
-            resource = session.get(Resource, revision.resource_id) if revision else None
-            if resource is not None and resource.project_id == project_id:
-                allowed_project_revision.add(rid)
+    if candidate_ids:
+        allowed_project_revision = set(
+            session.scalars(
+                select(ResourceRevision.id)
+                .join(Resource, Resource.id == ResourceRevision.resource_id)
+                .where(
+                    ResourceRevision.id.in_(candidate_ids),
+                    Resource.project_id == project_id,
+                )
+            )
+        )
     return {
         "revision_id": revision_id,
         "parents": [

@@ -150,14 +150,6 @@ export function ResourcesScreen() {
   const abortControllerRef = useRef<AbortController | null>(null);
   const shaCacheRef = useRef<Map<string, string>>(new Map());
   const [message, setMessage] = useState<string | null>(null);
-  const lastUploadProgressAt = useRef(0);
-  const updateUploadProgress = (next: string) => {
-    const now = Date.now();
-    if (shouldAnnounceUploadProgress(next, now, lastUploadProgressAt.current)) {
-      lastUploadProgressAt.current = now;
-      setProgress(next);
-    }
-  };
   const [kindFilter, setKindFilter] = useState("");
   const [search, setSearch] = useState("");
   const [cursor, setCursor] = useState<string | null>(null);

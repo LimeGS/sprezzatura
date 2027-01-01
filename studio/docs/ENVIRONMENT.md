@@ -58,6 +58,7 @@ Defined in `studio/services/api/studio_api/settings.py`, `studio/services/api/st
 | `STUDIO_CORS_ORIGINS` | `str` | `http://127.0.0.1:5173,http://localhost:5173` | Comma-separated allowed CORS browser origins. |
 | `STUDIO_WORKER_TOKEN` | `str` | `dev-worker-token` | Bootstrap token for worker registration. Production requires at least 24 characters, no `dev-` prefix, and a value distinct from `STUDIO_PREVIEW_TOKEN`. |
 | `STUDIO_REQUIRE_HTTPS` | `bool` | `False` | Require HTTPS requests. Production requires `1` (`True`). |
+| `STUDIO_TRUSTED_PROXY_IPS` | `str` | `127.0.0.1,::1` | Comma-separated IP addresses or CIDRs whose `X-Forwarded-Proto` header is trusted for HTTPS checks. |
 | `STUDIO_RUN_HEARTBEAT_SECONDS` | `float` | `5.0` | Expected worker heartbeat interval in seconds. |
 | `STUDIO_RUN_STALE_SECONDS` | `float` | `60.0` | Silence cutoff in seconds before an active attempt becomes stale. |
 | `STUDIO_STOP_GRACE_SECONDS` | `float` | `120.0` | Cooperative stop grace window in seconds. |

@@ -76,6 +76,7 @@ API_FIELD_NOTES: dict[str, str] = {
     "STUDIO_CORS_ORIGINS": "Comma-separated allowed CORS browser origins.",
     "STUDIO_WORKER_TOKEN": "Bootstrap token for worker registration. Production requires at least 24 characters, no `dev-` prefix, and a value distinct from `STUDIO_PREVIEW_TOKEN`.",
     "STUDIO_REQUIRE_HTTPS": "Require HTTPS requests. Production requires `1` (`True`).",
+    "STUDIO_TRUSTED_PROXY_IPS": "Comma-separated IP addresses or CIDRs whose `X-Forwarded-Proto` header is trusted for HTTPS checks.",
     "STUDIO_RUN_HEARTBEAT_SECONDS": "Expected worker heartbeat interval in seconds.",
     "STUDIO_RUN_STALE_SECONDS": "Silence cutoff in seconds before an active attempt becomes stale.",
     "STUDIO_STOP_GRACE_SECONDS": "Cooperative stop grace window in seconds.",

@@ -36,19 +36,12 @@ import { LasagnaProgress } from "../components/LasagnaProgress";
 import { FibreProgress } from "../components/FibreProgress";
 import { FieldActivity } from "../components/FieldProgress";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "../components/ui/dropdown-menu";
-import {
   ArrowLeft,
   Eye,
   FileBox,
   Layers,
   TriangleAlert,
   RefreshCw,
-  ChevronDown,
   Download,
   ExternalLink,
   Circle,
@@ -109,7 +102,6 @@ export function RunScreen({ runId }: { runId: string }) {
   const client = useQueryClient();
   const [stream, setStream] = useState<Logs["stream"]>("both");
   const [attemptId, setAttemptId] = useState("");
-  const [logsOpen, setLogsOpen] = useState<boolean | null>(null);
   const [resultsOpen, setResultsOpen] = useState<boolean | null>(null);
   const [stageOperation, setStageOperation] = useState("");
   const [stageValues, setStageValues] = useState<Record<string, FormValue>>({});

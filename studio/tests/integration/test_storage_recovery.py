@@ -224,7 +224,7 @@ def test_failed_restore_does_not_block_next_job(client, headers, project_id, fir
 
 
 def test_retention_preview_constant_sql_queries_and_lifecycle_equivalence(client, headers, project_id):
-    from datetime import datetime, timedelta, timezone
+    from datetime import UTC, datetime, timedelta
 
     from sqlalchemy import event
     from studio_api.models import Pin, Project, Resource, ResourceRevision, Run
@@ -232,8 +232,8 @@ def test_retention_preview_constant_sql_queries_and_lifecycle_equivalence(client
     from studio_api.services.paths import cache_root, published_root, run_output_path
 
     storage_admin.invalidate_tree_bytes_cache()
-    old_ts = datetime.now(timezone.utc) - timedelta(days=30)
-    recent_ts = datetime.now(timezone.utc) - timedelta(days=1)
+    old_ts = datetime.now(UTC) - timedelta(days=30)
+    recent_ts = datetime.now(UTC) - timedelta(days=1)
 
     def seed_batch(session, target_pid, other_pid, *, expired_count: int, other_bundles: int, prefix: str):
         expired_ids = []
@@ -458,14 +458,14 @@ def test_retention_preview_include_cache_false_skips_cache_walk(client, headers,
 
 def test_project_usage_caches_terminal_and_published_but_bypasses_active_runs(client, headers, project_id, monkeypatch):
     import os
-    from datetime import datetime, timedelta, timezone
+    from datetime import UTC, datetime, timedelta
 
     from studio_api.models import Run
     from studio_api.services import storage_admin
     from studio_api.services.paths import published_root, run_output_path
 
     storage_admin.invalidate_tree_bytes_cache()
-    old_ts = datetime.now(timezone.utc) - timedelta(days=20)
+    old_ts = datetime.now(UTC) - timedelta(days=20)
     with SessionLocal() as session:
         active_run = Run(
             project_id=project_id,

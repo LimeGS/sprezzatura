@@ -17,7 +17,7 @@ import platform
 import shutil
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 SCHEMA = "winding-field-studio/cli-contract/v1"
@@ -200,7 +200,7 @@ def git_state(root: Path) -> dict:
                 separators=(",", ":"),
             ).encode()
         ),
-        "captured_at": datetime.now(timezone.utc).isoformat(),
+        "captured_at": datetime.now(UTC).isoformat(),
     }
 
 
@@ -648,7 +648,7 @@ def runtime_capabilities(root: Path, image: str) -> dict:
     disk = shutil.disk_usage(root)
     return {
         "schema": "winding-field-studio/runtime-capabilities/v1",
-        "captured_at": datetime.now(timezone.utc).isoformat(),
+        "captured_at": datetime.now(UTC).isoformat(),
         "host": {
             "platform": platform.platform(),
             "machine": platform.machine(),
@@ -775,7 +775,7 @@ def freeze(root: Path, output: Path, image: str = "") -> dict:
     pinned_core = json.loads((root / "provenance" / "core.json").read_text()).get("revision")
     snapshot = {
         "schema": SCHEMA,
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": datetime.now(UTC).isoformat(),
         "cli": {
             "root": str(root),
             "image": image,

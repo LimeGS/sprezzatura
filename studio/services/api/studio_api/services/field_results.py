@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from datetime import timezone
+from datetime import UTC
 
 from .field_progress import integer, number
 
@@ -18,8 +18,8 @@ def project_result(reader, *, attempt, config, checkpoint, status, verification,
         or (attempt.supervisor or {}).get("stop_requested")
     ):
         return None
-    created = attempt.created_at.replace(tzinfo=timezone.utc).timestamp()
-    ended = attempt.ended_at.replace(tzinfo=timezone.utc).timestamp()
+    created = attempt.created_at.replace(tzinfo=UTC).timestamp()
+    ended = attempt.ended_at.replace(tzinfo=UTC).timestamp()
     measured = reader.modified.get("GLOBAL_RESIDUAL.json", 0)
     if not created <= measured <= ended or verification.get("checkpoint_sha256") != reader.sha256.get(
         "field/CHECKPOINT.json"

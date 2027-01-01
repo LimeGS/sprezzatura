@@ -8,7 +8,7 @@ import json
 import math
 import re
 import struct
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlalchemy import select, update
@@ -71,11 +71,11 @@ RESUME_SET = re.compile(r"^\s*[A-Za-z_][A-Za-z0-9_-]*\s*=")
 
 
 def _utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def resume_operation(operation_id: str, until: str | None = None) -> str | None:

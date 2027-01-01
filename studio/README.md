@@ -79,7 +79,7 @@ and `resume_parameters` are empty objects. Clients must use the values returned 
 deployment to enable controls. The shared history schema preserves the types of older records;
 it does not grant permission to invoke an action.
 
-Discover supported operations at `GET /v1/operations`. In native mode the service exposes these tools at `/mcp`.
+Discover supported operations at `GET /v1/operations`. In native mode `/mcp` exposes all non-archived, non-worker API routes (90 `/v1` operations plus `/healthz` and `/readyz`) and the `studio://public-scans` resource, including these native engine tools:
 
 | Tool | Use |
 | --- | --- |
@@ -88,6 +88,8 @@ Discover supported operations at `GET /v1/operations`. In native mode the servic
 | `get_engine_run` | Read state, digests and the verified result. |
 | `list_engine_attempts` | List the attempts for a run. |
 | `engine_attempt_events` | Read public progress for one attempt. Follow `next_cursor` for more events. |
+| `engine_attempt_logs` | Read filtered structured logs for one attempt, excluding private host paths. |
+| `engine_attempt_report` | Summarize an attempt's event log into stage progression, severities, warnings and errors. |
 | `continue_engine_run` | Resume a checkpoint, verify a workflow or request a stop. Use `chunk` for streamed verification when supported. For `action="stop"`, supply the active `expected_attempt_id`. |
 | `list_engine_products` | List the products available for download. |
 | `download_engine_product` | Read a named product. MCP defaults to a 1 MiB range and returns base64 bytes. |

@@ -119,7 +119,7 @@ run artifact or a managed revision; a registered non-managed input returns
 
 ## API
 
-All product routes are versioned under `/v1` (94 operations; MCP exposes the 89 that are not worker-only):
+All product routes are versioned under `/v1` (103 operations: 5 worker-only and 98 non-worker in full mode, or 90 in native-only mode; `/mcp` exposes all non-worker `/v1` operations plus `/healthz` and `/readyz`, for 100 tools in full mode or 92 in native-only mode):
 
 - projects, capabilities, operations, recipes, memberships
 - imports, resumable uploads, resources, revisions, lineage, verification

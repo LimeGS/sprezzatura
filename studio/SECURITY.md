@@ -8,13 +8,14 @@ the privileges and filesystem access it needs.
 - Quick-start installations are single-user, loopback-only development setups.
   Development identity headers are not an authentication boundary for remote access.
 - Remote/multi-user use requires OIDC, HTTPS, reviewed proxy configuration and
-  qualified runtimes. See the [runbook](docs/RUNBOOK.md#production-deployment).
+  qualified runtimes. See the [runbook](../docs/guides/studio/runbook.md#production-deployment).
 - Keep `.env`, `.studio-runtime.sh`, worker tokens and database credentials private.
   Do not put tokens in repository URLs or paste them into logs/issues.
 - Do not mount the Docker socket, weaken executable allowlists, bypass runtime
   admission or disable CUDA driver checks to make an installation appear ready.
-- Review downloaded installer scripts before execution. The native installer calls
-  the official CLI installer, which may use sudo for system dependencies.
+- Review downloaded installer scripts before execution. `tools/install.sh` builds
+  the native C++ engine via CMake from the parent checkout without invoking a
+  separate CLI installer or `sudo`.
 
 ## Reporting a vulnerability
 

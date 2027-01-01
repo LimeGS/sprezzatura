@@ -2,6 +2,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useId,
   useState,
   useSyncExternalStore,
   type ButtonHTMLAttributes,
@@ -140,42 +141,106 @@ export function Button({
   );
 }
 
+interface FieldContextValue {
+  controlId: string;
+  hintId?: string;
+  errorId?: string;
+  invalid: boolean;
+}
+
+const FieldContext = createContext<FieldContextValue | null>(null);
+
+export interface FieldControlBindingProps {
+  id?: string;
+  "aria-describedby"?: string;
+  "aria-invalid"?: boolean | "true" | "false" | "grammar" | "spelling";
+}
+
+export function useFieldControl<T extends FieldControlBindingProps>(props: T = {} as T): FieldControlBindingProps {
+  const field = useContext(FieldContext);
+  if (!field) {
+    return {
+      id: props.id,
+      "aria-describedby": props["aria-describedby"],
+      "aria-invalid": props["aria-invalid"],
+    };
+  }
+  const id = props.id ?? field.controlId;
+  const tokens = [
+    ...(props["aria-describedby"] ? props["aria-describedby"].trim().split(/\s+/) : []),
+    field.hintId,
+    field.errorId,
+  ].filter((token): token is string => Boolean(token));
+  const uniqueTokens = [...new Set(tokens)];
+  const ariaDescribedBy = uniqueTokens.length > 0 ? uniqueTokens.join(" ") : undefined;
+  const ariaInvalid = props["aria-invalid"] !== undefined ? props["aria-invalid"] : field.invalid ? true : undefined;
+
+  return {
+    id,
+    "aria-describedby": ariaDescribedBy,
+    "aria-invalid": ariaInvalid,
+  };
+}
+
 export function Input({ className = "", ...props }: InputHTMLAttributes<HTMLInputElement>) {
-  return <ShadcnInput {...props} className={`h-10 bg-black/20 dark:bg-black/20 ${className}`} />;
+  const fieldProps = useFieldControl(props);
+  return <ShadcnInput {...props} {...fieldProps} className={`h-10 bg-black/20 dark:bg-black/20 ${className}`} />;
 }
 
 export function Select({ className = "", children, ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
+  const fieldProps = useFieldControl(props);
   return (
-    <NativeSelect {...props} className={`h-10 bg-black/20 dark:bg-black/20 ${className}`}>
+    <NativeSelect {...props} {...fieldProps} className={`h-10 bg-black/20 dark:bg-black/20 ${className}`}>
       {children}
     </NativeSelect>
   );
 }
 
 export function Textarea({ className = "", ...props }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
-  return <ShadcnTextarea {...props} className={`bg-black/20 font-mono text-xs ${className}`} />;
+  const fieldProps = useFieldControl(props);
+  return <ShadcnTextarea {...props} {...fieldProps} className={`bg-black/20 font-mono text-xs ${className}`} />;
 }
 
 export function Field({
   label,
   hint,
   error,
+  htmlFor,
   children,
 }: {
   label: string;
   hint?: string;
   error?: string;
+  htmlFor?: string;
   children: ReactNode;
 }) {
+  const generatedId = useId();
+  const controlId = htmlFor ?? generatedId;
+  const hintId = hint ? `${controlId}-hint` : undefined;
+  const errorId = error ? `${controlId}-error` : undefined;
+  const invalid = Boolean(error);
+
   return (
-    <label className="block space-y-1.5">
-      <span className="flex items-baseline justify-between gap-3">
-        <span className="text-sm font-medium text-stone-200">{label}</span>
-      </span>
-      {children}
-      {hint ? <span className="block text-xs leading-5 text-muted-foreground">{hint}</span> : null}
-      {error ? <span className="block text-xs text-rose-300">{error}</span> : null}
-    </label>
+    <FieldContext.Provider value={{ controlId, hintId, errorId, invalid }}>
+      <div className="block space-y-1.5">
+        <span className="flex items-baseline justify-between gap-3">
+          <label htmlFor={controlId} className="text-sm font-medium text-stone-200">
+            {label}
+          </label>
+        </span>
+        {children}
+        {hint ? (
+          <span id={hintId} className="block text-xs leading-5 text-muted-foreground">
+            {hint}
+          </span>
+        ) : null}
+        {error ? (
+          <span id={errorId} role="alert" className="block text-xs text-rose-300">
+            {error}
+          </span>
+        ) : null}
+      </div>
+    </FieldContext.Provider>
   );
 }
 

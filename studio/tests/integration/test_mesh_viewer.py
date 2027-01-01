@@ -4,6 +4,7 @@ import base64
 import json
 from pathlib import Path
 
+from sqlalchemy import select
 from studio_api.db import SessionLocal
 from studio_api.models import Attempt, Membership, Run
 from test_mcp import call
@@ -203,7 +204,7 @@ def test_ordinary_retry_uses_actual_attempt_output_not_stale_first_attempt(clien
     raw = b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n"
     (retry / "current.obj").write_bytes(raw)
     with SessionLocal() as session:
-        attempt = session.query(Attempt).filter_by(run_id=run_id).one()
+        attempt = session.scalars(select(Attempt).filter_by(run_id=run_id)).one()
         attempt.compiled = {**attempt.compiled, "output_path": str(retry)}
         session.get(Run, run_id).frozen_request = {"output": str(retry)}
         session.commit()
@@ -216,7 +217,7 @@ def test_ordinary_retry_uses_actual_attempt_output_not_stale_first_attempt(clien
 def test_retry_output_cannot_escape_its_run_workspace(client, headers, project_id, worker):
     run_id, root = output(client, headers, project_id, worker)
     with SessionLocal() as session:
-        attempt = session.query(Attempt).filter_by(run_id=run_id).one()
+        attempt = session.scalars(select(Attempt).filter_by(run_id=run_id)).one()
         attempt.compiled = {**attempt.compiled, "output_path": str(root.parent.parent / "other-run/cli-output")}
         session.commit()
     response = client.get(f"/v1/projects/{project_id}/runs/{run_id}/mesh-models", headers=headers)

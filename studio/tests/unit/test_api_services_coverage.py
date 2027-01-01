@@ -22,6 +22,7 @@ import httpx
 import numpy as np
 import pytest
 from PIL import Image
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from studio_adapters.base import CompiledCommand, Observation, Publication
 from studio_api import storage
@@ -924,7 +925,7 @@ def test_storage_admin_edge_cases(client, project_id, tmp_path, monkeypatch):
 
         # storage_roots_seed updates existing rows cleanly
         storage_admin.storage_roots_seed(session, settings())
-        assert session.query(StorageRoot).count() >= 6
+        assert session.scalar(select(func.count()).select_from(StorageRoot)) >= 6
 
 
 # ------------------------------------------------------------------ services/resources.py
@@ -1187,7 +1188,7 @@ def test_resources_import_processing_verification_and_lineage(client, project_id
         remote_res = resources_service.process_import_job(session, remote_job, remote_cfg, correlation_id="")
         session.flush()
         assert remote_res.status == "REMOTE_UNVERIFIED"
-        remote_rev = session.query(ResourceRevision).filter_by(resource_id=remote_res.id).one()
+        remote_rev = session.scalars(select(ResourceRevision).filter_by(resource_id=remote_res.id)).one()
 
         # Credentials & query stripped in resource_source
         src_info = resources_service.resource_source(session, remote_res, remote_rev, include_paths=True)
@@ -1241,7 +1242,7 @@ def test_resources_import_processing_verification_and_lineage(client, project_id
         bres = resources_service.process_import_job(session, bjob, cfg, correlation_id="")
         session.flush()
         assert bres.status == "QUARANTINED"
-        brev = session.query(ResourceRevision).filter_by(resource_id=bres.id).one()
+        brev = session.scalars(select(ResourceRevision).filter_by(resource_id=bres.id)).one()
         with pytest.raises(ApiError) as err:
             resources_service.resolve_revision_path(session, project_id, brev.id)
         assert err.value.code == "RESOURCE_NOT_AVAILABLE"
@@ -1272,11 +1273,11 @@ def test_resources_import_processing_verification_and_lineage(client, project_id
         )
         cres = resources_service.process_import_job(session, cjob, cfg, correlation_id="")
         session.flush()
-        crev = session.query(ResourceRevision).filter_by(resource_id=cres.id).one()
+        crev = session.scalars(select(ResourceRevision).filter_by(resource_id=cres.id)).one()
         assert resources_service.verify_revision(session, crev, "dev", "").status == "VERIFIED"
 
         # Mutate managed dir -> MISMATCH; remove managed dir -> MISSING
-        cloc = session.query(ResourceLocation).filter_by(revision_id=crev.id).one()
+        cloc = session.scalars(select(ResourceLocation).filter_by(revision_id=crev.id)).one()
         (Path(cloc.path) / "RUN.json").write_text('{"changed": true}')
         assert resources_service.verify_revision(session, crev, "dev", "").status == "MISMATCH"
         import shutil
@@ -1295,8 +1296,8 @@ def test_resources_import_processing_verification_and_lineage(client, project_id
         )
         cfres = resources_service.process_import_job(session, cfjob, cfg, correlation_id="")
         session.flush()
-        cfrev = session.query(ResourceRevision).filter_by(resource_id=cfres.id).one()
-        cfloc = session.query(ResourceLocation).filter_by(revision_id=cfrev.id).one()
+        cfrev = session.scalars(select(ResourceRevision).filter_by(resource_id=cfres.id)).one()
+        cfloc = session.scalars(select(ResourceLocation).filter_by(revision_id=cfrev.id)).one()
 
         monkeypatch.setattr(resources_service, "HASH_FULL_LIMIT", 1)
         assert resources_service.verify_revision(session, cfrev, "dev", "").status == "METADATA_ONLY"
@@ -2291,7 +2292,7 @@ def test_field_continue_prepared_assets_lasagna_coverage_admin_and_runs(client, 
         session.flush()
         from studio_api.models import ExperimentTrial
 
-        trial = session.query(ExperimentTrial).filter_by(experiment_id=exp.id).one()
+        trial = session.scalars(select(ExperimentTrial).filter_by(experiment_id=exp.id)).one()
         with pytest.raises(ApiError) as err:
             experiments_service.add_evaluation(
                 session, project_id=project_id, actor="dev", trial_id=trial.id, method="m", result={}, correlation_id=""

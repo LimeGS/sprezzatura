@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, status
+from typing import Annotated
+
+from fastapi import APIRouter, Query, status
 from sqlalchemy import select
 
 from ..auth import CurrentPrincipal, DbSession
@@ -10,21 +12,36 @@ from ..errors import ApiError
 from ..models import Experiment, ExperimentTrial, Run
 from ..schemas import EvaluationCreate, ExperimentCreate
 from ..services import experiments as experiments_service
-from ..services.runs import check_recipe_role, run_dict
+from ..services.runs import check_recipe_role, run_page
 from ..settings import settings
-from .deps import CorrelationId, OperatorProject, ViewerProject
+from .deps import CorrelationId, OperatorProject, ViewerProject, next_cursor, page_params
 
 router = APIRouter(tags=["experiments"])
 
 
 @router.get("/projects/{project_id}/experiments")
-def list_experiments(context: ViewerProject, session: DbSession) -> dict:
+def list_experiments(
+    context: ViewerProject,
+    session: DbSession,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    cursor: str | None = None,
+) -> dict:
+    limit, offset = page_params(limit, cursor)
     rows = list(
         session.scalars(
-            select(Experiment).where(Experiment.project_id == context.project.id).order_by(Experiment.created_at.desc())
+            select(Experiment)
+            .where(Experiment.project_id == context.project.id)
+            .order_by(Experiment.created_at.desc(), Experiment.id)
+            .offset(offset)
+            .limit(limit + 1)
         )
     )
-    return {"experiments": [experiments_service.experiment_dict(session, row) for row in rows]}
+    has_more = len(rows) > limit
+    rows = rows[:limit]
+    return {
+        "experiments": experiments_service.experiment_page(session, rows),
+        "next_cursor": next_cursor(offset + limit) if has_more else None,
+    }
 
 
 @router.post("/projects/{project_id}/experiments", status_code=status.HTTP_201_CREATED)
@@ -118,14 +135,30 @@ def add_evaluation(
 
 
 @router.get("/projects/{project_id}/experiments/{experiment_id}/runs")
-def experiment_runs(experiment_id: str, context: ViewerProject, session: DbSession) -> dict:
+def experiment_runs(
+    experiment_id: str,
+    context: ViewerProject,
+    session: DbSession,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    cursor: str | None = None,
+) -> dict:
     experiment = session.get(Experiment, experiment_id)
     if experiment is None or experiment.project_id != context.project.id:
         raise ApiError(404, "EXPERIMENT_NOT_FOUND", "experiment not found")
-    trials = list(session.scalars(select(ExperimentTrial).where(ExperimentTrial.experiment_id == experiment.id)))
-    runs = []
-    for trial in trials:
-        run = session.get(Run, trial.run_id) if trial.run_id else None
-        if run is not None:
-            runs.append(run_dict(session, run))
-    return {"runs": runs}
+    limit, offset = page_params(limit, cursor)
+    rows = list(
+        session.scalars(
+            select(Run)
+            .join(ExperimentTrial, ExperimentTrial.run_id == Run.id)
+            .where(ExperimentTrial.experiment_id == experiment.id)
+            .order_by(ExperimentTrial.index, Run.id)
+            .offset(offset)
+            .limit(limit + 1)
+        )
+    )
+    has_more = len(rows) > limit
+    rows = rows[:limit]
+    return {
+        "runs": run_page(session, rows),
+        "next_cursor": next_cursor(offset + limit) if has_more else None,
+    }

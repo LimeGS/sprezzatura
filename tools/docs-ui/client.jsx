@@ -11,7 +11,8 @@ const header = document.querySelector('header')
 const { base, section } = header.dataset
 hydrateRoot(header, <Header base={base} section={section} />)
 const sidebar = document.querySelector('.sidebar')
-sidebar.querySelector('.mobilehead button').onclick = () => header.querySelector('.menubtn').click()
+sidebar.querySelector('.mobilehead button').onclick = () =>
+  window.dispatchEvent(new CustomEvent('docs:close-nav'))
 const selected = sidebar.querySelector('[aria-current="page"]')
 if (selected && selected.offsetTop > sidebar.clientHeight - 64)
   sidebar.scrollTop = selected.offsetTop - sidebar.clientHeight / 2
@@ -31,30 +32,54 @@ function highlight() {
 }
 window.addEventListener('scroll', highlight, { passive: true })
 highlight()
-function copy(button, text) {
-  const label = button.lastChild
+const announcer = document.createElement('div')
+announcer.className = 'sr-only'
+announcer.setAttribute('role', 'status')
+announcer.setAttribute('aria-live', 'polite')
+announcer.setAttribute('aria-atomic', 'true')
+document.body.append(announcer)
+let announceTimer
+function announce(message) {
+  clearTimeout(announceTimer)
+  announcer.textContent = ''
+  announceTimer = setTimeout(() => {
+    announcer.textContent = message
+  }, 10)
+}
+function copy(button, text, message) {
+  if (!button) return
+  const label = button.querySelector('[data-copy-label]') || button.lastChild
   const before = label.textContent
+  let timer
   button.onclick = async () => {
     try {
       await navigator.clipboard.writeText(text())
       label.textContent = 'Copied'
-      setTimeout(() => (label.textContent = before), 1700)
+      announce(message)
+      clearTimeout(timer)
+      timer = setTimeout(() => (label.textContent = before), 1700)
     } catch {
       window.prompt('Copy this text', text())
     }
   }
 }
-copy(document.querySelector('.copy'), () => location.href)
+copy(document.querySelector('.copy'), () => location.href, 'Link copied')
 for (const pre of document.querySelectorAll('article pre:has(code)')) {
   const button = document.createElement('button')
+  button.type = 'button'
   button.className = 'copy-code'
-  button.textContent = 'Copy'
-  button.setAttribute('aria-label', 'Copy code')
+  const text = document.createElement('span')
+  text.dataset.copyLabel = ''
+  text.textContent = 'Copy'
+  const sr = document.createElement('span')
+  sr.className = 'sr-only'
+  sr.textContent = ' code'
+  button.append(text, sr)
   const box = document.createElement('div')
   box.className = 'snippet'
   pre.replaceWith(box)
   box.append(button, pre)
-  copy(button, () => pre.textContent)
+  copy(button, () => pre.textContent, 'Code copied')
 }
 installFilter(document.querySelector('article'))
 function reveal() {

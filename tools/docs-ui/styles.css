@@ -93,7 +93,8 @@ aside h4,
 .tools,
 .links,
 .finder a,
-.finder label {
+.finder-head,
+.finder-head label {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -653,7 +654,7 @@ dialog::backdrop,
   background: #12193061;
   backdrop-filter: blur(3px);
 }
-.finder label {
+.finder-head {
   padding: 14px 14px 14px 20px;
   border-bottom: 1px solid var(--line);
 }
@@ -663,10 +664,13 @@ dialog::backdrop,
   outline: none;
   min-width: 0;
 }
-.finder > div {
+.finder-results {
   padding: 8px;
   overflow: auto;
   max-height: 56vh;
+}
+.finder-status:empty {
+  padding: 0;
 }
 .finder a,
 .finder p {
@@ -948,6 +952,17 @@ dialog::backdrop,
   padding: 6px 9px;
   border-radius: 7px;
 }
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
 .skip {
   position: absolute;
   left: -5000px;
@@ -1009,7 +1024,7 @@ footer a {
   .sidebar.open {
     z-index: 32;
   }
-  header .scrim {
+  .scrim {
     position: fixed;
     inset: 0;
     z-index: 30;

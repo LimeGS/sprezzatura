@@ -73,9 +73,14 @@ class ReferenceChecks(unittest.TestCase):
             self.assertIn(flag, (DOCS / "ref/commands.md").read_text())
 
         variables = set()
-        for directory in ("apps/native", "engine/src", "python/sprezzatura/src"):
+        for directory in (
+            "apps/native",
+            "engine/src",
+            "engine/backends/cuda",
+            "python/sprezzatura/src",
+        ):
             for path in (root / directory).rglob("*"):
-                if path.suffix in {".cu", ".cpp", ".hpp", ".py", ".h"}:
+                if path.suffix in {".cu", ".cuh", ".cpp", ".hpp", ".py", ".h"}:
                     variables.update(
                         re.findall(
                             r'"((?:SPREZZATURA_|WF_|STUDIO_ENGINE_|CUDA_VISIBLE_|HF_TOKEN|HUGGING_FACE_HUB_TOKEN|PATH)[A-Z_0-9]*)"',

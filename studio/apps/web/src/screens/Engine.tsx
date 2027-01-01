@@ -23,6 +23,7 @@ import {
   Input,
   PageHeader,
   Panel,
+  RuntimeVerificationDisclosure,
   Select,
   Textarea,
   useProject,
@@ -861,14 +862,14 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
   return (
     <div className="space-y-6">
       <PageHeader
-        eyebrow="Sprezzatura · C++"
-        title={runId ? "Native run" : "Run a C++ workflow"}
+        eyebrow="Engine"
+        title={runId ? "Engine run" : "Run a workflow"}
         description={
           runId
             ? "Monitor live stage progress, inspect verified outputs, or resume paused checkpoints."
             : view === "simple"
-              ? "Choose a workflow and project scan to launch a native run."
-              : "The C++ worker reads a private copy of each selected project revision. Use local filenames in the recipe."
+              ? "Choose a workflow and project scan to launch an Engine run."
+              : "The Engine worker reads a private copy of each selected project asset revision. Use local filenames in the recipe."
         }
       />
       {resources.error && <ErrorNotice error={resources.error} onRetry={() => void resources.refetch()} />}
@@ -887,10 +888,10 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
           <NativeRunMonitor
             projectId={project.id}
             runId={runId}
-            title="Native run"
+            title="Engine run"
             actions={
               <Link className="text-sm font-medium underline underline-offset-4" to="/engine">
-                New native run
+                New engine run
               </Link>
             }
           />
@@ -999,7 +1000,7 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
                   className="text-xs font-medium text-muted-foreground underline underline-offset-4 hover:text-white"
                   to="/resources"
                 >
-                  Import a resource
+                  Import an asset
                 </Link>
               }
             >
@@ -1127,19 +1128,36 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
                 </p>
               )}
               {["extract-sheet", "reconstruct", "benchmark"].includes(operation) && capabilities.data?.engine && (
-                <p className="text-sm text-muted-foreground">
-                  GPU surface plugin:{" "}
-                  {capabilities.data.engine.surface_cuda_authorized &&
-                  capabilities.data.engine.surface_cuda_probe_matches
-                    ? `authorized (${runtime.data?.runtime_identity?.surface_cuda_sha256})`
-                    : "disabled"}
-                  {" · "}cuDSS:{" "}
-                  {capabilities.data.engine.cudss_authorized
-                    ? `authorized (${runtime.data?.runtime_identity?.cudss_sha256})`
-                    : "disabled"}
-                  {operation === "extract-sheet" &&
-                    ` · Remote Zarr: ${capabilities.data.engine.online_fetch_authorized ? "authorized" : "cache-only"}`}
-                </p>
+                <div className="space-y-2">
+                  <p className="text-sm text-muted-foreground">
+                    GPU surface plugin:{" "}
+                    {capabilities.data.engine.surface_cuda_authorized &&
+                    capabilities.data.engine.surface_cuda_probe_matches
+                      ? "authorized"
+                      : "disabled"}
+                    {" · "}cuDSS: {capabilities.data.engine.cudss_authorized ? "authorized" : "disabled"}
+                    {operation === "extract-sheet" &&
+                      ` · Remote Zarr: ${capabilities.data.engine.online_fetch_authorized ? "authorized" : "cache-only"}`}
+                  </p>
+                  <RuntimeVerificationDisclosure
+                    entries={[
+                      {
+                        label: "GPU surface plugin SHA-256",
+                        value:
+                          capabilities.data.engine.surface_cuda_authorized &&
+                          capabilities.data.engine.surface_cuda_probe_matches
+                            ? runtime.data?.runtime_identity?.surface_cuda_sha256
+                            : null,
+                      },
+                      {
+                        label: "cuDSS plugin SHA-256",
+                        value: capabilities.data.engine.cudss_authorized
+                          ? runtime.data?.runtime_identity?.cudss_sha256
+                          : null,
+                      },
+                    ]}
+                  />
+                </div>
               )}
             </div>
           </Panel>
@@ -1148,7 +1166,7 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
             title="Project inputs"
             actions={
               <Link className="text-sm underline underline-offset-4" to="/resources">
-                Import a resource
+                Import an asset
               </Link>
             }
           >
@@ -1227,10 +1245,22 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
             <div className="space-y-4">
               <Field
                 label="Recipe JSON"
-                hint='The compact request can contain up to 1 MiB of UTF-8. To use a verified project JSON file up to 1 MiB for the recipe or source, enter {"schema":"sprezzatura-revision-v1","revision_id":"…"}.'
+                hint="Enter a JSON recipe (up to 1 MiB), or reference a saved project JSON asset."
               >
                 <Textarea required rows={12} value={recipe} onChange={(e) => setRecipe(e.target.value)} />
               </Field>
+              <details className="text-xs text-muted-foreground">
+                <summary className="cursor-pointer select-none font-medium hover:text-stone-200">
+                  Reference a saved JSON asset
+                </summary>
+                <p className="mt-2 leading-relaxed">
+                  To load a verified project JSON file (up to 1 MiB) as the recipe or source, enter{" "}
+                  <code className="font-mono text-stone-300">
+                    {`{"schema":"sprezzatura-revision-v1","revision_id":"…"}`}
+                  </code>
+                  .
+                </p>
+              </details>
               <div className="flex flex-wrap gap-2">
                 {operation === "run" && (
                   <Button

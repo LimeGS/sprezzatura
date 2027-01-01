@@ -175,7 +175,7 @@ export function ExplorerScreen() {
           <Button asChild>
             <Link to="/resources">
               <Box />
-              Resources
+              Assets
             </Link>
           </Button>
         }
@@ -208,7 +208,7 @@ export function ExplorerScreen() {
                 <ErrorNotice error={artifacts.error} onRetry={() => void artifacts.refetch()} />
               ) : null}
 
-              <Field label="Resource revision" hint="managed imports only">
+              <Field label="Asset revision" hint="managed imports only">
                 <Select
                   value={resourceId}
                   onChange={(event) => {
@@ -218,7 +218,7 @@ export function ExplorerScreen() {
                     setVmax("");
                   }}
                 >
-                  <option value="">select a resource…</option>
+                  <option value="">select an asset…</option>
                   {(resources.data?.resources ?? []).map((resource) => (
                     <option key={resource.id} value={resource.id}>
                       {resource.name} · {resource.kind} · rev {resource.latest_revision_no ?? "—"}

@@ -5,14 +5,14 @@ import { newIdempotencyKey } from "../api/idempotency";
 import type { EngineAttemptReport, EngineEvent, EngineEvents } from "../api/schema";
 import { AttemptHistory, EngineProducts } from "../screens/Engine";
 import type { EngineOperation, EngineRun } from "../screens/engineHelpers";
-import { Badge, Button, ErrorNotice, Loading, Panel, useProject } from "../ui";
+import { Badge, Button, ErrorNotice, Loading, Panel, RuntimeVerificationDisclosure, useProject } from "../ui";
 import { ProgressBar } from "./ui/progress";
 import { extractLatestNativeProgress, formatSpan, isNativeTerminal, nativeStatusTone } from "./nativeMonitorHelpers";
 
 export function NativeRunMonitor({
   projectId,
   runId,
-  title = "C++ engine run",
+  title = "Engine run",
   actions,
 }: {
   projectId: string;
@@ -119,7 +119,7 @@ export function NativeRunMonitor({
 
   return (
     <Panel title={title} actions={actions}>
-      {run.isPending ? <Loading label="Loading native run status" /> : null}
+      {run.isPending ? <Loading label="Loading run status" /> : null}
       {run.error ? <ErrorNotice error={run.error} onRetry={() => void run.refetch()} /> : null}
       {stop.error ? <ErrorNotice error={stop.error} onRetry={() => stop.mutate()} /> : null}
       {data ? (
@@ -143,13 +143,6 @@ export function NativeRunMonitor({
                 Request stop
               </Button>
             ) : null}
-          </div>
-
-          <div className="space-y-1 break-all font-mono text-xs text-muted-foreground">
-            <p>Engine SHA-256 · {data.binary_sha256}</p>
-            {data.cuda_sha256 ? <p>CUDA field plugin SHA-256 · {data.cuda_sha256}</p> : null}
-            {data.surface_cuda_sha256 ? <p>GPU surface plugin SHA-256 · {data.surface_cuda_sha256}</p> : null}
-            {data.cudss_sha256 ? <p>cuDSS plugin SHA-256 · {data.cudss_sha256}</p> : null}
           </div>
 
           {progress ? (
@@ -189,6 +182,15 @@ export function NativeRunMonitor({
               {data.diagnostic.field}: {data.diagnostic.hint} Attempt: {data.attempt_id}
             </p>
           ) : null}
+
+          <RuntimeVerificationDisclosure
+            entries={[
+              { label: "Engine SHA-256", value: data.binary_sha256 },
+              { label: "CUDA field plugin SHA-256", value: data.cuda_sha256 },
+              { label: "GPU surface plugin SHA-256", value: data.surface_cuda_sha256 },
+              { label: "cuDSS plugin SHA-256", value: data.cudss_sha256 },
+            ]}
+          />
 
           {data.result ? (
             <details className="text-xs">

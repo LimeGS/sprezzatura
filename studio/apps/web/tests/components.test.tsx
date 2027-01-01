@@ -369,15 +369,16 @@ test("ui.tsx components, ProjectProvider, useProject, and Shell render across mo
     env.setUrl("http://localhost:5173/");
     setStudioView("simple");
     const nativeSimple = renderToStaticMarkup(<Shell>content</Shell>);
-    assert.ok(nativeSimple.includes("C++ engine"));
+    assert.ok(nativeSimple.includes(">Engine<"));
     assert.ok(nativeSimple.includes("Runs"));
     assert.ok(nativeSimple.includes("Mesh extractor"));
     assert.ok(nativeSimple.includes("Mesh flattener"));
-    assert.ok(nativeSimple.includes("Resources"));
+    assert.ok(nativeSimple.includes(">Assets<"));
     assert.ok(nativeSimple.includes("System"));
     assert.ok(nativeSimple.includes("Explorer"));
     assert.ok(nativeSimple.includes("Admin &amp; library"));
     assert.ok(nativeSimple.includes('href="/engine"'));
+    assert.ok(!nativeSimple.includes("C++ engine"));
     assert.ok(!nativeSimple.includes("WF Builder"));
     assert.ok(!nativeSimple.includes('aria-label="Studio view"'));
 
@@ -399,8 +400,9 @@ test("ui.tsx components, ProjectProvider, useProject, and Shell render across mo
     env.env.VITE_NATIVE_ENGINE = "0";
     env.setUrl("http://localhost:5173/");
     const legacySimple = renderToStaticMarkup(<Shell>content</Shell>);
-    assert.ok(legacySimple.includes("WF Builder"));
+    assert.ok(legacySimple.includes("Workflow builder"));
     assert.ok(legacySimple.includes('aria-label="Studio view"'));
+    assert.ok(!legacySimple.includes("WF Builder"));
     assert.ok(!legacySimple.includes("C++ engine"));
 
     setStudioView("expert");
@@ -1492,7 +1494,7 @@ test("NativeRunMonitor renders loading, active progress, role-gated stop action,
       </ProjectProvider>,
       loadingQc,
     );
-    assert.ok(loadingHtml.includes("Loading native run status"));
+    assert.ok(loadingHtml.includes("Loading run status"));
 
     for (const role of ["operator", "viewer"] as const) {
       const activeQc = makeQueryClient();

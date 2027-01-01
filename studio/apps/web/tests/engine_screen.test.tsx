@@ -586,7 +586,8 @@ test("EngineScreen renders form view (capabilities, inline options, CUDA sample)
       </ProjectProvider>,
       qc,
     );
-    assert.ok(simpleHtml.includes("Run a C++ workflow"));
+    assert.ok(simpleHtml.includes("Run a workflow"));
+    assert.ok(simpleHtml.includes("Import an asset"));
     assert.ok(simpleHtml.includes("1. Workflow"));
     assert.ok(simpleHtml.includes("Full CT workflow"));
     assert.ok(simpleHtml.includes("Extract sheet"));
@@ -628,7 +629,8 @@ test("EngineScreen renders form view (capabilities, inline options, CUDA sample)
       </ProjectProvider>,
       qc,
     );
-    assert.ok(formHtml.includes("Run a C++ workflow"));
+    assert.ok(formHtml.includes("Run a workflow"));
+    assert.ok(formHtml.includes("Import an asset"));
     assert.ok(formHtml.includes("scroll-ct.npy · v3"));
     assert.ok(formHtml.includes("Recipe JSON"));
     assert.ok(formHtml.includes("sprezzatura-native-v1"));
@@ -715,9 +717,13 @@ test("EngineScreen renders form view (capabilities, inline options, CUDA sample)
       </ProjectProvider>,
       qc,
     );
-    assert.ok(extractHtml.includes("GPU surface plugin: authorized (surf1)"));
-    assert.ok(extractHtml.includes("cuDSS: authorized (cudss1)"));
+    assert.ok(extractHtml.includes("GPU surface plugin: authorized"));
+    assert.ok(extractHtml.includes("cuDSS: authorized"));
     assert.ok(extractHtml.includes("Remote Zarr: authorized"));
+    assert.ok(extractHtml.includes("Runtime verification"));
+    assert.ok(extractHtml.includes("GPU surface plugin SHA-256 · surf1"));
+    assert.ok(extractHtml.includes("cuDSS plugin SHA-256 · cudss1"));
+    assert.ok(!extractHtml.includes("authorized (surf1)"));
 
     const wfrowsHtml = renderWithQuery(
       <ProjectProvider>
@@ -851,7 +857,9 @@ test("EngineScreen renders form view (capabilities, inline options, CUDA sample)
       </ProjectProvider>,
       qc,
     );
-    assert.ok(runningHtml.includes("Native run"));
+    assert.ok(runningHtml.includes("Engine run"));
+    assert.ok(runningHtml.includes("Runtime verification"));
+    assert.ok(runningHtml.includes("Copy hashes"));
     assert.ok(runningHtml.includes("Engine SHA-256 · bin-sha"));
     assert.ok(runningHtml.includes("CUDA field plugin SHA-256 · cuda-sha"));
     assert.ok(runningHtml.includes("GPU surface plugin SHA-256 · surf-sha"));

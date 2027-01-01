@@ -965,9 +965,17 @@ export function RunScreen({ runId }: { runId: string }) {
                         Resume with these options
                       </Button>
                       <p className="basis-full text-sm text-muted-foreground">
-                        Empty fields keep the run&apos;s own values. API and MCP: <code>run_action</code> with{" "}
-                        <code>resume</code> and <code>payload.parameters</code>.
+                        Leave any field blank to keep the current run settings.
                       </p>
+                      <details className="basis-full text-xs text-muted-foreground">
+                        <summary className="cursor-pointer select-none font-medium hover:text-stone-200">
+                          Automation reference
+                        </summary>
+                        <p className="mt-1.5">
+                          API and MCP: <code>run_action</code> with <code>resume</code> and{" "}
+                          <code>payload.parameters</code>.
+                        </p>
+                      </details>
                     </form>
                   </Panel>
                 ) : null}
@@ -1038,9 +1046,16 @@ export function RunScreen({ runId }: { runId: string }) {
                         Run stage
                       </Button>
                       <p className="basis-full text-sm text-muted-foreground">
-                        Runs the CLI command on this run's output as a new attempt, like resume. The same action is
-                        available through the API and MCP (<code>run_action</code> with <code>stage</code>).
+                        Runs the selected command on this run&apos;s output directory as a new attempt.
                       </p>
+                      <details className="basis-full text-xs text-muted-foreground">
+                        <summary className="cursor-pointer select-none font-medium hover:text-stone-200">
+                          Automation reference
+                        </summary>
+                        <p className="mt-1.5">
+                          API and MCP: <code>run_action</code> with <code>stage</code>.
+                        </p>
+                      </details>
                     </form>
                   </Panel>
                 ) : null}

@@ -1,5 +1,7 @@
 # Runbook
 
+> **Archived (historical CLI-image deployment):** This runbook documents the retired CLI-image and Docker-socket deployment and is retained only for historical traceability. For active native Studio setup, local host development, and production deployment, use [docs/guides/studio/runbook.md](../../docs/guides/studio/runbook.md), [docs/guides/studio/architecture.md](../../docs/guides/studio/architecture.md), and [studio/README.md](../README.md).
+
 ## Native installation and development
 
 ```bash

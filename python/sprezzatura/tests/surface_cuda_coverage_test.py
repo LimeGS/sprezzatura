@@ -12,8 +12,8 @@ from unittest.mock import patch
 
 try:
     import numpy as np
-except ModuleNotFoundError as exc:
-    raise unittest.SkipTest("numpy is not installed") from exc
+except ImportError as _exc:
+    raise unittest.SkipTest("numpy is not installed") from _exc
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "python/sprezzatura/src"))

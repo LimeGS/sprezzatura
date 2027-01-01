@@ -850,6 +850,48 @@ inline BandIngestResult ingest_winding_manifest_band(
                                                unobserved_weight, prob_threshold, keep_prob);
 }
 
+namespace detail {
+
+template <typename MapZ, typename MapY, typename MapX>
+inline void resample_trilinear_3d(const MappedNpy& arr,
+                                  size_t sz, size_t sy, size_t sx,
+                                  size_t nz, size_t ny, size_t nx,
+                                  std::vector<double>& out,
+                                  MapZ&& map_z, MapY&& map_y, MapX&& map_x) {
+    const size_t spl = sy * sx, pl = ny * nx;
+    #pragma omp parallel for schedule(static)
+    for (size_t z = 0; z < nz; ++z) {
+        const double gz = map_z(z);
+        const size_t z0 = (sz > 1) ? std::min(sz - 2, static_cast<size_t>(gz)) : 0;
+        const size_t z1 = std::min(sz - 1, z0 + 1);
+        const double tz = (z0 == z1) ? 0.0 : (gz - double(z0));
+        for (size_t y = 0; y < ny; ++y) {
+            const double gy = map_y(y);
+            const size_t y0 = (sy > 1) ? std::min(sy - 2, static_cast<size_t>(gy)) : 0;
+            const size_t y1 = std::min(sy - 1, y0 + 1);
+            const double ty = (y0 == y1) ? 0.0 : (gy - double(y0));
+            for (size_t x = 0; x < nx; ++x) {
+                const double gx = map_x(x);
+                const size_t x0 = (sx > 1) ? std::min(sx - 2, static_cast<size_t>(gx)) : 0;
+                const size_t x1 = std::min(sx - 1, x0 + 1);
+                const double tx = (x0 == x1) ? 0.0 : (gx - double(x0));
+                auto g = [&](size_t cz, size_t cy, size_t cx) {
+                    return arr.as_double(cz * spl + cy * sx + cx);
+                };
+                const double v00 = g(z0, y0, x0) * (1.0 - tx) + g(z0, y0, x1) * tx;
+                const double v01 = g(z0, y1, x0) * (1.0 - tx) + g(z0, y1, x1) * tx;
+                const double v10 = g(z1, y0, x0) * (1.0 - tx) + g(z1, y0, x1) * tx;
+                const double v11 = g(z1, y1, x0) * (1.0 - tx) + g(z1, y1, x1) * tx;
+                const double v0 = v00 * (1.0 - ty) + v01 * ty;
+                const double v1 = v10 * (1.0 - ty) + v11 * ty;
+                out[z * pl + y * nx + x] = v0 * (1.0 - tz) + v1 * tz;
+            }
+        }
+    }
+}
+
+}  // namespace detail
+
 // Load initial solution from .npy into a reusable buffer (exact shape, index-resampled, or physical-coordinate box).
 inline void load_init_sol_into(const std::string& path, size_t nz, size_t ny, size_t nx,
                                std::vector<double>& out, bool zero_origin_pin = true,
@@ -868,78 +910,34 @@ inline void load_init_sol_into(const std::string& path, size_t nz, size_t ny, si
         if (zero_origin_pin && nodes > 0) out[0] = 0.0;
         return;
     }
-    const size_t spl = sy * sx, pl = ny * nx;
     if (use_phys) {
         check(std::isfinite(src_sp) && src_sp > 0.0 && std::isfinite(dst_sp) && dst_sp > 0.0 &&
                   std::isfinite(src_oz) && std::isfinite(src_oy) && std::isfinite(src_ox) &&
                   std::isfinite(dst_oz) && std::isfinite(dst_oy) && std::isfinite(dst_ox),
               "physical init-sol resampling requires finite origins and positive spacing");
-        #pragma omp parallel for schedule(static)
-        for (size_t z = 0; z < nz; ++z) {
-            const double pz = dst_oz + double(z) * dst_sp;
-            const double gz = std::clamp((pz - src_oz) / src_sp, 0.0, double(sz - 1));
-            const size_t z0 = (sz > 1) ? std::min(sz - 2, static_cast<size_t>(gz)) : 0;
-            const size_t z1 = std::min(sz - 1, z0 + 1);
-            const double tz = (z0 == z1) ? 0.0 : (gz - double(z0));
-            for (size_t y = 0; y < ny; ++y) {
+        detail::resample_trilinear_3d(
+            arr, sz, sy, sx, nz, ny, nx, out,
+            [&](size_t z) {
+                const double pz = dst_oz + double(z) * dst_sp;
+                return std::clamp((pz - src_oz) / src_sp, 0.0, double(sz - 1));
+            },
+            [&](size_t y) {
                 const double py = dst_oy + double(y) * dst_sp;
-                const double gy = std::clamp((py - src_oy) / src_sp, 0.0, double(sy - 1));
-                const size_t y0 = (sy > 1) ? std::min(sy - 2, static_cast<size_t>(gy)) : 0;
-                const size_t y1 = std::min(sy - 1, y0 + 1);
-                const double ty = (y0 == y1) ? 0.0 : (gy - double(y0));
-                for (size_t x = 0; x < nx; ++x) {
-                    const double px = dst_ox + double(x) * dst_sp;
-                    const double gx = std::clamp((px - src_ox) / src_sp, 0.0, double(sx - 1));
-                    const size_t x0 = (sx > 1) ? std::min(sx - 2, static_cast<size_t>(gx)) : 0;
-                    const size_t x1 = std::min(sx - 1, x0 + 1);
-                    const double tx = (x0 == x1) ? 0.0 : (gx - double(x0));
-                    auto g = [&](size_t cz, size_t cy, size_t cx) {
-                        return arr.as_double(cz * spl + cy * sx + cx);
-                    };
-                    const double v00 = g(z0, y0, x0) * (1.0 - tx) + g(z0, y0, x1) * tx;
-                    const double v01 = g(z0, y1, x0) * (1.0 - tx) + g(z0, y1, x1) * tx;
-                    const double v10 = g(z1, y0, x0) * (1.0 - tx) + g(z1, y0, x1) * tx;
-                    const double v11 = g(z1, y1, x0) * (1.0 - tx) + g(z1, y1, x1) * tx;
-                    const double v0 = v00 * (1.0 - ty) + v01 * ty;
-                    const double v1 = v10 * (1.0 - ty) + v11 * ty;
-                    out[z * pl + y * nx + x] = v0 * (1.0 - tz) + v1 * tz;
-                }
-            }
-        }
-        if (zero_origin_pin && nodes > 0) out[0] = 0.0;
-        return;
-    }
-    const double rz = (nz > 1) ? double(sz - 1) / double(nz - 1) : 0.0;
-    const double ry = (ny > 1) ? double(sy - 1) / double(ny - 1) : 0.0;
-    const double rx = (nx > 1) ? double(sx - 1) / double(nx - 1) : 0.0;
-    #pragma omp parallel for schedule(static)
-    for (size_t z = 0; z < nz; ++z) {
-        const double gz = double(z) * rz;
-        const size_t z0 = (sz > 1) ? std::min(sz - 2, static_cast<size_t>(gz)) : 0;
-        const size_t z1 = std::min(sz - 1, z0 + 1);
-        const double tz = (z0 == z1) ? 0.0 : (gz - double(z0));
-        for (size_t y = 0; y < ny; ++y) {
-            const double gy = double(y) * ry;
-            const size_t y0 = (sy > 1) ? std::min(sy - 2, static_cast<size_t>(gy)) : 0;
-            const size_t y1 = std::min(sy - 1, y0 + 1);
-            const double ty = (y0 == y1) ? 0.0 : (gy - double(y0));
-            for (size_t x = 0; x < nx; ++x) {
-                const double gx = double(x) * rx;
-                const size_t x0 = (sx > 1) ? std::min(sx - 2, static_cast<size_t>(gx)) : 0;
-                const size_t x1 = std::min(sx - 1, x0 + 1);
-                const double tx = (x0 == x1) ? 0.0 : (gx - double(x0));
-                auto g = [&](size_t cz, size_t cy, size_t cx) {
-                    return arr.as_double(cz * spl + cy * sx + cx);
-                };
-                const double v00 = g(z0, y0, x0) * (1.0 - tx) + g(z0, y0, x1) * tx;
-                const double v01 = g(z0, y1, x0) * (1.0 - tx) + g(z0, y1, x1) * tx;
-                const double v10 = g(z1, y0, x0) * (1.0 - tx) + g(z1, y0, x1) * tx;
-                const double v11 = g(z1, y1, x0) * (1.0 - tx) + g(z1, y1, x1) * tx;
-                const double v0 = v00 * (1.0 - ty) + v01 * ty;
-                const double v1 = v10 * (1.0 - ty) + v11 * ty;
-                out[z * pl + y * nx + x] = v0 * (1.0 - tz) + v1 * tz;
-            }
-        }
+                return std::clamp((py - src_oy) / src_sp, 0.0, double(sy - 1));
+            },
+            [&](size_t x) {
+                const double px = dst_ox + double(x) * dst_sp;
+                return std::clamp((px - src_ox) / src_sp, 0.0, double(sx - 1));
+            });
+    } else {
+        const double rz = (nz > 1) ? double(sz - 1) / double(nz - 1) : 0.0;
+        const double ry = (ny > 1) ? double(sy - 1) / double(ny - 1) : 0.0;
+        const double rx = (nx > 1) ? double(sx - 1) / double(nx - 1) : 0.0;
+        detail::resample_trilinear_3d(
+            arr, sz, sy, sx, nz, ny, nx, out,
+            [&](size_t z) { return double(z) * rz; },
+            [&](size_t y) { return double(y) * ry; },
+            [&](size_t x) { return double(x) * rx; });
     }
     if (zero_origin_pin && nodes > 0) out[0] = 0.0;
 }
@@ -2031,29 +2029,6 @@ inline BandIngestResult ingest_compact_manifest_downsampled(
         check(covered[z] != 0u, "compact manifest missing coverage at z=" + std::to_string(z0 + z));
     }
     return dst;
-}
-
-inline void write_npy_header_stream(std::ofstream& f, const std::string& descr,
-                                    const std::vector<size_t>& shape) {
-    std::string shp = "(";
-    for (size_t i = 0; i < shape.size(); ++i) {
-        if (i) shp += ", ";
-        shp += std::to_string(shape[i]);
-    }
-    if (shape.size() == 1) shp += ",";
-    shp += ")";
-    std::string hdr = "{'descr': '" + descr + "', 'fortran_order': False, 'shape': " + shp + ", }";
-    while ((10 + hdr.size() + 1) % 64 != 0) hdr.push_back(' ');
-    hdr.push_back('\n');
-    check(hdr.size() <= 65535, "npy header exceeds v1.0 uint16 length");
-    const char magic[6] = {'\x93', 'N', 'U', 'M', 'P', 'Y'};
-    const uint8_t ver[2] = {1, 0};
-    const uint16_t hl = static_cast<uint16_t>(hdr.size());
-    f.write(magic, 6);
-    f.write(reinterpret_cast<const char*>(ver), 2);
-    f.write(reinterpret_cast<const char*>(&hl), 2);
-    f.write(hdr.data(), static_cast<std::streamsize>(hdr.size()));
-    check(bool(f), "write npy header failed");
 }
 
 inline void write_compact_mask_npy(

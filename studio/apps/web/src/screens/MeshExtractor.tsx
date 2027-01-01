@@ -520,7 +520,7 @@ export function MeshExtractorScreen() {
                   <Button disabled={!canOperate || !streamUrl.trim() || registering} onClick={() => void register()}>
                     {registering ? "Registering…" : "Register stream"}
                   </Button>
-                  {streamError ? <ErrorNotice error={streamError} /> : null}
+                  {streamError ? <ErrorNotice error={streamError} onRetry={() => void register()} /> : null}
                 </div>
               </details>
             </div>
@@ -545,7 +545,9 @@ export function MeshExtractorScreen() {
                   ))}
                 </Select>
               </Field>
-              {resources.error ? <ErrorNotice error={resources.error} /> : null}
+              {resources.error ? (
+                <ErrorNotice error={resources.error} onRetry={() => void resources.refetch()} />
+              ) : null}
             </div>
           </Panel>
 
@@ -594,6 +596,9 @@ export function MeshExtractorScreen() {
           <Panel title="Which layers?">
             <div className="space-y-4">
               {fieldRange.isFetching ? <Loading label="Scanning field range" /> : null}
+              {fieldRange.error ? (
+                <ErrorNotice error={fieldRange.error} onRetry={() => void fieldRange.refetch()} />
+              ) : null}
               {detectedW && detectedW.hi >= detectedW.lo ? (
                 <div className="space-y-2">
                   <p className="text-xs text-muted-foreground">
@@ -828,7 +833,7 @@ export function MeshExtractorScreen() {
               <Button variant="primary" disabled={!canOperate || !submission || starting} onClick={() => void start()}>
                 {starting ? "Starting…" : "Start C++ extraction"}
               </Button>
-              {error ? <ErrorNotice error={error} /> : null}
+              {error ? <ErrorNotice error={error} onRetry={() => void start()} /> : null}
             </div>
           </Panel>
         </div>

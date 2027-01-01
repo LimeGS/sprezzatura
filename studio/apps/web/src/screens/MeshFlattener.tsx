@@ -4,6 +4,7 @@ import { api } from "../api/client";
 import { newIdempotencyKey } from "../api/idempotency";
 import { listResources } from "../api/resources";
 import { NativeRunMonitor } from "../components/NativeRunMonitor";
+import { isEngineUnavailableError } from "../errorRecovery";
 import { Link, useSearchParam } from "../router";
 import {
   Badge,
@@ -121,9 +122,12 @@ export function MeshFlattenerScreen() {
   );
 
   const parsedPitch = Number(pitchUm);
+  const engineUnavailable = isEngineUnavailableError(engineRuns.error);
   let validation = "";
   if (sourceKind === "engine") {
-    if (!runId) validation = "Select a completed C++ engine run.";
+    if (engineUnavailable) {
+      validation = "C++ worker unavailable. Retry loading runs or switch Source type to a registered .obj asset.";
+    } else if (!runId) validation = "Select a completed C++ engine run.";
     else if (selectedRunDetail.isError) validation = "Retry loading the selected run details.";
     else if (selectedRunDetail.isPending) validation = "Checking .obj products on selected run…";
     else if (!objProducts.length) validation = "This engine run has no .obj mesh products to flatten.";
@@ -252,7 +256,26 @@ export function MeshFlattenerScreen() {
                   </Field>
                   {engineRuns.isPending ? <Loading label="Loading C++ engine runs" /> : null}
                   {engineRuns.error ? (
-                    <ErrorNotice error={engineRuns.error} onRetry={() => void engineRuns.refetch()} />
+                    <ErrorNotice
+                      error={engineRuns.error}
+                      guidance={
+                        engineUnavailable
+                          ? "Engine runs could not be loaded because the native worker is offline or not configured. Retry the connection or flatten a registered .obj asset instead."
+                          : undefined
+                      }
+                      onRetry={() => void engineRuns.refetch()}
+                      secondaryAction={
+                        engineUnavailable
+                          ? {
+                              label: "Switch to registered .obj asset",
+                              onClick: () => {
+                                setSourceKind("asset");
+                                setError(null);
+                              },
+                            }
+                          : undefined
+                      }
+                    />
                   ) : null}
                   {engineRuns.data && !completedRuns.length ? (
                     <Empty title="No completed C++ engine runs yet">
@@ -278,7 +301,9 @@ export function MeshFlattenerScreen() {
                       </Select>
                     </Field>
                   ) : null}
-                  {selectedRunDetail.error ? <ErrorNotice error={selectedRunDetail.error} /> : null}
+                  {selectedRunDetail.error ? (
+                    <ErrorNotice error={selectedRunDetail.error} onRetry={() => void selectedRunDetail.refetch()} />
+                  ) : null}
                 </>
               ) : (
                 <Field label="Mesh asset (.obj)">
@@ -314,11 +339,17 @@ export function MeshFlattenerScreen() {
                   ))}
                 </Select>
               </Field>
+              {resources.error ? (
+                <ErrorNotice error={resources.error} onRetry={() => void resources.refetch()} />
+              ) : null}
             </div>
           </Panel>
 
           <Panel title="Flattening">
             <div className="space-y-3">
+              {capabilities.error ? (
+                <ErrorNotice error={capabilities.error} onRetry={() => void capabilities.refetch()} />
+              ) : null}
               <div className="grid gap-3 sm:grid-cols-2">
                 <Field label="Flattening algorithm">
                   <Select
@@ -383,7 +414,7 @@ export function MeshFlattenerScreen() {
               >
                 {starting ? "Starting…" : "Start flattening"}
               </Button>
-              {error ? <ErrorNotice error={error} /> : null}
+              {error ? <ErrorNotice error={error} onRetry={() => void start()} /> : null}
             </div>
           </Panel>
 

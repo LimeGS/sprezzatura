@@ -102,7 +102,16 @@ function MeshViewer({ projectId }: { projectId: string }) {
         description="Inspect saved 3D and flattened meshes, with existing CT textures. Viewing never starts processing."
       />
       {runsLoading ? <Loading label="Loading runs" /> : null}
-      {runsError ? <ErrorNotice error={runsError} /> : null}
+      {runsError ? (
+        <ErrorNotice
+          error={runsError}
+          onRetry={() => {
+            if (runs.error) void runs.refetch();
+            if (runsFirstPage.error) void runsFirstPage.refetch();
+            if (linkedRun.error) void linkedRun.refetch();
+          }}
+        />
+      ) : null}
       {!runsLoading && !availableRuns.length ? (
         <Empty title="No runs available">Existing authorized mesh outputs appear here.</Empty>
       ) : null}
@@ -160,7 +169,16 @@ function MeshViewer({ projectId }: { projectId: string }) {
             </div>
             <div className="min-w-0">
               {modelsLoading ? <Loading label="Loading mesh models" /> : null}
-              {modelsError ? <ErrorNotice error={modelsError} /> : null}
+              {modelsError ? (
+                <ErrorNotice
+                  error={modelsError}
+                  onRetry={() => {
+                    if (models.error) void models.refetch();
+                    if (modelsFirstPage.error) void modelsFirstPage.refetch();
+                    if (canUseLinkedModel && linkedModel.error) void linkedModel.refetch();
+                  }}
+                />
+              ) : null}
               {runId && linkedPath && !pickedRun && !pickedModel && (linkedModelResolved || modelsReady) && !model ? (
                 <Empty title="Linked mesh unavailable">
                   The requested mesh is not published in this run. Select another mesh explicitly.
@@ -202,8 +220,12 @@ export function ModelView({
   const [mode, setMode] = useState<ViewMode>(initiallyFlat && model.modes.flat.available ? "flat" : "3d");
   const [geometry, setGeometry] = useState<MeshGeometry | null>(null),
     [error, setError] = useState<unknown>(null);
+  const [errorSource, setErrorSource] = useState<"texture" | "download" | null>(null);
   const [loadError, setLoadError] = useState<unknown>(null);
   const [graphicsError, setGraphicsError] = useState<unknown>(null);
+  const [geometryAttempt, setGeometryAttempt] = useState(0);
+  const [textureAttempt, setTextureAttempt] = useState(0);
+  const [canvasGeneration, setCanvasGeneration] = useState(0);
   const [bitmap, setBitmap] = useState<ImageBitmap>(),
     [loadingTexture, setLoadingTexture] = useState(false);
   const path = { project_id: projectId, run_id: runId, model_id: model.id };
@@ -228,7 +250,7 @@ export function ModelView({
       worker.onmessage = null;
       worker.terminate();
     };
-  }, [geometryUrl, model]);
+  }, [geometryUrl, model, geometryAttempt]);
   const ct = mode.endsWith("-ct");
   useEffect(() => {
     setBitmap(undefined);
@@ -238,6 +260,7 @@ export function ModelView({
     let image: ImageBitmap | undefined;
     setLoadingTexture(true);
     setError(null);
+    setErrorSource(null);
     void (async () => {
       if (!model.texture) throw new Error("CT texture unavailable.");
       admitTexture(geometry, model.texture.width, model.texture.height);
@@ -260,6 +283,7 @@ export function ModelView({
     })().catch((reason) => {
       if (!controller.signal.aborted) {
         setError(reason);
+        setErrorSource("texture");
         setLoadingTexture(false);
       }
     });
@@ -267,9 +291,11 @@ export function ModelView({
       controller.abort();
       image?.close();
     };
-  }, [ct, textureUrl, model, geometry]);
+  }, [ct, textureUrl, model, geometry, textureAttempt]);
   const download = async () => {
     try {
+      setError(null);
+      setErrorSource(null);
       await downloadBoundFile(
         nativeUrl ?? apiUrl(componentOperation, { path: { ...path, part: "original" } }),
         model.path.split("/").pop() ?? "mesh.obj",
@@ -279,6 +305,7 @@ export function ModelView({
       );
     } catch (reason) {
       setError(reason);
+      setErrorSource("download");
     }
   };
   return (
@@ -294,6 +321,7 @@ export function ModelView({
             title={model.modes[value].reason ?? undefined}
             onClick={() => {
               setError(null);
+              setErrorSource(null);
               setMode(value);
             }}
           >
@@ -310,15 +338,43 @@ export function ModelView({
         Download original
       </Button>
       {model.notice ? <p className="text-xs text-muted-foreground">{model.notice}</p> : null}
-      {error ? <ErrorNotice error={error} /> : null}
-      {loadError ? <ErrorNotice error={loadError} /> : null}
-      {graphicsError ? <ErrorNotice error={graphicsError} /> : null}
+      {error ? (
+        <ErrorNotice
+          error={error}
+          onRetry={
+            errorSource === "download"
+              ? () => void download()
+              : () => {
+                  setError(null);
+                  setErrorSource(null);
+                  setTextureAttempt((n) => n + 1);
+                }
+          }
+        />
+      ) : null}
+      {loadError ? <ErrorNotice error={loadError} onRetry={() => setGeometryAttempt((n) => n + 1)} /> : null}
+      {graphicsError ? (
+        <ErrorNotice
+          error={graphicsError}
+          retryLabel="Reload viewer"
+          onRetry={() => {
+            setGraphicsError(null);
+            setCanvasGeneration((n) => n + 1);
+          }}
+        />
+      ) : null}
       {!geometry && model.modes["3d"].available && !loadError ? <Loading label="Loading full mesh" /> : null}
       {loadingTexture ? <Loading label="Loading saved CT texture" /> : null}
       {geometry ? (
         <>
           {!graphicsError ? (
-            <MeshCanvas geometry={geometry} mode={mode} texture={bitmap} onError={setGraphicsError} />
+            <MeshCanvas
+              key={canvasGeneration}
+              geometry={geometry}
+              mode={mode}
+              texture={bitmap}
+              onError={setGraphicsError}
+            />
           ) : null}
           <Badge>{geometry.indices.length / 3} faces</Badge>
           <p className="text-xs text-muted-foreground">

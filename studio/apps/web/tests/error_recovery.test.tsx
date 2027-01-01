@@ -90,6 +90,7 @@ test("ErrorNotice renders guidance, secondaryAction, custom retryLabel, and coll
     />,
   );
   assert.ok(html.includes('role="alert"'));
+  assert.ok(html.includes('aria-atomic="true"'));
   assert.ok(html.includes("ENGINE_UNAVAILABLE"));
   assert.ok(html.includes("Native C++ worker is unavailable"));
   assert.ok(html.includes("Custom flattener guidance"));

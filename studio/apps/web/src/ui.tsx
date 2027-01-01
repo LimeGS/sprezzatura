@@ -14,6 +14,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api, studioUser } from "./api/client";
 import type { Project } from "./api/types";
 import { describeError } from "./errorRecovery";
+import { cn } from "./lib/utils";
 import { isNativeEngine, Link, navigate, NATIVE_REDIRECT_SCREENS, matchRoute, routeTitle, useLocation } from "./router";
 import { Button as ShadcnButton } from "./components/ui/button";
 import { Input as ShadcnInput } from "./components/ui/input";
@@ -281,10 +282,55 @@ export function Empty({ title, children }: { title: string; children?: ReactNode
 
 export function Loading({ label = "Loading" }: { label?: string }) {
   return (
-    <div className="flex items-center gap-2 py-6 text-sm text-stone-400">
-      <span className="h-2 w-2 animate-pulse rounded-full bg-amber-300/80" />
+    <div
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+      className="flex items-center gap-2 py-6 text-sm text-stone-400"
+    >
+      <span aria-hidden="true" className="h-2 w-2 animate-pulse rounded-full bg-amber-300/80" />
       {label}…
     </div>
+  );
+}
+
+export type InlineNoticeTone = "status" | "warning" | "error";
+
+const INLINE_NOTICE_TONES: Record<InlineNoticeTone, string> = {
+  status: "text-sm text-muted-foreground",
+  warning: "text-sm text-amber-200",
+  error: "text-sm text-rose-300",
+};
+
+export function InlineNotice({
+  tone = "status",
+  id,
+  actions,
+  className,
+  as = "div",
+  children,
+}: {
+  tone?: InlineNoticeTone;
+  id?: string;
+  actions?: ReactNode;
+  className?: string;
+  as?: "div" | "p" | "span";
+  children?: ReactNode;
+}) {
+  const role = tone === "error" ? "alert" : "status";
+  const ariaLive = tone === "error" ? "assertive" : "polite";
+  const Tag = as;
+  return (
+    <Tag
+      id={id}
+      role={role}
+      aria-live={ariaLive}
+      aria-atomic="true"
+      className={cn(INLINE_NOTICE_TONES[tone], className)}
+    >
+      {children}
+      {actions}
+    </Tag>
   );
 }
 
@@ -310,7 +356,11 @@ export function ErrorNotice({
   const body = guidance ?? presentation.guidance;
   const hasRichLayout = Boolean(body || secondaryAction);
   return (
-    <div role="alert" className="rounded-lg border border-rose-500/30 bg-rose-950/20 px-4 py-3 text-sm">
+    <div
+      role="alert"
+      aria-atomic="true"
+      className="rounded-lg border border-rose-500/30 bg-rose-950/20 px-4 py-3 text-sm"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           {presentation.code ? (

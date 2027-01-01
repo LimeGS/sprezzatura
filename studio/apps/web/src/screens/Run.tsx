@@ -7,6 +7,7 @@ import {
   Button,
   Empty,
   ErrorNotice,
+  InlineNotice,
   KeyValue,
   Loading,
   PageHeader,
@@ -435,13 +436,11 @@ export function RunScreen({ runId }: { runId: string }) {
           </div>
         ) : null}
 
-        {actionError ? (
-          <div role="alert">
-            <ErrorNotice error={actionError} />
-          </div>
-        ) : null}
+        {actionError ? <ErrorNotice error={actionError} /> : null}
         {act.data && typeof act.data === "object" && "result" in (act.data as Record<string, unknown>) ? (
-          <p className="text-xs text-muted-foreground">Action accepted.</p>
+          <InlineNotice as="p" tone="status" className="text-xs text-muted-foreground">
+            Action accepted.
+          </InlineNotice>
         ) : null}
 
         <RunMonitor
@@ -487,7 +486,9 @@ export function RunScreen({ runId }: { runId: string }) {
                   total
                 </p>
               ) : (
-                <p className="text-sm text-amber-200">Enter a positive whole number within the sweep limit.</p>
+                <InlineNotice as="p" tone="error" className="text-sm text-amber-200">
+                  Enter a positive whole number within the sweep limit.
+                </InlineNotice>
               )}
               <p className="text-sm text-muted-foreground">
                 Reuse CT, fibres and the current field. Precision, GPU and tolerance stay unchanged. Stops at field;
@@ -539,7 +540,11 @@ export function RunScreen({ runId }: { runId: string }) {
                     title="Event stream"
                     actions={
                       <div className="flex items-center gap-2">
-                        {streamError ? <span className="text-[11px] text-rose-300">{streamError}</span> : null}
+                        {streamError ? (
+                          <InlineNotice as="span" tone="error" className="text-[11px] text-rose-300">
+                            {streamError}
+                          </InlineNotice>
+                        ) : null}
                         <Button
                           size="sm"
                           variant={streaming ? "subtle" : "ghost"}
@@ -960,7 +965,11 @@ export function RunScreen({ runId }: { runId: string }) {
                           />
                         ))}
                       </div>
-                      {resumeError ? <p className="basis-full text-sm text-rose-300">{resumeError}</p> : null}
+                      {resumeError ? (
+                        <InlineNotice as="p" tone="error" className="basis-full text-sm text-rose-300">
+                          {resumeError}
+                        </InlineNotice>
+                      ) : null}
                       <Button type="submit" size="sm" disabled={act.isPending}>
                         Resume with these options
                       </Button>
@@ -1033,7 +1042,11 @@ export function RunScreen({ runId }: { runId: string }) {
                           ))}
                         </div>
                       ) : null}
-                      {stageError ? <p className="basis-full text-sm text-rose-300">{stageError}</p> : null}
+                      {stageError ? (
+                        <InlineNotice as="p" tone="error" className="basis-full text-sm text-rose-300">
+                          {stageError}
+                        </InlineNotice>
+                      ) : null}
                       <Button type="submit" size="sm" disabled={act.isPending}>
                         Run stage
                       </Button>

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Tabs } from "radix-ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
@@ -14,6 +14,7 @@ import {
   Empty,
   ErrorNotice,
   Field,
+  InlineNotice,
   Input,
   KeyValue,
   Loading,
@@ -100,6 +101,19 @@ const ASSET_TABS = [
   ["other", "Other"],
 ];
 
+export const UPLOAD_PROGRESS_ANNOUNCE_MS = 1500;
+
+export function shouldAnnounceUploadProgress(
+  nextMessage: string,
+  now: number,
+  lastAnnouncedAt: number,
+  minIntervalMs = UPLOAD_PROGRESS_ANNOUNCE_MS,
+): boolean {
+  if (!nextMessage.startsWith("Uploading ")) return true;
+  if (lastAnnouncedAt === 0) return true;
+  return now - lastAnnouncedAt >= minIntervalMs;
+}
+
 export function ResourcesScreen() {
   const { project, role } = useProject();
   const simple = useStudioView() === "simple";
@@ -134,6 +148,14 @@ export function ResourcesScreen() {
   const [folderPath, setFolderPath] = useState<string | null>(null);
   const [progress, setProgress] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const lastUploadProgressAt = useRef(0);
+  const updateUploadProgress = (next: string) => {
+    const now = Date.now();
+    if (shouldAnnounceUploadProgress(next, now, lastUploadProgressAt.current)) {
+      lastUploadProgressAt.current = now;
+      setProgress(next);
+    }
+  };
   const [kindFilter, setKindFilter] = useState("");
   const [search, setSearch] = useState("");
   const [cursor, setCursor] = useState<string | null>(null);
@@ -259,8 +281,10 @@ export function ResourcesScreen() {
       let upload;
       if (mode === "upload") {
         if (!file) throw new Error("choose a file to upload");
+        lastUploadProgressAt.current = 0;
         setProgress("Hashing file…");
-        upload = await resumeUpload(project.id, file, setProgress);
+        upload = await resumeUpload(project.id, file, updateUploadProgress);
+        lastUploadProgressAt.current = 0;
         setProgress("Registering import…");
       }
       const job = await api<ImportJob>("create_import_v1_projects__project_id__imports_post", {
@@ -297,10 +321,14 @@ export function ResourcesScreen() {
       setSourcePath("");
       setSourceUrl("");
       setConfirmBinding(false);
+      lastUploadProgressAt.current = 0;
       setProgress(null);
       invalidate();
     },
-    onError: () => setProgress(null),
+    onError: () => {
+      lastUploadProgressAt.current = 0;
+      setProgress(null);
+    },
   });
 
   const verify = useMutation({
@@ -608,8 +636,12 @@ export function ResourcesScreen() {
             >
               {createImport.isPending ? "Working…" : mode === "upload" ? "Upload and import" : "Register import"}
             </Button>
-            {progress ? <span className="text-xs text-amber-200/80">{progress}</span> : null}
-            {message ? <span className="text-xs text-teal-200/80">{message}</span> : null}
+            <InlineNotice as="span" tone="status" className={progress ? "text-xs text-amber-200/80" : "sr-only"}>
+              {progress ?? ""}
+            </InlineNotice>
+            <InlineNotice as="span" tone="status" className={message ? "text-xs text-teal-200/80" : "sr-only"}>
+              {message ?? ""}
+            </InlineNotice>
           </div>
           {createImport.error ? <ErrorNotice error={createImport.error} /> : null}
         </form>

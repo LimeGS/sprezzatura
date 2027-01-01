@@ -10,6 +10,7 @@ import {
   Empty,
   ErrorNotice,
   Field,
+  InlineNotice,
   Input,
   KeyValue,
   Loading,
@@ -409,7 +410,11 @@ export function PlanScreen() {
             ) : (
               <p className="text-sm text-muted-foreground">No options for the selected recipe.</p>
             )}
-            {localError ? <p className="mt-3 text-sm text-rose-300">{localError}</p> : null}
+            {localError ? (
+              <InlineNotice as="p" tone="error" className="mt-3 text-sm text-rose-300">
+                {localError}
+              </InlineNotice>
+            ) : null}
             <div className="mt-6 flex flex-wrap items-center gap-3 border-t border-border pt-5">
               <Button
                 variant="primary"
@@ -462,7 +467,7 @@ export function PlanScreen() {
                 />
 
                 {plan.preflight.errors.length ? (
-                  <div>
+                  <InlineNotice tone="error" className="text-inherit">
                     <p className="mb-3 text-sm font-medium text-rose-300">Blocking errors</p>
                     <ul className="space-y-1">
                       {plan.preflight.errors.map((issue, index) => (
@@ -476,10 +481,10 @@ export function PlanScreen() {
                         </li>
                       ))}
                     </ul>
-                  </div>
+                  </InlineNotice>
                 ) : null}
                 {plan.preflight.warnings.length ? (
-                  <div>
+                  <InlineNotice tone="warning" className="text-inherit">
                     <p className="mb-3 text-sm font-medium text-amber-300">Warnings</p>
                     <ul className="space-y-1">
                       {plan.preflight.warnings.map((issue, index) => (
@@ -491,7 +496,7 @@ export function PlanScreen() {
                         </li>
                       ))}
                     </ul>
-                  </div>
+                  </InlineNotice>
                 ) : null}
 
                 {plan.preview ? (

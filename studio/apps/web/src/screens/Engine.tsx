@@ -20,6 +20,7 @@ import {
   Empty,
   ErrorNotice,
   Field,
+  InlineNotice,
   Input,
   PageHeader,
   Panel,
@@ -903,9 +904,9 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
               </p>
             )}
           {data && !data.diagnostic && ["FAILED", "REJECTED", "RECONCILIATION_REQUIRED"].includes(data.status) && (
-            <p className="text-sm text-amber-200">
+            <InlineNotice as="p" tone="error" className="text-sm text-amber-200">
               Check the input revisions and recipe. The worker log contains the diagnostic.
-            </p>
+            </InlineNotice>
           )}
           {data?.manifest_sha256 && selected?.resume && (
             <Panel title="Continue or verify run">

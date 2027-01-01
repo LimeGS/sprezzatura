@@ -117,7 +117,7 @@ test('command links, option filters and mobile reference tables', async ({ page 
   await page.goto('ref/commands/')
   const rows = page.locator('article .reference-table tbody tr:visible')
   const input = page.getByRole('searchbox', { name: 'Filter reference' })
-  await expect(rows).toHaveCount(86)
+  await expect(rows).toHaveCount(90)
   await rows.getByRole('link', { name: 'reconstruct', exact: true }).click()
   await input.fill('--surface-precision')
   await expect(rows).toHaveCount(1)

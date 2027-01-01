@@ -36,10 +36,7 @@ Unless the option specifies a different syntax, use JSON numbers for numeric arg
 
 ## Coverage limits
 
-At the baseline, the [native parser](../../apps/native/workflow.cpp) also reads
-`--surface-cuda` and `--surface-precision` for `reconstruct` and `benchmark`.
-The catalogue omits those switches. Do not assume generated Python or queue support.
-These forms also need special handling.
+These forms need special handling.
 
 | Form | Meaning and selection |
 | --- | --- |

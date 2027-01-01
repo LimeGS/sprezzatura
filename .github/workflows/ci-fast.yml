@@ -88,6 +88,6 @@ jobs:
         run: |
           make verify-pilot PYTHON=python BINARY="$RUNNER_TEMP/fast/sprezzatura-native" -j4 > "$RUNNER_TEMP/vp.log" 2>&1 || {
             cat "$RUNNER_TEMP/vp.log"
-            python -c 'import json,pathlib,sys; t=pathlib.Path(sys.argv[1]).read_text(); i=t.find("{\"candidate\""); d=json.loads(t[i:]) if i>=0 else {}; f=[str(r.get("check"))+"(rc="+str(r.get("exit"))+"): "+str(r.get("errors") or r.get("output") or "")[-200:] for r in d.get("results",[]) if r.get("status")!="PASS"]; print("::error::"+(" | ".join(f) if f else t[-400:]).replace("\n"," "))' "$RUNNER_TEMP/vp.log"
+            python -c 'import json,pathlib,sys; t=pathlib.Path(sys.argv[1]).read_text(errors="replace"); i=t.find("{\"candidate\""); d=json.JSONDecoder().raw_decode(t[i:])[0] if i>=0 else {}; f=[str(r.get("check"))+"(rc="+str(r.get("exit"))+"): "+str(r.get("errors") or r.get("output") or "")[-180:] for r in d.get("results",[]) if r.get("status")!="PASS"]; print("::error::"+(" | ".join(f) if f else t[-400:]).replace("\n"," ").replace("%","%25"))' "$RUNNER_TEMP/vp.log" || echo "::error::vp-parse-failed"
             exit 2
           }

@@ -81,7 +81,7 @@ jobs:
         if: steps.plan.outputs.native == 'true'
         run: |
           cmake -S . -B "$RUNNER_TEMP/fast" -DCMAKE_BUILD_TYPE=Release -DWF_WERROR=ON -DWF_WORKFLOW=OFF -DWF_CT=ON -DWF_NN=ON
-          cmake --build "$RUNNER_TEMP/fast" --parallel 4
+          cmake --build "$RUNNER_TEMP/fast" --parallel 4 > "$RUNNER_TEMP/build.log" 2>&1 || { tail -n 80 "$RUNNER_TEMP/build.log"; echo "::error::$(grep -E 'error:|undefined reference|Error ' "$RUNNER_TEMP/build.log" | head -n 10 | tr '\n' ' ')"; exit 2; }
           ctest --test-dir "$RUNNER_TEMP/fast" --parallel 4 --output-on-failure --no-tests=error
       - name: Compare the native solver with the rational oracle
         if: steps.plan.outputs.native == 'true'

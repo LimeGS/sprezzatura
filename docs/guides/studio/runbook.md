@@ -39,12 +39,51 @@ The smoke test needs free ports 8000, 8010 and 5173.
 Set `STUDIO_ENGINE_BIN` to the absolute C++ executable path. The launcher
 defaults to the sibling `sprezzatura-mesh` for display.
 
+`studio/tools/local_stack.sh` launches `$STUDIO_ENGINE_BIN worker`, `studio-preview`,
+`studio-api`, and `studio-scheduler` directly on the host without Docker.
+
 ```sh
 bash ./tools/local_stack.sh start
 bash ./tools/local_stack.sh status
 bash ./tools/local_stack.sh logs
 bash ./tools/local_stack.sh stop
 ```
+
+To serve the built Web UI on `http://127.0.0.1:8000/`, build the frontend
+(`npm --prefix apps/web run build`, also run by `make verify`) and set
+`STUDIO_WEB_ROOT` to the built directory before starting the stack:
+
+```sh
+export STUDIO_WEB_ROOT="$PWD/apps/web/dist"
+bash ./tools/local_stack.sh start
+```
+
+(`studio/tools/install.sh` records `STUDIO_WEB_ROOT` in `.studio-runtime.sh`
+automatically; when `STUDIO_WEB_ROOT` is unset, port 8000 serves the API only.)
+For frontend live reload during development, run `npm run dev` in `studio/apps/web`
+and open `http://127.0.0.1:5173/`.
+
+## Production deployment
+
+Quick-start and local evaluation setups are not production deployments. Before
+exposing Studio to remote or multi-user access, configure:
+
+- **OIDC authentication:** set `STUDIO_ENV=production`, `STUDIO_AUTH_MODE=oidc`,
+  `STUDIO_OIDC_ISSUER`, and `STUDIO_OIDC_AUDIENCE` with HTTPS OIDC endpoints
+  (and `STUDIO_OIDC_JWKS_URL` / `STUDIO_OIDC_ADMIN_GROUP` as required).
+- **HTTPS reverse proxy:** set `STUDIO_REQUIRE_HTTPS=1` and terminate TLS at a
+  reviewed reverse proxy or gateway that forwards the trusted HTTPS scheme and
+  streams SSE without buffering.
+- **Loopback-only Compose ports:** keep published Compose ports bound to
+  `127.0.0.1` (`studio/docker-compose.yml`) and route external traffic only
+  through the reviewed proxy.
+- **Distinct service tokens:** provision separate `STUDIO_WORKER_TOKEN` and
+  `STUDIO_PREVIEW_TOKEN` values of at least 24 characters without a `dev-`
+  prefix; `STUDIO_ENV=production` rejects shared or default tokens at startup.
+
+Installation or local smoke checks do not establish OIDC, GPU, or production
+qualification. Track remaining production release gates in the
+[native Studio release checklist](../../migration/native-studio.md).
 
 ## Troubleshooting
 

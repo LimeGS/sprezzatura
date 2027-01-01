@@ -29,7 +29,14 @@ make smoke
 
 `make smoke` runs MCP and Chromium against a temporary database, private queue and local worker. Ports 8000, 8010 and 5173 must be free. Override `STUDIO_ENGINE_BIN` with the absolute path of an existing CMake build if needed. The full compatibility browser suite runs with `make e2e`. Its saved UI examples exercise historical behavior separately from native execution.
 
-The optional Ubuntu installer at `tools/install.sh` builds the worker from the parent checkout. Start the host services with `tools/local_stack.sh start` and stop them with `tools/local_stack.sh stop`. The Web and API default to native mode. The historical test server explicitly selects the old reference screens and control-plane routes. Keep those settings out of deployments.
+The optional Ubuntu installer at `tools/install.sh` builds the native C++ worker from the parent checkout via CMake without using `sudo` or invoking a separate CLI installer. Before building, `tools/install.sh` enforces these preflight checks:
+
+- Ubuntu 24.04 on `x86_64` Linux (`/etc/os-release` with `ID=ubuntu` and `VERSION_ID=24.04`).
+- Required tools on `PATH`: `git`, `cmake`, `uv`, `node`, and `npm`.
+- Node.js `v22.*` (the installer does not modify your system Node installation).
+- Git `origin` URL matching `https://github.com/LimeGS/sprezzatura.git` or `git@github.com:LimeGS/sprezzatura.git`, inside a complete parent checkout containing `CMakeLists.txt`, `apps/native`, and `engine`.
+
+It writes private `.studio-runtime.sh` (including `STUDIO_WEB_ROOT` pointing to `apps/web/dist`) and leaves services stopped. Start the host services with `tools/local_stack.sh start` and stop them with `tools/local_stack.sh stop`. The Web and API default to native mode. The historical test server explicitly selects the old reference screens and control-plane routes. Keep those settings out of deployments.
 
 ## Upload and backup recovery
 

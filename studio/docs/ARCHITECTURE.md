@@ -1,5 +1,7 @@
 # Architecture
 
+> **Archived (historical CLI-image deployment):** This document describes the retired CLI-image and Docker-socket architecture and is retained only for historical traceability. For the active native Studio architecture and deployment guides, use [docs/guides/studio/architecture.md](../../docs/guides/studio/architecture.md), [docs/guides/studio/runbook.md](../../docs/guides/studio/runbook.md), and [studio/README.md](../README.md).
+
 ## Shape
 
 ```

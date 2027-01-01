@@ -26,6 +26,7 @@ import {
   formatDate,
   pretty,
   stateTone,
+  useConfirm,
   useProject,
   useStudioView,
 } from "../ui";
@@ -102,6 +103,7 @@ const ASSET_TABS = [
 
 export function ResourcesScreen() {
   const { project, role } = useProject();
+  const confirm = useConfirm();
   const simple = useStudioView() === "simple";
   const native = isNativeEngine();
   const client = useQueryClient();
@@ -260,7 +262,15 @@ export function ResourcesScreen() {
       if (mode === "upload") {
         if (!file) throw new Error("choose a file to upload");
         setProgress("Hashing file…");
-        upload = await resumeUpload(project.id, file, setProgress);
+        upload = await resumeUpload(project.id, file, setProgress, {
+          confirmDuplicate: (selectedFile) =>
+            confirm({
+              title: "Import a second copy?",
+              description: `"${selectedFile.name}" (${formatBytes(selectedFile.size)}) was already imported in this session. Importing it again will create a duplicate resource.`,
+              confirmLabel: "Import copy",
+              tone: "default",
+            }),
+        });
         setProgress("Registering import…");
       }
       const job = await api<ImportJob>("create_import_v1_projects__project_id__imports_post", {
@@ -914,12 +924,14 @@ export function ResourcesScreen() {
                     size="sm"
                     variant="danger"
                     disabled={archive.isPending}
-                    onClick={() => {
-                      if (
-                        window.confirm(
-                          `Archive ${detail.data?.name}? The payload remains on disk; the resource stops being available.`,
-                        )
-                      ) {
+                    onClick={async () => {
+                      const ok = await confirm({
+                        title: "Archive resource?",
+                        description: `Archive "${detail.data?.name ?? "this resource"}"? The payload remains on disk, but the resource will no longer be available for new runs.`,
+                        confirmLabel: "Archive",
+                        tone: "danger",
+                      });
+                      if (ok) {
                         archive.mutate(selected);
                       }
                     }}

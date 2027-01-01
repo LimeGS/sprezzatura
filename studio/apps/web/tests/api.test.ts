@@ -522,15 +522,27 @@ test("resumeUpload handles fresh, resumed, complete, 404, importing, consumed, a
       });
     await assert.rejects(() => resumeUpload("p1", file, () => {}), /already being imported/);
 
-    // 5. CONSUMED rejects if confirm returns false, re-uploads if confirm returns true
+    // 5. CONSUMED rejects by default or if confirmDuplicate returns false, re-uploads if confirmDuplicate returns true
     getResponse = () =>
       new Response(JSON.stringify({ id: "u-1", state: "CONSUMED", offset: file.size, expected_sha256: expectedSha }), {
         status: 200,
       });
-    (globalThis.window as unknown as { confirm: () => boolean }).confirm = () => false;
     await assert.rejects(() => resumeUpload("p1", file, () => {}), /Already imported/);
-    (globalThis.window as unknown as { confirm: () => boolean }).confirm = () => true;
-    const secondCopy = await resumeUpload("p1", file, () => {});
+    let confirmedFile: File | null = null;
+    await assert.rejects(
+      () =>
+        resumeUpload("p1", file, () => {}, {
+          confirmDuplicate: async (f) => {
+            confirmedFile = f;
+            return false;
+          },
+        }),
+      /Already imported/,
+    );
+    assert.equal(confirmedFile, file);
+    const secondCopy = await resumeUpload("p1", file, () => {}, {
+      confirmDuplicate: async () => true,
+    });
     assert.equal(secondCopy.id, "u-2");
 
     // 6. 404 on stored session starts a fresh upload; non-404 rethrows

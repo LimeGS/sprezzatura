@@ -33,6 +33,7 @@ import {
   formatDate,
   pretty,
   stateTone,
+  useConfirm,
   useProject,
 } from "../ui";
 import { Link } from "../router";
@@ -41,6 +42,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from ".
 
 export function AdminScreen() {
   const { project, role } = useProject();
+  const confirm = useConfirm();
   const client = useQueryClient();
   const isAdmin = role === "admin";
   const canOperate = isAdmin || role === "operator";
@@ -493,8 +495,42 @@ export function AdminScreen() {
                 size="sm"
                 variant="danger"
                 disabled={retentionApply.isPending || !preview.candidates.length}
-                onClick={() => {
-                  if (window.confirm(`Delete ${preview.candidates.length} candidate path(s)? This cannot be undone.`)) {
+                onClick={async () => {
+                  const candidateCount = preview.candidates.length;
+                  const visibleCandidates = preview.candidates.slice(0, 5);
+                  const remainingCount = candidateCount - visibleCandidates.length;
+                  const ok = await confirm({
+                    title: "Apply retention cleanup?",
+                    description: `Delete ${candidateCount} candidate path${candidateCount === 1 ? "" : "s"} and free ${formatBytes(preview.candidate_bytes)} of storage? This cannot be undone.${preview.protected.length ? ` ${preview.protected.length} protected run${preview.protected.length === 1 ? "" : "s"} stay in place.` : ""}`,
+                    details: (
+                      <div className="divide-y divide-border/60 rounded-md border border-border/80 bg-background/60">
+                        {visibleCandidates.map((candidate) => (
+                          <div
+                            key={candidate.path}
+                            className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
+                          >
+                            <div className="flex min-w-0 items-center gap-2">
+                              <span className="truncate font-mono text-stone-200">{candidate.path}</span>
+                              <span className="inline-flex shrink-0 items-center rounded border border-amber-500/20 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-400">
+                                {candidate.reason || candidate.kind}
+                              </span>
+                            </div>
+                            <span className="shrink-0 font-mono text-stone-300 tabular-nums">
+                              {formatBytes(candidate.bytes)}
+                            </span>
+                          </div>
+                        ))}
+                        {remainingCount > 0 ? (
+                          <div className="px-3.5 py-2 text-xs text-muted-foreground">
+                            +{remainingCount} more candidate path{remainingCount === 1 ? "" : "s"}
+                          </div>
+                        ) : null}
+                      </div>
+                    ),
+                    confirmLabel: "Apply cleanup",
+                    tone: "danger",
+                  });
+                  if (ok) {
                     retentionApply.mutate();
                   }
                 }}
@@ -554,7 +590,20 @@ export function AdminScreen() {
                   <span className="text-muted-foreground">{pin.reason ?? "no reason"}</span>
                   <span className="text-muted-foreground">{pin.created_by}</span>
                   {canOperate ? (
-                    <Button size="sm" variant="ghost" className="ml-auto" onClick={() => deletePin.mutate(pin.id)}>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="ml-auto"
+                      onClick={async () => {
+                        const ok = await confirm({
+                          title: "Unpin revision?",
+                          description: `Unpin revision ${pin.revision_id.slice(0, 12)}…${pin.reason ? ` (${pin.reason})` : ""}? Retention cleanup will be able to reclaim its storage once unpinned.`,
+                          confirmLabel: "Unpin",
+                          tone: "danger",
+                        });
+                        if (ok) deletePin.mutate(pin.id);
+                      }}
+                    >
                       Unpin
                     </Button>
                   ) : null}
@@ -588,7 +637,15 @@ export function AdminScreen() {
                       size="sm"
                       variant="ghost"
                       className="ml-auto"
-                      onClick={() => releaseReservation.mutate(reservation.id)}
+                      onClick={async () => {
+                        const ok = await confirm({
+                          title: "Release storage reservation?",
+                          description: `Release the ${formatBytes(reservation.bytes)} reservation for ${reservation.run_id ? `run ${reservation.run_id.slice(0, 8)}` : "this project"}? Held storage quota will become available to other runs.`,
+                          confirmLabel: "Release",
+                          tone: "danger",
+                        });
+                        if (ok) releaseReservation.mutate(reservation.id);
+                      }}
                     >
                       Release
                     </Button>
@@ -740,7 +797,15 @@ export function AdminScreen() {
                       size="sm"
                       variant="ghost"
                       className="ml-auto"
-                      onClick={() => deleteBookmark.mutate(bookmark.id)}
+                      onClick={async () => {
+                        const ok = await confirm({
+                          title: "Delete bookmark?",
+                          description: `Remove bookmark "${bookmark.name}" (${bookmark.target_type})? The underlying target will not be deleted.`,
+                          confirmLabel: "Delete",
+                          tone: "danger",
+                        });
+                        if (ok) deleteBookmark.mutate(bookmark.id);
+                      }}
                     >
                       Delete
                     </Button>

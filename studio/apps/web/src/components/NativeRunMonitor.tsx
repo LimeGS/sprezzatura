@@ -5,7 +5,8 @@ import { newIdempotencyKey } from "../api/idempotency";
 import type { EngineAttemptReport, EngineEvent, EngineEvents } from "../api/schema";
 import { AttemptHistory, EngineProducts } from "../screens/Engine";
 import type { EngineOperation, EngineRun } from "../screens/engineHelpers";
-import { Badge, Button, ErrorNotice, Loading, Panel, useProject } from "../ui";
+import { Square } from "lucide-react";
+import { Badge, Button, ErrorNotice, Loading, Panel, useConfirm, useProject } from "../ui";
 import { ProgressBar } from "./ui/progress";
 import { extractLatestNativeProgress, formatSpan, isNativeTerminal, nativeStatusTone } from "./nativeMonitorHelpers";
 
@@ -23,6 +24,7 @@ export function NativeRunMonitor({
   const path = { project_id: projectId, run_id: runId };
   const stopKey = useRef<{ attempt: string; key: string } | null>(null);
   const { role } = useProject();
+  const confirm = useConfirm();
   const canOperate = role === "operator" || role === "admin";
   const [eventCursor, setEventCursor] = useState(0);
   const [seenEvents, setSeenEvents] = useState<EngineEvent[]>([]);
@@ -139,7 +141,22 @@ export function NativeRunMonitor({
               {errorsCount > 0 ? <Badge tone="bad">{errorsCount} errors</Badge> : null}
             </div>
             {canStop ? (
-              <Button size="sm" disabled={stop.isPending} onClick={() => stop.mutate()}>
+              <Button
+                size="sm"
+                variant="subtle"
+                disabled={stop.isPending}
+                className="border border-red-500/70 bg-transparent text-red-400 hover:bg-red-500/10 dark:border-red-500/70 dark:bg-transparent dark:text-red-400 dark:hover:bg-red-500/10"
+                onClick={async () => {
+                  const ok = await confirm({
+                    title: "Request stop for this job?",
+                    description: `Send a stop signal to ${data.command} (${data.status.toLowerCase()})? Active work will halt at the next safe checkpoint.`,
+                    confirmLabel: "Request stop",
+                    tone: "danger",
+                  });
+                  if (ok) stop.mutate();
+                }}
+              >
+                <Square className="size-3.5" aria-hidden="true" />
                 Request stop
               </Button>
             ) : null}

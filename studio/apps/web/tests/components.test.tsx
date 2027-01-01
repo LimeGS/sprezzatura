@@ -6,6 +6,17 @@ import { QueryClient } from "@tanstack/react-query";
 import { ApiError } from "../src/api/client";
 import type { Attempt, FieldMonitor, MeshMonitor, Project, RunMonitoring } from "../src/api/types";
 import { Badge as ShadcnBadge } from "../src/components/ui/badge";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "../src/components/ui/alert-dialog";
 import { Button as ShadcnButton } from "../src/components/ui/button";
 import {
   Card,
@@ -47,6 +58,7 @@ import { ToggleGroup, ToggleGroupItem } from "../src/components/ui/toggle-group"
 import {
   Badge,
   Button,
+  ConfirmDialogProvider,
   Empty,
   ErrorNotice,
   Field,
@@ -65,6 +77,7 @@ import {
   Stat,
   stateTone,
   Textarea,
+  useConfirm,
   useProject,
   useStudioView,
 } from "../src/ui";
@@ -1533,6 +1546,10 @@ test("NativeRunMonitor renders loading, active progress, role-gated stop action,
       assert.ok(activeHtml.includes("Extraction job"));
       assert.ok(activeHtml.includes("RUNNING"));
       assert.equal(activeHtml.includes("Request stop"), role === "operator");
+      if (role === "operator") {
+        assert.ok(activeHtml.includes("border-red-500/70"));
+        assert.ok(activeHtml.includes("text-red-400"));
+      }
       assert.ok(activeHtml.includes("1 warnings"));
       assert.ok(activeHtml.includes("3 / 10"));
       assert.ok(activeHtml.includes("About 1m 10s remaining"));
@@ -2189,6 +2206,60 @@ test("RunsScreen and RunScreen render populated, failed, artifacts, and operator
     );
     assert.ok(continueHtml.includes("Continue from the saved field checkpoint"));
     assert.ok(continueHtml.includes("Run additional sweeps"));
+    assert.ok(continueHtml.includes("Will run 4 additional sweeps (6 total) with unchanged inputs"));
+  } finally {
+    env.restore();
+  }
+});
+
+/* ------------------------------------------- AlertDialog & ConfirmDialogProvider */
+
+test("AlertDialog primitives render trigger and closed root cleanly", () => {
+  const html = renderToStaticMarkup(
+    <AlertDialog>
+      <AlertDialogTrigger>Open confirm</AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Delete item?</AlertDialogTitle>
+          <AlertDialogDescription>This cannot be undone.</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction>Delete</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>,
+  );
+  assert.ok(html.includes("Open confirm"));
+  assert.ok(html.includes('data-slot="alert-dialog-trigger"'));
+});
+
+test("ConfirmDialogProvider renders children and resolves useConfirm fallback safely when unmounted", async () => {
+  const env = installBrowserEnv("http://localhost:5173/admin");
+  try {
+    let capturedConfirm: ReturnType<typeof useConfirm> | null = null;
+    function Probe() {
+      capturedConfirm = useConfirm();
+      return <span>Probe ready</span>;
+    }
+
+    const html = renderWithQuery(
+      <ConfirmDialogProvider>
+        <Probe />
+      </ConfirmDialogProvider>,
+    );
+    assert.ok(html.includes("Probe ready"));
+    assert.equal(typeof capturedConfirm, "function");
+
+    // Outside provider, useConfirm falls back safely without throwing and resolves to false
+    let fallbackFn: ReturnType<typeof useConfirm> | null = null;
+    function OutsideProbe() {
+      fallbackFn = useConfirm();
+      return <span>Outside</span>;
+    }
+    const outsideHtml = renderWithQuery(<OutsideProbe />);
+    assert.ok(outsideHtml.includes("Outside"));
+    assert.equal(await fallbackFn!({ title: "Test", description: "Desc" }), false);
   } finally {
     env.restore();
   }

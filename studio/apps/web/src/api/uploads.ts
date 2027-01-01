@@ -10,7 +10,16 @@ export interface UploadSession {
   expected_sha256: string;
 }
 
-export async function resumeUpload(project: string, file: File, progress: (message: string) => void) {
+export interface ResumeUploadOptions {
+  confirmDuplicate?: (file: File) => Promise<boolean> | boolean;
+}
+
+export async function resumeUpload(
+  project: string,
+  file: File,
+  progress: (message: string) => void,
+  options?: ResumeUploadOptions,
+) {
   const expectedSha = await digest(file);
   const key = `studio.upload:${project}:${expectedSha}:${file.name}`;
   const id = sessionStorage.getItem(key);
@@ -22,8 +31,11 @@ export async function resumeUpload(project: string, file: File, progress: (messa
       });
       if (previous.expected_sha256 === expectedSha && ["OPEN", "COMPLETE"].includes(previous.state)) session = previous;
       if (previous.state === "IMPORTING") throw new Error("This upload is already being imported.");
-      if (previous.state === "CONSUMED" && !window.confirm("This file was already imported. Import a second copy?")) {
-        throw new Error("Already imported. Check Import jobs for the result.");
+      if (previous.state === "CONSUMED") {
+        const shouldReimport = options?.confirmDuplicate ? await options.confirmDuplicate(file) : false;
+        if (!shouldReimport) {
+          throw new Error("Already imported. Check Import jobs for the result.");
+        }
       }
     } catch (error) {
       if (!(error instanceof ApiError && error.status === 404)) throw error;

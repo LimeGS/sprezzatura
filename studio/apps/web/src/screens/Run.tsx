@@ -18,6 +18,7 @@ import {
   formatDate,
   pretty,
   stateTone,
+  useConfirm,
   useProject,
   useStudioView,
 } from "../ui";
@@ -93,6 +94,7 @@ const PRIMARY_ACTIONS = new Set(["stop", "resume", "retry"]);
 
 export function RunScreen({ runId }: { runId: string }) {
   const { project, role } = useProject();
+  const confirm = useConfirm();
   const view = useStudioView();
   const native = isNativeEngine();
   const client = useQueryClient();
@@ -318,8 +320,34 @@ export function RunScreen({ runId }: { runId: string }) {
           ? "border border-red-500/70 bg-transparent text-red-400 hover:bg-red-500/10 dark:border-red-500/70 dark:bg-transparent dark:text-red-400 dark:hover:bg-red-500/10"
           : undefined
       }
-      onClick={() => {
-        if (DESTRUCTIVE.has(action) && !window.confirm(`${ACTION_LABELS[action] ?? action} this run?`)) return;
+      onClick={async () => {
+        if (DESTRUCTIVE.has(action)) {
+          const label = ACTION_LABELS[action] ?? action;
+          const detailsByAction: Record<string, { title: string; description: string; confirmLabel: string }> = {
+            force_kill: {
+              title: "Force kill this run?",
+              description: `Immediately terminate "${detail.name}" without waiting for a clean checkpoint. In-flight progress may be lost.`,
+              confirmLabel: "Force kill",
+            },
+            mark_terminated: {
+              title: "Mark run as terminated?",
+              description: `Mark "${detail.name}" as terminated in Studio. Use this only if the underlying process is no longer running.`,
+              confirmLabel: "Mark terminated",
+            },
+            cancel: {
+              title: "Cancel this run?",
+              description: `Cancel "${detail.name}" and stop any queued or active execution. This cannot be undone.`,
+              confirmLabel: "Cancel run",
+            },
+          };
+          const copy = detailsByAction[action] ?? {
+            title: `${label} this run?`,
+            description: `Apply "${label}" to "${detail.name}"? This cannot be undone.`,
+            confirmLabel: label,
+          };
+          const ok = await confirm({ ...copy, tone: "danger" });
+          if (!ok) return;
+        }
         act.mutate(action);
       }}
     >
@@ -459,12 +487,6 @@ export function RunScreen({ runId }: { runId: string }) {
               onSubmit={(event) => {
                 event.preventDefault();
                 if (!validExtra || !support?.available || !currentFieldEvidence || act.isPending) return;
-                if (
-                  !window.confirm(
-                    `Run ${extra} additional sweeps (${fieldResult.sweep_budget + extra} total) on this checkpoint? Inputs, precision and tolerance stay unchanged. This may still not converge.`,
-                  )
-                )
-                  return;
                 act.mutate({ action: "resume", payload: { additional_field_sweeps: extra } });
               }}
             >
@@ -498,12 +520,20 @@ export function RunScreen({ runId }: { runId: string }) {
                   {support?.reason ?? "This server has not enabled field continuation."}
                 </p>
               ) : null}
-              <Button
-                type="submit"
-                disabled={!validExtra || !support?.available || !currentFieldEvidence || act.isPending}
-              >
-                Run additional sweeps
-              </Button>
+              <div className="flex flex-wrap items-center gap-3">
+                <Button
+                  type="submit"
+                  disabled={!validExtra || !support?.available || !currentFieldEvidence || act.isPending}
+                >
+                  Run additional sweeps
+                </Button>
+                {validExtra ? (
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    Will run {extra} additional sweeps ({fieldResult.sweep_budget + extra} total) with unchanged inputs,
+                    precision, and tolerance.
+                  </span>
+                ) : null}
+              </div>
             </form>
           </Panel>
         ) : null}
@@ -989,10 +1019,6 @@ export function RunScreen({ runId }: { runId: string }) {
                           return;
                         }
                         setStageError(null);
-                        if (
-                          !window.confirm(`Run ${STAGE_LABELS[operation] ?? operation} on this run's output directory?`)
-                        )
-                          return;
                         act.mutate({ action: "stage", payload: { operation_id: operation, parameters } });
                       }}
                     >
@@ -1034,9 +1060,17 @@ export function RunScreen({ runId }: { runId: string }) {
                         </div>
                       ) : null}
                       {stageError ? <p className="basis-full text-sm text-rose-300">{stageError}</p> : null}
-                      <Button type="submit" size="sm" disabled={act.isPending}>
-                        Run stage
-                      </Button>
+                      <div className="flex flex-wrap items-center gap-3">
+                        <Button type="submit" size="sm" disabled={act.isPending}>
+                          Run stage
+                        </Button>
+                        <span className="text-xs text-muted-foreground">
+                          Runs{" "}
+                          {STAGE_LABELS[stageOperation || detail.stage_operations![0]] ??
+                            (stageOperation || detail.stage_operations![0])}{" "}
+                          on this run&apos;s output directory as a new attempt.
+                        </span>
+                      </div>
                       <p className="basis-full text-sm text-muted-foreground">
                         Runs the CLI command on this run's output as a new attempt, like resume. The same action is
                         available through the API and MCP (<code>run_action</code> with <code>stage</code>).

@@ -7,6 +7,7 @@ Keep a small CPU comparison with the same observations and scientific controls.
 
 | Strategy | Suitable case | What survives an interruption |
 | --- | --- | --- |
+| [`scroll whole-solve`](../guides/field/native-whole-scroll-cuda.md) *(recommended for full scrolls)* | Full 21 cm scroll on 1–4 GPUs with compact `SPZOBS1` slabs (sub-2 TB disk) | Completed super-bands (`--resume`, optional `--delete-raw-npz`). |
 | Native `run` with `solver.mode` set to `resident` | Grid, observations and solver workspace fit in memory | Committed stages. The interrupted field calculation can restart. |
 | Native `run` with `solver.mode` set to `session` | CPU FP64 solve with numerical checkpoints | Committed progress under `state/`. Use an absolute iteration budget. |
 | `scroll solve` | One global field with local window updates | Completed sweeps. A restart can repeat work from the unfinished sweep. |
@@ -64,7 +65,7 @@ Changing the recipe requires a new workspace. See the [preconditioner constraint
 | --- | --- | --- |
 | Model inference | `reconstruct --device` or the model command | Examine worker identity, precision, batch and effective device. |
 | Field calculation | `reconstruct --solver-device` or `solver.device` in a recipe | Examine the field receipt and the matching solver library. |
-| UV refinement | [Direct CUDA SLIM](../guides/surfaces/native-slim-cpu.md#optional-direct-cuda-solver) in a supported profile | Examine the library digest, projection, energy and convergence in the flattening receipt. |
+| UV refinement | [Direct CUDA SLIM](../guides/surfaces/native-slim-cpu.md#optional-direct-cuda-solver) (`--surface-cuda`, `--surface-precision mixed`; `WF_GPU_SLIM_PCG=1` forces low-VRAM FP64 Jacobi PCG) | Examine the library digest, projection, energy and convergence in the flattening receipt. |
 
 Run the [single-GPU comparison](../tutorials/native-gpu.md) before you use a device for production.
 A working model backend gives no evidence for the field solver or flattening backend.

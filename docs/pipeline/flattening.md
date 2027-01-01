@@ -80,6 +80,7 @@ Use the [staged procedure](README.md#run-one-stage-at-a-time) to examine the mes
 | `cuda-slim` | Use a supported GPU library with the configured digest. Examine `slim_backend` in the receipt. |
 | `existing` | Preserve the UV coordinates of an imported OBJ mesh. |
 | `fibre-slim` | Compare orientation with the material directions. Examine `flipped_faces` and `stretch_p95`. |
+| `turn-slim` | **Recommended for single-turn S-folds/hairpins** via `extract-sheet` (3D manifold flatten, Z-slab snap, and global Huber-IRLS sheet locking). |
 | `spiral` | For an angular chart, supply `surface.spiral` with the axis, columns, rows and Z sampling. |
 
 For `slim` and `cuda-slim`, start with `surface.seed` set to `lscm`.

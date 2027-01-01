@@ -241,7 +241,7 @@ export function render({ page, tree, script, style, previous, next }) {
     '<link data-portal-style rel="stylesheet" href="' +
     base +
     style +
-    '"><script>try{document.documentElement.dataset.theme=localStorage.spzTheme==="dark"?"dark":"light"}catch{}</script></head><body>' +
+    '"><script>try{document.documentElement.dataset.theme=localStorage.spzTheme==="light"?"light":"dark"}catch{document.documentElement.dataset.theme="dark"}</script></head><body>' +
     body +
     '<script type="module" src="' +
     base +

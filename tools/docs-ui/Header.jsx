@@ -98,7 +98,7 @@ function Find({ base, close }) {
 
 export function Header({ base, section }) {
   const [menu, toggle] = useState(false),
-    [dark, theme] = useState(false),
+    [dark, theme] = useState(true),
     [search, find] = useState(false)
   useEffect(() => {
     const key = (e) => {

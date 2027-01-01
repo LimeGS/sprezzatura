@@ -20,16 +20,28 @@ When you change inputs or stage flags, use a new output directory.
 sprezzatura reconstruct --ct ct.npy --voxel-um 1.0 --level 2.15 --audit --output run
 ```
 
-### Thin Z-slice spiral reconstruction with Qual V2 and WSM v3
+### Optimized GPU thin Z-slice reconstruction (`turn-slim` + CUDA solve)
+
+Use this configuration for the fastest single-command GPU workflow with
+S-fold unfolding, CT/fibre sheet locking, and fast TIFXYZ export.
+For a full 21 cm scroll, use [`scroll whole-solve` and `scroll whole-extract`](native-whole-scroll-cuda.md) instead.
 
 ```sh
 sprezzatura reconstruct \
   --ct scan.zarr/2 --voxel-um 9.6 --z-range 11392:11456 \
   --wsm winding_surface_model_v3.pt \
   --fibres-model checkpoint_final.pth \
-  --device auto --spiral --turns 5 --stitch \
+  --device auto --solver-device cuda:0 --wsm-batch 4 \
+  --spiral --flatten turn-slim --sheet-lock --pixel-lock \
+  --surface-cuda /path/to/libwf_surface_cuda.so --surface-precision mixed \
+  --tiff-compression-level 1 --no-write-npy \
   --guards safe --audit --output slice_run
 ```
+
+If you need stitched multi-turn cylindrical projection (`--stitch`), omit
+`--flatten turn-slim`, `--no-write-npy`, and `--pixel-lock` (use
+`--spiral --turns 5 --stitch` — note `--stitch` runs the legacy cylindrical
+`spiral` route and cannot be combined with `extract-sheet`).
 
 Without explicit `--wsm-sha256` or `--fibres-sha256`, the command defaults to
 the published [WSM v3](native-networks.md#winding-surface-v3) (`wsm-v3`) and
@@ -116,9 +128,7 @@ This applies even with `--guards safe`. Examine the [mask and the surface](../..
 
 ## Python SDK
 
-Use `sprezzatura.commands.reconstruct` for the example below.
-The CLI also accepts `--surface-cuda` and `--surface-precision`.
-The generated wrapper has no parameters for these two options.
+Use `sprezzatura.commands.reconstruct` for the example below:
 
 ```python
 from sprezzatura import commands
@@ -130,9 +140,16 @@ commands.reconstruct(
     wsm="winding_surface_model_v3.pt",
     fibres_model="checkpoint_final.pth",
     device="auto",
+    solver_device="cuda:0",
+    wsm_batch=4,
     spiral=True,
-    turns=5,
-    stitch=True,
+    flatten="turn-slim",
+    sheet_lock=True,
+    pixel_lock=True,
+    surface_cuda="/path/to/libwf_surface_cuda.so",
+    surface_precision="mixed",
+    tiff_compression_level=1,
+    no_write_npy=True,
     guards="safe",
     audit=True,
     output="slice_run",

@@ -92,6 +92,7 @@ The demo settings apply only to the synthetic scan.
 Examine the [size and algorithm limits](native-workflow.md#scope-and-remaining-work) before you process a complete scroll.
 
 For a complete example, follow [From a calibrated CT to a verified sheet](native-volume.md).
+For the fastest GPU single-command workflow, use [flag-driven `reconstruct`](../guides/field/native-reconstruct.md) with `--solver-device cuda:0` and `turn-slim`. For full 21 cm scrolls, use [multi-GPU `scroll whole-solve` and `scroll whole-extract`](../guides/field/native-whole-scroll-cuda.md).
 For a small real scan, [replay the PHerc0139 crop](native-real-crop.md).
 
 ## Troubleshooting

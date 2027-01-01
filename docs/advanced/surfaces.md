@@ -25,6 +25,7 @@ Keep the original open grids for comparison.
 
 ## Choose the projection
 
+- **Recommended for single-turn S-folds and hairpins:** Use [`extract-sheet` with `turn-slim`](../guides/surfaces/native-sheet-extract.md) (with `--sheet-lock`, `--pixel-lock`, `--surface-cuda`, and `--surface-precision mixed`). Add `--tiff-compression-level 1` and `--no-write-npy` for faster batch exports without intermediate FP64 arrays.
 - Use [LSCM](../guides/surfaces/native-mesh.md#parameterization-and-sampling) for an initial conformal chart on a suitable open mesh.
 - Use [SLIM](../guides/surfaces/native-slim-cpu.md) to refine a compatible initial map. Compare `initial_energy` with `energy`. Examine `iterations`, `converged` and `metric_pass`.
 - If the measured directions support the orientation, use [fibre-aligned flattening](../guides/surfaces/native-sheet-extract.md).

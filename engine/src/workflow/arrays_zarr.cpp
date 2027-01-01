@@ -4,12 +4,15 @@
 
 #include <array>
 #include <atomic>
+#include <charconv>
+#include <cstdlib>
 #include <dlfcn.h>
 #include <limits>
 #include <list>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <string_view>
 #include <zlib.h>
 
 namespace wf::flow::arrays {
@@ -478,6 +481,48 @@ bool advance(Dims& cursor, const Dims& lo, const Dims& hi) {
 
 } // namespace
 
+std::size_t zarr_cache_budget(Span shape, Span chunks, std::size_t chunk_bytes,
+                              std::size_t memory_bytes, bool address_constrained,
+                              const char* override_text) {
+    constexpr std::size_t constrained_ceiling = std::size_t{8} << 20;
+    constexpr std::size_t default_floor = std::size_t{64} << 20;
+    constexpr std::size_t default_ceiling = std::size_t{512} << 20;
+    constexpr std::size_t max_override_mib = std::numeric_limits<std::size_t>::max() >> 20;
+
+    if (override_text && *override_text) {
+        const std::string_view text(override_text);
+        std::size_t mib = 0;
+        const auto parsed = std::from_chars(text.data(), text.data() + text.size(), mib);
+        if (parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size() && mib >= 1) {
+            const std::size_t bytes = std::min(mib, max_override_mib) << 20;
+            return address_constrained ? std::min(bytes, constrained_ceiling) : bytes;
+        }
+    }
+
+    if (address_constrained) return constrained_ceiling;
+
+    std::size_t ceiling = default_ceiling;
+    if (memory_bytes > 0) ceiling = std::min(ceiling, memory_bytes / 8);
+    const std::size_t upper = std::max(default_floor, ceiling);
+
+    if (shape.size() < 3 || shape.size() != chunks.size() || chunk_bytes == 0) {
+        return default_floor;
+    }
+
+    std::size_t layer_bytes = chunk_bytes;
+    for (std::size_t d = 1; d < shape.size(); ++d) {
+        if (chunks[d] == 0) return default_floor;
+        const std::size_t count = (shape[d] + chunks[d] - 1) / chunks[d];
+        if (count == 0) return default_floor;
+        if (count > upper / layer_bytes) {
+            layer_bytes = upper;
+            break;
+        }
+        layer_bytes *= count;
+    }
+    return std::clamp(layer_bytes, default_floor, upper);
+}
+
 Dims zarr_shape(const Path& path) {
     return metadata(path).shape;
 }
@@ -493,6 +538,14 @@ struct Cache {
     std::mutex mu;
     std::list<Entry> lru;
     std::map<Dims, std::list<Entry>::iterator> map;
+
+    std::shared_ptr<const Bytes> find(const Dims& chunk) {
+        std::lock_guard<std::mutex> lk(mu);
+        auto it = map.find(chunk);
+        if (it == map.end()) return {};
+        if (it->second != lru.begin()) lru.splice(lru.begin(), lru, it->second);
+        return it->second->bytes;
+    }
 
     std::shared_ptr<const Bytes> get_or_read(const Path& path, const Layout& layout, const Dims& chunk) {
         {
@@ -528,7 +581,7 @@ struct Cache {
     }
 };
 
-static Array zarr_read(const Path& path, const Layout& layout, Span lo, Span hi, Cache& cache) {
+static Array zarr_read(const Path& path, const Layout& layout, Span lo, Span hi, Cache* cache) {
     const Box box(layout.shape, lo, hi);
     Array array{box.shape, std::vector<double>(box.count), layout.type.name};
     if (!box.count) return array;
@@ -555,7 +608,7 @@ static Array zarr_read(const Path& path, const Layout& layout, Span lo, Span hi,
         return chunk;
     };
 
-    auto process_chunk = [&](const Dims& chunk, bool use_cache) {
+    auto process_chunk = [&](const Dims& chunk) {
         Dims start(rank), low(rank), high(rank);
         for (std::size_t d = 0; d < rank; ++d) {
             start[d] = chunk[d] * layout.chunks[d];
@@ -564,27 +617,30 @@ static Array zarr_read(const Path& path, const Layout& layout, Span lo, Span hi,
         }
         const auto width = high.back() - low.back();
         high.back() = low.back() + 1;
-        const bool sparse_absent =
-            chunk_entry(chunk_path(path, layout, chunk)) == std::filesystem::file_type::not_found &&
-            is_confirmed_absent_chunk(path, layout, chunk);
-        if (sparse_absent) {
-            auto row = low;
-            do {
-                std::size_t dst = 0;
-                for (std::size_t d = 0; d < rank; ++d) dst += (row[d] - box.lo[d]) * output_stride[d];
-                std::fill_n(array.data.data() + dst, width, layout.fill_numeric);
-            } while (advance(row, low, high));
-            return;
-        }
-        std::shared_ptr<const Bytes> cached_bytes;
+        std::shared_ptr<const Bytes> cached_bytes =
+            cache ? cache->find(chunk) : std::shared_ptr<const Bytes>{};
         Bytes local_bytes;
-        const Bytes* bytes_ptr = nullptr;
-        if (use_cache) {
-            cached_bytes = cache.get_or_read(path, layout, chunk);
-            bytes_ptr = cached_bytes.get();
-        } else {
-            local_bytes = read_chunk(path, layout, chunk);
-            bytes_ptr = &local_bytes;
+        const Bytes* bytes_ptr = cached_bytes.get();
+        if (!bytes_ptr) {
+            const bool sparse_absent =
+                chunk_entry(chunk_path(path, layout, chunk)) == std::filesystem::file_type::not_found &&
+                is_confirmed_absent_chunk(path, layout, chunk);
+            if (sparse_absent) {
+                auto row = low;
+                do {
+                    std::size_t dst = 0;
+                    for (std::size_t d = 0; d < rank; ++d) dst += (row[d] - box.lo[d]) * output_stride[d];
+                    std::fill_n(array.data.data() + dst, width, layout.fill_numeric);
+                } while (advance(row, low, high));
+                return;
+            }
+            if (cache) {
+                cached_bytes = cache->get_or_read(path, layout, chunk);
+                bytes_ptr = cached_bytes.get();
+            } else {
+                local_bytes = read_chunk(path, layout, chunk);
+                bytes_ptr = &local_bytes;
+            }
         }
         const auto& bytes = *bytes_ptr;
         // Copy whole output scan lines. Zarr pads the high edge of partial
@@ -602,11 +658,11 @@ static Array zarr_read(const Path& path, const Layout& layout, Span lo, Span hi,
     };
 
     if (total_chunks == 1 || box.count < 65536 || layout.bytes > (64u << 20)) {
-        for (std::size_t ci = 0; ci < total_chunks; ++ci) process_chunk(chunk_at(ci), true);
+        for (std::size_t ci = 0; ci < total_chunks; ++ci) process_chunk(chunk_at(ci));
     } else {
         wf::flow::detail::parallel_chunks(
             total_chunks, 1, [&](std::size_t, std::size_t, std::size_t beg, std::size_t end) {
-                for (std::size_t ci = beg; ci < end; ++ci) process_chunk(chunk_at(ci), false);
+                for (std::size_t ci = beg; ci < end; ++ci) process_chunk(chunk_at(ci));
             });
     }
     return array;
@@ -695,8 +751,7 @@ static void zarr_bytes(const Path& path, const Layout& layout, Span lo, Span hi,
 }
 
 Array zarr_crop(const Path& path, Span lo, Span hi) {
-    Cache cache;
-    return zarr_read(path, metadata(path), lo, hi, cache);
+    return zarr_read(path, metadata(path), lo, hi, nullptr);
 }
 
 } // namespace wf::flow::arrays
@@ -714,6 +769,11 @@ struct ArrayReader::Impl {
             zarr = std::make_unique<arrays::Layout>(arrays::metadata(path));
             extent = zarr->shape;
             chunks = zarr->chunks;
+            cache.max_bytes = arrays::zarr_cache_budget(
+                zarr->shape, zarr->chunks, zarr->bytes,
+                arrays::usable_memory(),
+                wf::flow::detail::surface_address_constrained(),
+                std::getenv("WF_ZARR_CACHE_MIB"));
         } else extent = array_shape(path);
     }
 };
@@ -737,7 +797,7 @@ void ArrayReader::bytes(Shape lo, Shape hi, unsigned char* output) const {
 std::size_t ArrayReader::absent_chunk_reads() const { return impl_->absent.load(); }
 Array ArrayReader::crop(std::span<const std::size_t> lo, std::span<const std::size_t> hi) const {
     if (!impl_->zarr) return load_crop(impl_->path, lo, hi);
-    return arrays::zarr_read(impl_->path, *impl_->zarr, lo, hi, impl_->cache);
+    return arrays::zarr_read(impl_->path, *impl_->zarr, lo, hi, &impl_->cache);
 }
 Array ArrayReader::crop(Shape lo, Shape hi) const {
     return crop(arrays::Span(lo), arrays::Span(hi));

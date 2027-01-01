@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import event
 from studio_api import db
@@ -44,7 +44,7 @@ def count_endpoint_queries():
 
 
 def _seed_runs_and_artifacts(project_id: str, count: int, *, attempts_per_run: int = 3, prefix: str = "r") -> list[str]:
-    base_time = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    base_time = datetime(2026, 1, 1, tzinfo=UTC)
     run_ids: list[str] = []
     with db.SessionLocal() as session:
         for i in range(count):
@@ -107,7 +107,7 @@ def _seed_experiments(
     *,
     prefix: str = "e",
 ) -> list[str]:
-    base_time = datetime(2026, 2, 1, tzinfo=timezone.utc)
+    base_time = datetime(2026, 2, 1, tzinfo=UTC)
     exp_ids: list[str] = []
     with db.SessionLocal() as session:
         for e_idx in range(exp_count):

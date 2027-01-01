@@ -262,3 +262,62 @@ test("semantics: Field bindings, multi-control fieldsets, and TableHead scope='c
     }
   }
 });
+
+test("shell a11y: skip link, dynamic titles, sidebar disclosure ARIA, focus transfer, and fallback landmarks", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await installReferenceApi(page, "full");
+  await page.addInitScript(() => {
+    localStorage.setItem("studio.view", "expert");
+  });
+
+  await page.goto("/");
+  await expect(page).toHaveTitle("Catalog - Winding Field Studio");
+
+  // First Tab reveals the skip link and activating it focuses <main id="main-content">
+  await page.keyboard.press("Tab");
+  const skipLink = page.getByRole("link", { name: "Skip to main content" });
+  await expect(skipLink).toBeFocused();
+  await expect(skipLink).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("main#main-content")).toBeFocused();
+
+  // Desktop sidebar toggle exposes aria-expanded and aria-controls="studio-sidebar"
+  const toggle = page.getByRole("button", { name: "Toggle sidebar" });
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(toggle).toHaveAttribute("aria-controls", "studio-sidebar");
+  await expect(page.locator("aside#studio-sidebar")).toBeVisible();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator("aside#studio-sidebar")).toHaveCount(0);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator("aside#studio-sidebar")).toBeVisible();
+
+  // Navigating to a different pathname updates document.title and moves focus to <main>
+  await page
+    .getByRole("navigation", { name: "Workspace" })
+    .getByRole("link", { name: "Resources", exact: true })
+    .click();
+  await expect(page).toHaveURL(/\/resources$/);
+  await expect(page).toHaveTitle("Resources - Winding Field Studio");
+  await expect(page.locator("main#main-content")).toBeFocused();
+
+  // Browser Back moves focus to <main> and restores document.title
+  await page.goBack();
+  await expect(page).toHaveURL(/\/(#main-content)?$/);
+  await expect(page).toHaveTitle("Catalog - Winding Field Studio");
+  await expect(page.locator("main#main-content")).toBeFocused();
+
+  // Unknown 404 route renders h1 inside <main> and sets "Page not found - Winding Field Studio"
+  await page.goto("/unknown-route-404");
+  await expect(page).toHaveTitle("Page not found - Winding Field Studio");
+  await expect(page.locator("main#main-content h1")).toHaveText("This screen does not exist");
+
+  // Empty projects fallback renders <main> and <h1> with descriptive document.title
+  await page.route("**/v1/projects", (route) => route.fulfill({ json: { projects: [] } }));
+  await page.goto("/");
+  await expect(page).toHaveTitle("Create your first project - Winding Field Studio");
+  await expect(page.locator("main#main-content h1")).toHaveText("Create your first project");
+});

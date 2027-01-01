@@ -32,6 +32,8 @@
   --input: #6e7373;
   --ring: #d4d4d4;
   --radius: 0.625rem;
+  --shell-header-height: 3.5rem;
+  --scroll-offset-top: calc(var(--shell-header-height) + 1rem);
 }
 
 @theme inline {
@@ -74,6 +76,9 @@
   * {
     border-color: var(--border);
   }
+}
+html {
+  scroll-padding-top: var(--scroll-offset-top);
 }
 html,
 body,

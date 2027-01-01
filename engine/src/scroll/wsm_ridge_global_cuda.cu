@@ -1467,43 +1467,6 @@ __device__ __forceinline__ Real trilin_eval_coarse(
     return (Real(1) - tz) * v0 + tz * v1;
 }
 
-template <typename Real>
-__device__ __forceinline__ Real trilin_eval_coarse_i32(
-    int fz, int fy, int fx,
-    int cnz, int cny, int cnx, size_t cpl,
-    Real sz, Real sy, Real sx,
-    const Real* __restrict__ xc) {
-    if ((fz | fy | fx) == 0) return Real(0);
-    const Real gz = static_cast<Real>(fz) * sz;
-    const int z0 = (cnz > 1) ? min(cnz - 2, static_cast<int>(gz)) : 0;
-    const int z1 = min(cnz - 1, z0 + 1);
-    const Real tz = (z0 == z1) ? Real(0) : clamp01_r(gz - static_cast<Real>(z0));
-
-    const Real gy = static_cast<Real>(fy) * sy;
-    const int y0 = (cny > 1) ? min(cny - 2, static_cast<int>(gy)) : 0;
-    const int y1 = min(cny - 1, y0 + 1);
-    const Real ty = (y0 == y1) ? Real(0) : clamp01_r(gy - static_cast<Real>(y0));
-
-    const Real gx = static_cast<Real>(fx) * sx;
-    const int x0 = (cnx > 1) ? min(cnx - 2, static_cast<int>(gx)) : 0;
-    const int x1 = min(cnx - 1, x0 + 1);
-    const Real tx = (x0 == x1) ? Real(0) : clamp01_r(gx - static_cast<Real>(x0));
-
-    const size_t cnx_u = static_cast<size_t>(cnx);
-    const size_t b00 = static_cast<size_t>(z0) * cpl + static_cast<size_t>(y0) * cnx_u;
-    const size_t b01 = static_cast<size_t>(z0) * cpl + static_cast<size_t>(y1) * cnx_u;
-    const size_t b10 = static_cast<size_t>(z1) * cpl + static_cast<size_t>(y0) * cnx_u;
-    const size_t b11 = static_cast<size_t>(z1) * cpl + static_cast<size_t>(y1) * cnx_u;
-
-    const Real v00 = (Real(1) - tx) * __ldg(&xc[b00 + x0]) + tx * __ldg(&xc[b00 + x1]);
-    const Real v01 = (Real(1) - tx) * __ldg(&xc[b01 + x0]) + tx * __ldg(&xc[b01 + x1]);
-    const Real v10 = (Real(1) - tx) * __ldg(&xc[b10 + x0]) + tx * __ldg(&xc[b10 + x1]);
-    const Real v11 = (Real(1) - tx) * __ldg(&xc[b11 + x0]) + tx * __ldg(&xc[b11 + x1]);
-    const Real v0 = (Real(1) - ty) * v00 + ty * v01;
-    const Real v1 = (Real(1) - ty) * v10 + ty * v11;
-    return (Real(1) - tz) * v0 + tz * v1;
-}
-
 // Exact Schur-delta fused prolong + post-smooth Black kernel (!has_p && use_rbgs).
 // After pre-smooth ends with Black (x_B = D_B^{-1}(b_B - A_{BR} x_R)), prolonging Red
 // by p_R = (P x_c)_R and post-smoothing Black equals:
@@ -2053,14 +2016,6 @@ __global__ void jacobi_update_kernel(size_t n, size_t plane, uint8_t pin_flags,
                                      Real* __restrict__ x) {
     const size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
     if (i < n) x[i] = is_pinned_1d(i, n, plane, pin_flags) ? Real(0) : (x[i] + inv_diag[i] * (b[i] - ax[i]));
-}
-
-template <typename Real>
-__global__ void sub_kernel(size_t n, size_t plane, uint8_t pin_flags,
-                           const Real* __restrict__ a, const Real* __restrict__ b,
-                           Real* __restrict__ out) {
-    const size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
-    if (i < n) out[i] = is_pinned_1d(i, n, plane, pin_flags) ? Real(0) : (a[i] - b[i]);
 }
 
 template <typename Real>

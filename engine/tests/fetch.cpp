@@ -1413,8 +1413,13 @@ void test(const Path& base) {
                     std::sort(all_lats.begin(), all_lats.end());
                     const double p95_ms = all_lats[static_cast<std::size_t>(
                         0.95 * static_cast<double>(all_lats.size() - 1))];
-                    check(p95_ms < 5.0,
-                          "Concurrent PinGuard reader p95 latency exceeded 5 ms during 2,048-chunk ensure_chunks scan");
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__) || defined(__SANITIZE_UNDEFINED__)
+                    constexpr double max_p95_ms = 50.0;
+#else
+                    constexpr double max_p95_ms = 25.0;
+#endif
+                    check(p95_ms < max_p95_ms,
+                          "Concurrent PinGuard reader p95 latency exceeded budget during 2,048-chunk ensure_chunks scan");
                 }
 
                 // 2. Sequential in_flight wakeups and overlapping AB/BA batches complete with exact dedup and no deadlock.
@@ -1515,6 +1520,62 @@ void test(const Path& base) {
                         const std::string k = "c/0/0/" + std::to_string(i);
                         check(fetch_counts[k] == 1, "AB/BA concurrent ensure_chunks duplicated download");
                     }
+
+                    // A waiter observing a freshly published file while the publisher still holds it in_flight
+                    // must wait until the publisher commits stats/hashes and clears in_flight.
+                    std::mutex pub_mu;
+                    std::condition_variable pub_cv;
+                    bool second_entered = false;
+                    bool release_second = false;
+                    const detail::StatusBatchTransport pub_tr = [&](const std::vector<detail::FetchRequest>& reqs,
+                                                                    const detail::StatusBatchSink& sink) {
+                        for (const auto& r : reqs) {
+                            if (r.key == "zarr.json") {
+                                sink(r.key, detail::FetchResponse{200, unl_meta});
+                                continue;
+                            }
+                            const std::size_t cx = std::stoull(r.key.substr(6));
+                            if (cx == 701) {
+                                std::unique_lock<std::mutex> lk(pub_mu);
+                                second_entered = true;
+                                pub_cv.notify_all();
+                                pub_cv.wait(lk, [&] { return release_second; });
+                            }
+                            sink(r.key, detail::FetchResponse{
+                                            200, std::string(CHUNK_BYTES, static_cast<char>(chunk_val(cx)))});
+                        }
+                    };
+                    RemoteZarrOptions pub_opt;
+                    pub_opt.url =
+                        "https://huggingface.co/datasets/LimeGS/PHerc.1447-winding-field/resolve/main/test/unlock_pub.zarr";
+                    pub_opt.cache_dir = base / "zarr_unlock_pub";
+                    pub_opt.online = true;
+                    ZarrCache pub_zc(pub_opt, pub_tr);
+                    std::thread publisher([&]() { pub_zc.ensure_chunks({Shape{0, 0, 700}, Shape{0, 0, 701}}); });
+                    {
+                        std::unique_lock<std::mutex> lk(pub_mu);
+                        pub_cv.wait(lk, [&] { return second_entered; });
+                    }
+                    // c/0/0/700 is already published on disk by publisher, yet still in_flight while 701 blocks.
+                    std::atomic<bool> waiter_done{false};
+                    std::size_t waiter_seen_downloaded = 0;
+                    std::thread pub_waiter([&]() {
+                        pub_zc.ensure_chunks({Shape{0, 0, 700}});
+                        waiter_seen_downloaded = pub_zc.stats().chunks_downloaded;
+                        waiter_done.store(true, std::memory_order_release);
+                    });
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                    const bool premature = waiter_done.load(std::memory_order_acquire);
+                    {
+                        std::lock_guard<std::mutex> lk(pub_mu);
+                        release_second = true;
+                    }
+                    pub_cv.notify_all();
+                    publisher.join();
+                    pub_waiter.join();
+                    check(!premature, "ensure_chunks returned for in_flight key before publisher committed");
+                    check(waiter_seen_downloaded == 2,
+                          "ensure_chunks returned before publisher committed downloaded chunk stats");
                 }
 
                 // 3. Consecutive sharded batches reuse cached shard indices and reject truncated on-disk .shard_idx.

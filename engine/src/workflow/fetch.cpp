@@ -132,22 +132,24 @@ struct FileStatSig {
     dev_t dev = 0;
     ino_t ino = 0;
     off_t size = 0;
-    std::int64_t mtime_ns = 0;
+    std::int64_t mtime_sec = 0;
+    std::int64_t mtime_nsec = 0;
     bool operator==(const FileStatSig&) const = default;
 };
 
-std::int64_t stat_mtime_ns(const struct stat& st) noexcept {
+std::pair<std::int64_t, std::int64_t> stat_mtime_pair(const struct stat& st) noexcept {
 #ifdef __APPLE__
-    return static_cast<std::int64_t>(st.st_mtimespec.tv_sec) * 1'000'000'000LL +
-           static_cast<std::int64_t>(st.st_mtimespec.tv_nsec);
+    return {static_cast<std::int64_t>(st.st_mtimespec.tv_sec),
+            static_cast<std::int64_t>(st.st_mtimespec.tv_nsec)};
 #else
-    return static_cast<std::int64_t>(st.st_mtim.tv_sec) * 1'000'000'000LL +
-           static_cast<std::int64_t>(st.st_mtim.tv_nsec);
+    return {static_cast<std::int64_t>(st.st_mtim.tv_sec),
+            static_cast<std::int64_t>(st.st_mtim.tv_nsec)};
 #endif
 }
 
 FileStatSig file_stat_sig(const struct stat& st) noexcept {
-    return FileStatSig{st.st_dev, st.st_ino, st.st_size, stat_mtime_ns(st)};
+    const auto [sec, nsec] = stat_mtime_pair(st);
+    return FileStatSig{st.st_dev, st.st_ino, st.st_size, sec, nsec};
 }
 
 struct LstatInfo {
@@ -1762,7 +1764,8 @@ struct ZarrCache::Impl {
     void seed_lru_index() {
         if (opt.max_cache_bytes == 0) return;
         struct DiskEntry {
-            std::int64_t mtime_ns = 0;
+            std::int64_t mtime_sec = 0;
+            std::int64_t mtime_nsec = 0;
             std::size_t bytes = 0;
             Path path;
             std::string rel;
@@ -1789,11 +1792,12 @@ struct ZarrCache::Impl {
             struct stat st{};
             if (::lstat(it->path().c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0) continue;
             const std::size_t sz = static_cast<std::size_t>(st.st_size);
-            const std::int64_t ts = stat_mtime_ns(st);
-            entries.push_back({ts, sz, it->path(), rel.generic_string()});
+            const auto [sec, nsec] = stat_mtime_pair(st);
+            entries.push_back({sec, nsec, sz, it->path(), rel.generic_string()});
         }
-        std::sort(entries.begin(), entries.end(),
-                  [](const DiskEntry& a, const DiskEntry& b) { return a.mtime_ns < b.mtime_ns; });
+        std::sort(entries.begin(), entries.end(), [](const DiskEntry& a, const DiskEntry& b) {
+            return (a.mtime_sec != b.mtime_sec) ? (a.mtime_sec < b.mtime_sec) : (a.mtime_nsec < b.mtime_nsec);
+        });
         lru_list_.clear();
         lru_index_.clear();
         lru_index_.reserve(entries.size());
@@ -2043,10 +2047,11 @@ struct ZarrCache::Impl {
                     const bool seq_changed = (shard_idx_publish_seq_ != seq);
                     ready_missing.clear();
                     for (const auto& pr : probes) {
-                        if (pr.state != ProbeState::Missing) continue;
                         const std::string& sk = all_keys[pr.idx];
                         if (shard_idx_in_flight.contains(sk)) {
                             waiting.push_back(pr.idx);
+                        } else if (pr.state != ProbeState::Missing) {
+                            continue;
                         } else if (seq_changed) {
                             to_probe.push_back(pr.idx);
                         } else {
@@ -2227,25 +2232,26 @@ struct ZarrCache::Impl {
             std::mutex& mu;
             std::unordered_map<std::string, std::size_t>& pins;
             const std::vector<ChunkCoord>& coords;
-            bool active = false;
+            std::size_t pinned_count = 0;
             void pin_locked() {
-                for (const auto& c : coords) ++pins[c.key];
-                active = true;
+                for (std::size_t i = 0; i < coords.size(); ++i) {
+                    ++pins[coords[i].key];
+                    pinned_count = i + 1;
+                }
             }
             void unpin_locked() {
-                if (!active) return;
-                for (const auto& c : coords) {
-                    const auto it = pins.find(c.key);
+                for (std::size_t i = 0; i < pinned_count; ++i) {
+                    const auto it = pins.find(coords[i].key);
                     if (it != pins.end() && --it->second == 0) pins.erase(it);
                 }
-                active = false;
+                pinned_count = 0;
             }
             ~EnsurePinGuard() {
-                if (!active) return;
+                if (pinned_count == 0) return;
                 std::lock_guard<std::mutex> g(mu);
                 unpin_locked();
             }
-        } pin_guard{io_mu, active_pins, all_coords, false};
+        } pin_guard{io_mu, active_pins, all_coords, 0};
 
         std::vector<ChunkCoord> missing_coords;
         std::unordered_set<std::string> expected_keys;
@@ -2299,14 +2305,14 @@ struct ZarrCache::Impl {
                     ready_missing.clear();
                     for (const auto& pr : probes) {
                         const auto& c = all_coords[pr.idx];
-                        if (pr.state == ProbeState::Present) {
+                        if (in_flight.contains(c.key)) {
+                            waiting.push_back(pr.idx);
+                        } else if (pr.state == ProbeState::Present) {
                             touch_lru_locked(c.key, pr.size, pr.is_reg);
                             ++hits;
                         } else if (pr.state == ProbeState::Absent) {
                             if (opt.max_cache_bytes > 0) erase_lru_locked(c.key);
                             ++hits;
-                        } else if (in_flight.contains(c.key)) {
-                            waiting.push_back(pr.idx);
                         } else if (seq_changed) {
                             to_probe.push_back(pr.idx);
                         } else {

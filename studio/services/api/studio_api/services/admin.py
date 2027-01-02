@@ -6,7 +6,6 @@ import hashlib
 import shutil
 import tarfile
 import tempfile
-from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlalchemy import select
@@ -20,10 +19,6 @@ from ..models import Archive, AuditEvent, ModelTool, RestoreJob, RuntimeProfile,
 from ..settings import Settings
 from ..storage import secure_join
 from .paths import published_root
-
-
-def _utcnow() -> datetime:
-    return datetime.now(UTC)
 
 
 def create_runtime_profile(session: Session, *, actor: str, payload, correlation_id: str) -> RuntimeProfile:

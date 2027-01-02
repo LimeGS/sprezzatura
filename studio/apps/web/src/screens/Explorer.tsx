@@ -534,7 +534,7 @@ export function ExplorerScreen() {
                 : "Array metadata is read first; the preview pool only decodes the requested window."}
             </Empty>
           ) : null}
-          {tile.isPending && metadata.data && !objectUrl ? (
+          {previewValid && tile.isLoading && !objectUrl ? (
             <div className="flex min-h-[540px] items-center justify-center rounded border border-white/[0.07] bg-black/50">
               <Loading label="Rendering tile" />
             </div>

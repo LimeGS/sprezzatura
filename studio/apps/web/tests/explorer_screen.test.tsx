@@ -352,3 +352,41 @@ test("ExplorerScreen preserves previous tile during slice scrub, revokes old URL
     env.restore();
   }
 });
+
+test("ExplorerScreen does not render Rendering tile spinner for a 2D array", async () => {
+  const env = installBrowserEnv("http://localhost:5173/explorer?artifact=art-2d");
+  const fetchStub = stubFetch(() => new Response("{}", { status: 200 }));
+  try {
+    const client = makeQueryClient();
+    client.setQueryData(["projects", "dev"], { projects: [PROJECT] });
+    client.setQueryData(["artifacts", PROJECT.id], { artifacts: [] });
+    client.setQueryData(["resources", PROJECT.id], { resources: [] });
+    client.setQueryData(["array-info", PROJECT.id, "artifact:art-2d", "0"], {
+      level: "0",
+      levels: ["0"],
+      shape_zyx: [64, 64],
+      chunks_zyx: [32, 32],
+      dtype: "uint8",
+    });
+
+    const mounted = await mountWithQuery(
+      <ProjectProvider>
+        <ExplorerScreen />
+      </ProjectProvider>,
+      client,
+    );
+    try {
+      const root = mounted.container as unknown as TestNode;
+      await flush();
+      const text = nodeText(root);
+      assert.ok(text.includes("This array is not 3D"));
+      assert.ok(!text.includes("Rendering tile"));
+      assert.equal(collectNodes(root, (n) => n.tagName === "IMG").length, 0);
+    } finally {
+      await mounted.unmount();
+    }
+  } finally {
+    fetchStub.restore();
+    env.restore();
+  }
+});

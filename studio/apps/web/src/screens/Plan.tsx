@@ -18,6 +18,7 @@ import {
   PageHeader,
   Panel,
   Select,
+  SplitLayout,
   Textarea,
   formatBytes,
   formatDate,
@@ -215,7 +216,7 @@ export function PlanScreen() {
         }
       />
 
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
+      <SplitLayout ratio="balanced">
         <div className="min-w-0 space-y-6">
           <Panel title="Recipe">
             <Field label="Recipe" hint={`${recipes.data?.recipes.length ?? 0} curated recipes`}>
@@ -555,7 +556,7 @@ export function PlanScreen() {
             </Disclosure>
           ) : null}
         </div>
-      </div>
+      </SplitLayout>
     </div>
   );
 }
@@ -609,6 +610,7 @@ export function ParameterField({
     return (
       <Field label={label} hint={hint}>
         <Textarea
+          monospace
           rows={4}
           value={String(value ?? "")}
           onChange={(event) => onChange(event.target.value)}

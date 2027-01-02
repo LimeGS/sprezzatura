@@ -96,10 +96,12 @@ test("ErrorNotice renders guidance, secondaryAction, custom retryLabel, and coll
   assert.ok(html.includes("Custom flattener guidance"));
   assert.ok(html.includes("Retry"));
   assert.ok(html.includes("Switch to registered .obj asset"));
-  assert.ok(html.includes("<details"));
+  assert.ok(!html.includes("<details"));
+  assert.ok(html.includes('data-slot="collapsible"'));
+  assert.ok(html.includes('aria-expanded="false"'));
   assert.ok(html.includes("Technical details"));
   assert.ok(html.includes("Copy details"));
-  const detailsIdx = html.indexOf("<details");
+  const detailsIdx = html.indexOf('data-slot="collapsible-content"');
   assert.ok(detailsIdx > 0);
   assert.ok(!html.slice(0, detailsIdx).includes("ENGINE_UNAVAILABLE"));
   assert.ok(html.slice(detailsIdx).includes("ENGINE_UNAVAILABLE"));

@@ -14,6 +14,7 @@ import {
   Loading,
   PageHeader,
   Select,
+  SplitLayout,
   stateTone,
   useProject,
 } from "../ui";
@@ -567,7 +568,7 @@ export function SimpleScreen() {
         description="Build a winding field: CT → Lasagna → Fibres → Field. Defaults work for most runs."
       />
 
-      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_17rem]">
+      <SplitLayout ratio="sidebar-right" className="gap-5">
         <div className="min-w-0 space-y-4">
           <Step id="step-scan" number={1} title="Scan" done={scanReady} summary={scanReady ? scanSummary : undefined}>
             <RadioGroup
@@ -1148,7 +1149,7 @@ export function SimpleScreen() {
           ) : null}
         </div>
 
-        <div className="space-y-4 xl:sticky xl:top-[var(--scroll-offset-top)]">
+        <div className="space-y-4 lg:sticky lg:top-[var(--scroll-offset-top)]">
           <nav aria-label="Steps" className="rounded-xl border border-border bg-card/60 p-4">
             <p className="mb-2 text-sm font-semibold">Steps</p>
             <ol className="space-y-1 text-sm">
@@ -1182,7 +1183,7 @@ export function SimpleScreen() {
           </nav>
           <ActiveRuns />
         </div>
-      </div>
+      </SplitLayout>
     </div>
   );
 }

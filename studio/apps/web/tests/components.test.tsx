@@ -77,10 +77,12 @@ import {
   Panel,
   pretty,
   ProjectProvider,
+  RuntimeVerificationDisclosure,
   Select,
   setStudioView,
   Shell,
   slugifyProjectName,
+  SplitLayout,
   Stat,
   stateTone,
   Textarea,
@@ -458,8 +460,11 @@ test("ui.tsx components, ProjectProvider, useProject, and Shell render across mo
     emptyQc.setQueryData(["projects", "dev"], { projects: [] });
     const emptyProjectHtml = renderWithQuery(<ProjectProvider>child</ProjectProvider>, emptyQc);
     assert.ok(emptyProjectHtml.includes("Create your first project"));
+    assert.equal(emptyProjectHtml.split("Create your first project").length - 1, 1);
+    assert.equal(emptyProjectHtml.split("min-h-screen").length - 1, 1);
     assert.ok(emptyProjectHtml.includes("No project is available"));
     assert.ok(emptyProjectHtml.includes("Create project"));
+    assert.ok(!emptyProjectHtml.includes("font-mono"));
 
     const projects: Project[] = [
       {
@@ -521,6 +526,35 @@ test("ui.tsx components, ProjectProvider, useProject, and Shell render across mo
     assert.ok(shellWithProject.includes("First"));
     assert.ok(shellWithProject.includes("Second"));
     assert.ok(shellWithProject.includes('aria-label="New project"'));
+    assert.ok(!shellWithProject.includes("outline-amber-300"));
+    assert.ok(!shellWithProject.includes("overflow-hidden rounded-md border border-border bg-card"));
+
+    // Textarea defaults to body font and opts into monospace
+    const proseTextarea = renderToStaticMarkup(<Textarea placeholder="Notes" />);
+    assert.ok(!proseTextarea.includes("font-mono"));
+    const monoTextarea = renderToStaticMarkup(<Textarea monospace placeholder="{}" />);
+    assert.ok(monoTextarea.includes("font-mono"));
+
+    // RuntimeVerificationDisclosure uses shared Disclosure primitive
+    const runtimeDisclosure = renderToStaticMarkup(
+      <RuntimeVerificationDisclosure entries={[{ label: "CLI", value: "abc123" }]} />,
+    );
+    assert.ok(!runtimeDisclosure.includes("<details"));
+    assert.ok(runtimeDisclosure.includes('data-slot="collapsible"'));
+    assert.ok(runtimeDisclosure.includes("Runtime verification"));
+
+    // SplitLayout ratios at lg breakpoint
+    assert.ok(renderToStaticMarkup(<SplitLayout ratio="equal">a</SplitLayout>).includes("lg:grid-cols-2"));
+    assert.ok(
+      renderToStaticMarkup(<SplitLayout ratio="balanced">a</SplitLayout>).includes(
+        "lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]",
+      ),
+    );
+    assert.ok(
+      renderToStaticMarkup(<SplitLayout ratio="sidebar-right">a</SplitLayout>).includes(
+        "lg:grid-cols-[minmax(0,1fr)_minmax(240px,17rem)]",
+      ),
+    );
 
     // Shell across simple/expert views, VITE_NATIVE_ENGINE 0/1, and various routes
     env.env.VITE_NATIVE_ENGINE = "1";

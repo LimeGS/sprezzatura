@@ -44,12 +44,15 @@ test("ErrorNotice hides raw apiError.code and JSON details inside collapsed Tech
   assert.ok(html.includes("Could not import this asset"));
   assert.ok(html.includes("Check the file format and try again."));
   assert.ok(html.includes("Retry"));
-  assert.ok(html.includes("<details"));
-  assert.ok(!html.includes("<details open"));
+  assert.ok(!html.includes("<details"));
+  assert.ok(html.includes('data-slot="collapsible"'));
+  assert.ok(html.includes('data-state="closed"'));
+  assert.ok(html.includes('aria-expanded="false"'));
   assert.ok(html.includes("Technical details"));
   assert.ok(html.includes("Copy details"));
 
-  const detailsStart = html.indexOf("<details");
+  const detailsStart = html.indexOf('data-slot="collapsible-content"');
+  assert.ok(detailsStart > 0);
   const visibleSummary = html.slice(0, detailsStart);
   const foldedBody = html.slice(detailsStart);
 

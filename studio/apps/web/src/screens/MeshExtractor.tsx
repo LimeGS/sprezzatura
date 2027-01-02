@@ -26,6 +26,7 @@ import {
   PageHeader,
   Panel,
   Select,
+  SplitLayout,
   useProject,
 } from "../ui";
 import type { EngineRun } from "./engineHelpers";
@@ -419,7 +420,7 @@ export function MeshExtractorScreen() {
         </section>
       ) : null}
 
-      <div className="grid gap-6 xl:grid-cols-2">
+      <SplitLayout ratio="equal">
         <div className="min-w-0 space-y-6">
           <Panel
             title="Field source"
@@ -831,7 +832,7 @@ export function MeshExtractorScreen() {
             </div>
           </Panel>
         </div>
-      </div>
+      </SplitLayout>
 
       {extractionRuns.length > 0 ? (
         <Panel title="Recent C++ extractions">

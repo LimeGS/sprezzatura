@@ -24,6 +24,7 @@ import {
   PageHeader,
   Panel,
   Select,
+  SplitLayout,
   Stat,
   StudioViewToggle,
   formatBytes,
@@ -1053,10 +1054,10 @@ export function ResourcesScreen() {
       {simple ? (
         resourceList
       ) : (
-        <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
+        <SplitLayout ratio="balanced" className="gap-4">
           {ingest}
           {resourceList}
-        </div>
+        </SplitLayout>
       )}
 
       {selected ? (

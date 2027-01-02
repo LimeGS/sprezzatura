@@ -16,6 +16,7 @@ import {
   PageHeader,
   Panel,
   Select,
+  SplitLayout,
   Stat,
   Textarea,
   formatDate,
@@ -151,7 +152,7 @@ export function ExperimentsScreen() {
         <Stat label="Trials planned" value={rows.reduce((sum, item) => sum + item.plan.trials, 0)} />
       </div>
 
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+      <SplitLayout ratio="balanced">
         <div className="min-w-0 space-y-6">
           <Panel
             title={
@@ -188,16 +189,22 @@ export function ExperimentsScreen() {
                 </Field>
                 <Field label="Base parameters" hint="JSON object">
                   <Textarea
+                    monospace
                     rows={3}
                     value={baseParameters}
                     onChange={(event) => setBaseParameters(event.target.value)}
                   />
                 </Field>
                 <Field label="Sweep" hint='JSON object of arrays, e.g. {"level": [0, 1]}'>
-                  <Textarea rows={3} value={sweep} onChange={(event) => setSweep(event.target.value)} />
+                  <Textarea monospace rows={3} value={sweep} onChange={(event) => setSweep(event.target.value)} />
                 </Field>
                 <Field label="Frozen inputs" hint="JSON object of parameter → revision id">
-                  <Textarea rows={3} value={frozenInputs} onChange={(event) => setFrozenInputs(event.target.value)} />
+                  <Textarea
+                    monospace
+                    rows={3}
+                    value={frozenInputs}
+                    onChange={(event) => setFrozenInputs(event.target.value)}
+                  />
                 </Field>
                 <div className="grid gap-5 sm:grid-cols-2">
                   <Field label="Max trials">
@@ -414,7 +421,7 @@ export function ExperimentsScreen() {
             ) : null}
           </Panel>
         </div>
-      </div>
+      </SplitLayout>
     </div>
   );
 }

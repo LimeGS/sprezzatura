@@ -316,7 +316,7 @@ export function ExplorerScreen() {
                   ["Source", isArtifact ? "artifact" : "managed revision"],
                 ]}
               />
-              <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              <div className="mt-4 space-y-3">
                 <Field label="Level">
                   <Select
                     value={level}
@@ -333,14 +333,19 @@ export function ExplorerScreen() {
                   </Select>
                 </Field>
                 <div className="space-y-1.5">
-                  <p className="text-sm font-medium">Plane</p>
-                  <div role="group" aria-label="Plane" className="flex gap-1 rounded-md border border-border p-1">
+                  <p className="text-sm font-medium text-stone-200">Plane</p>
+                  <div
+                    role="group"
+                    aria-label="Plane"
+                    className="grid grid-cols-3 gap-1 rounded-md border border-border bg-black/20 p-1"
+                  >
                     {(Object.keys(AXES) as Plane[]).map((item) => (
                       <Button
                         key={item}
                         size="sm"
+                        className="w-full"
                         aria-pressed={plane === item}
-                        variant={plane === item ? "primary" : "subtle"}
+                        variant={plane === item ? "primary" : "ghost"}
                         onClick={() => {
                           setPlane(item);
                           setWindowValues(initialWindow(metadata.data!.shape_zyx, item));

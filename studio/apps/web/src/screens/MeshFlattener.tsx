@@ -24,6 +24,7 @@ import {
   PageHeader,
   Panel,
   Select,
+  SplitLayout,
   useProject,
 } from "../ui";
 import { sortObjProducts, type EngineRun } from "./engineHelpers";
@@ -176,7 +177,7 @@ export function MeshFlattenerScreen() {
         </section>
       ) : null}
 
-      <div className="grid gap-6 xl:grid-cols-2">
+      <SplitLayout ratio="equal">
         <div className="min-w-0 space-y-6">
           <Panel
             title="Mesh to flatten"
@@ -384,7 +385,7 @@ export function MeshFlattenerScreen() {
             </Panel>
           ) : null}
         </div>
-      </div>
+      </SplitLayout>
     </div>
   );
 }

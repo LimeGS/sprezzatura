@@ -63,6 +63,9 @@ reject '."ci-fast".jobs.fast.steps[0].uses = "actions/checkout@main"' 'unpinned 
 reject '."ci-fast".jobs.fast.steps[0].with."persist-credentials" = "true"' 'unsafe checkout'
 reject '."ci-fast".jobs.fast.if = "github.event.repository.private"' 'repository.private'
 reject '.migration.jobs.preflight.steps[1].with.docker = "false"' 'wrong Docker guard'
+reject '.migration.jobs.pilot.steps += [{"run": "cmake -DWF_SANITIZE=ON"}]' 'unexpected WF_SANITIZE'
+reject '.migration.jobs."installed-science".steps[1].with."python-version" = "3.12.12"' 'unexpected Python version'
+reject '.migration.jobs."installed-science".steps[-1].with."if-no-files-found" = "error"' 'masks setup failure'
 reject '.migration.jobs."installed-science".steps[].run |= if . then sub("ctest "; "ctest -R grid ") else "" end' 'missing'
 reject '.action.runs.steps[0].run += "\nsudo true"' 'privileged command'
 cat "$work/pins" "$work/pins" > "$work/duplicate"

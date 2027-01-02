@@ -79,7 +79,7 @@ reject '.migration.jobs.pilot.steps[].run |= if . then sub("--require-hashes "; 
 reject '.release.jobs.publish.environment.name = "production"' 'unsafe release deployment'
 reject '.release.jobs.publish.if |= sub("SPREZZATURA_RELEASE_READY"; "OTHER_VAR")' 'missing vars.SPREZZATURA_RELEASE_READY'
 reject '.release.jobs.publish.steps[].run |= if . then sub("--verify-tag"; "") else "" end' 'missing --verify-tag'
-reject '.release.jobs.publish.steps[4].uses = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"' 'missing SLSA provenance attestation'
+reject '.release.jobs.publish.steps[4] = {"uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "with": {"persist-credentials": "false"}}' 'missing SLSA provenance attestation'
 reject '.release.jobs."package-sdk".permissions = {"contents": "write"}' 'unexpected job permissions'
 reject '.action.runs.steps[0].run += "\nsudo true"' 'privileged command'
 cat "$work/pins" "$work/pins" > "$work/duplicate"

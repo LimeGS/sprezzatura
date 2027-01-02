@@ -263,7 +263,7 @@ void job(const std::string& workflow_name, const std::string& name, const Json& 
         });
     } else if (is_ci_fast && name == "studio-web") {
         require(setup.value("with", Json::object()).value("apt", "true") == "false", "studio-web must set apt=false");
-        require(config.at("defaults").at("run").at("working-directory") == "studio/apps/web",
+        require(list.back().value("working-directory", "") == "studio/apps/web",
                 "studio-web working-directory");
         check_node_cache(list, "studio/apps/web/package-lock.json");
         includes(commands, {

@@ -384,6 +384,14 @@ export function ResourcesScreen() {
     onSuccess: (job) => {
       abortControllerRef.current = null;
       if (!job) return;
+      const targetProjectId = job.project_id ?? project.id;
+      if (!isTerminalImportState(job.state) && targetProjectId === project.id) {
+        if (prevActiveImportsRef.current.projectId === project.id) {
+          prevActiveImportsRef.current.ids.add(job.id);
+        } else {
+          prevActiveImportsRef.current = { projectId: project.id, ids: new Set([job.id]) };
+        }
+      }
       setMessage(`Import ${job.id.slice(0, 8)} accepted (${job.state}).`);
       setName("");
       setFile(null);

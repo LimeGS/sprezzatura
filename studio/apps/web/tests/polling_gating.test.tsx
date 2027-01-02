@@ -483,3 +483,116 @@ test("ExperimentsScreen sends 0 idle requests over 60s, polls active experiments
     env.restore();
   }
 });
+
+test("ResourcesScreen refreshes resources when an accepted import finishes before the first imports refetch", async () => {
+  const env = installBrowserEnv("http://localhost:5173/resources");
+  let postDone = false;
+  let resourceGetsAfterPost = 0;
+
+  const mock = stubFetch((rawUrl, init) => {
+    const url = String(rawUrl);
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (url.includes("/v1/capabilities")) return new Response(JSON.stringify({ engine: { queue: "worker" } }));
+    if (url.includes("/imports") && method === "POST") {
+      postDone = true;
+      return new Response(
+        JSON.stringify({
+          id: "imp-fast",
+          project_id: "proj-1",
+          name: "fast.tif",
+          state: "QUEUED",
+          mode: "copy",
+          source: "/data/fast.tif",
+          error: null,
+          created_at: "2026-01-01T00:00:00Z",
+          updated_at: "2026-01-01T00:00:00Z",
+          result: null,
+        }),
+      );
+    }
+    if (url.includes("/imports")) {
+      return new Response(
+        JSON.stringify({
+          imports: postDone
+            ? [
+                {
+                  id: "imp-fast",
+                  project_id: "proj-1",
+                  name: "fast.tif",
+                  state: "COMPLETED",
+                  mode: "copy",
+                  source: "/data/fast.tif",
+                  error: null,
+                  created_at: "2026-01-01T00:00:00Z",
+                  updated_at: "2026-01-01T00:00:01Z",
+                  result: null,
+                },
+              ]
+            : [],
+        }),
+      );
+    }
+    if (url.includes("/resources")) {
+      if (postDone) resourceGetsAfterPost += 1;
+      return new Response(JSON.stringify({ resources: [], next_cursor: null }));
+    }
+    return new Response(JSON.stringify({}));
+  });
+
+  const qc = makeInfiniteGcClient();
+  const mounted = await mountWithQuery(
+    <ProjectProvider>
+      <ResourcesScreen />
+    </ProjectProvider>,
+    qc,
+  );
+  try {
+    await flushMicrotasks();
+    const findByTag = (
+      node: { tagName?: string; childNodes?: unknown[]; textContent?: string },
+      tag: string,
+    ): Array<typeof node> => {
+      const out: Array<typeof node> = [];
+      if (node.tagName === tag) out.push(node);
+      for (const child of (node.childNodes ?? []) as Array<typeof node>) out.push(...findByTag(child, tag));
+      return out;
+    };
+    const getProps = (el: unknown) => {
+      const record = el as Record<string, Record<string, unknown>>;
+      const key = Object.keys(record).find((k) => k.startsWith("__reactProps$"));
+      return key ? record[key] : null;
+    };
+
+    const form = findByTag(mounted.container, "FORM")[0];
+    assert.ok(form, "Expected import form on ResourcesScreen");
+    const modeSelect = findByTag(form, "SELECT")[0];
+    assert.ok(modeSelect, "Expected import mode select");
+    await act(async () => {
+      (getProps(modeSelect)?.onChange as ((event: { target: { value: string } }) => void) | undefined)?.({
+        target: { value: "copy" },
+      });
+      await Promise.resolve();
+    });
+    await flushMicrotasks();
+
+    await act(async () => {
+      (getProps(form)?.onSubmit as ((event: { preventDefault(): void }) => void) | undefined)?.({
+        preventDefault() {},
+      });
+      await Promise.resolve();
+    });
+    await flushMicrotasks(undefined, 20);
+
+    assert.equal(postDone, true);
+    // 1st GET /resources comes from invalidate() in createImport.onSuccess;
+    // 2nd GET /resources must come from didActiveImportFinish detecting imp-fast -> COMPLETED.
+    assert.ok(
+      resourceGetsAfterPost >= 2,
+      `Expected >= 2 resource refetches after fast-completing import, got ${resourceGetsAfterPost}`,
+    );
+  } finally {
+    await mounted.unmount();
+    mock.restore();
+    env.restore();
+  }
+});

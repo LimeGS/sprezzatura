@@ -347,18 +347,39 @@ export interface StreamEvent {
 }
 
 export interface StreamHandlers {
-  onEvent: (event: StreamEvent) => void;
+  onEvent?: (event: StreamEvent) => void;
+  onEvents?: (events: StreamEvent[]) => void;
   onTerminal: (state: string) => void;
   onError: (error: Error) => void;
+}
+
+export interface OpenRunEventsOptions {
+  after?: number;
 }
 
 /**
  * Use the same session policy for SSE as for other API requests.
  * Returns an abort function; the caller decides whether to reconnect.
  */
-export function openRunEvents(projectId: string, runId: string, handlers: StreamHandlers): () => void {
+export function openRunEvents(
+  projectId: string,
+  runId: string,
+  handlers: StreamHandlers,
+  options?: OpenRunEventsOptions,
+): () => void {
   const controller = new AbortController();
-  let cursor = 0;
+  let cursor =
+    typeof options?.after === "number" && Number.isFinite(options.after) && options.after > 0
+      ? Math.floor(options.after)
+      : 0;
+
+  const flushBatch = (batch: StreamEvent[]) => {
+    if (!batch.length) return;
+    handlers.onEvents?.(batch);
+    if (handlers.onEvent) {
+      for (const event of batch) handlers.onEvent(event);
+    }
+  };
 
   const run = async () => {
     try {
@@ -370,7 +391,7 @@ export function openRunEvents(projectId: string, runId: string, handlers: Stream
         {
           headers: {
             Accept: "text/event-stream",
-            ...(cursor ? { "Last-Event-ID": String(cursor) } : {}),
+            ...(cursor > 0 ? { "Last-Event-ID": String(cursor) } : {}),
           },
           signal: controller.signal,
         },
@@ -383,6 +404,7 @@ export function openRunEvents(projectId: string, runId: string, handlers: Stream
         const { done, value } = await reader.read();
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
+        const batch: StreamEvent[] = [];
         let split = buffer.indexOf("\n\n");
         while (split >= 0) {
           const block = buffer.slice(0, split);
@@ -397,6 +419,7 @@ export function openRunEvents(projectId: string, runId: string, handlers: Stream
           if (!data) continue;
           const parsed = JSON.parse(data) as StreamEvent | { state: string };
           if (eventName === "terminal") {
+            flushBatch(batch);
             handlers.onTerminal((parsed as { state: string }).state);
             controller.abort();
             return;
@@ -406,8 +429,9 @@ export function openRunEvents(projectId: string, runId: string, handlers: Stream
             if (event.id <= cursor) continue;
             cursor = event.id;
           }
-          handlers.onEvent(event);
+          batch.push(event);
         }
+        flushBatch(batch);
       }
     } catch (error) {
       if (controller.signal.aborted) return;

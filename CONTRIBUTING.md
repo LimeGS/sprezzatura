@@ -115,11 +115,19 @@ On Linux, install `flock` and `unzip` for the native and local SSH tests.
 
 | Command | Scope |
 | --- | --- |
-| `make doctor` | List available tools. This command does not test them. |
+| `make doctor` | List available tools (including `ruff` and `pre-commit`). This command does not test them. |
+| `make install-hooks` | Install local `.pre-commit-config.yaml` Git hooks for staged Python, Studio web, and generated docs checks. |
+| `make check-local` | Run local root/SDK Ruff, `make -C studio lint`, `make -C studio env-docs-check`, Studio web `typecheck` and `test:unit`, and `make docs-portal-test`. |
 | `make affected BASE=<commit>` | Select pilot checks for your changes. |
 | `make check-fast` | Check specifications, sources and root unit tests. |
 | `make verify-pilot BINARY=build/cpp/sprezzatura-native` | Add native tests, the catalog and numerical comparisons. Run this after the full CPU build. |
 | `make qualify PLAN=1` | Examine the release plan. This command does not start the campaign. |
+
+Run targeted lint, format, and unit checks when editing Python or Studio components:
+
+- Root and SDK Python: `ruff check tools tests benchmarks python/sprezzatura deploy/native studio/tools studio/tests/standalone` and `ruff format --check tools tests benchmarks python/sprezzatura deploy/native studio/tools studio/tests/standalone`.
+- Studio backend: `make -C studio lint`, `make -C studio test`, and `make -C studio env-docs-check`.
+- Studio web (in `studio/apps/web`): `npm run format:check`, `npm run typecheck`, and `npm run test:unit`.
 
 Both `make check-fast` and `make verify-pilot` run `make bench-check`.
 Install the [benchmark dependencies](https://limegs.github.io/sprezzatura/migration/benchmarks/#commands)

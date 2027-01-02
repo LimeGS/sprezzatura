@@ -20,6 +20,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace wsm_ridge {
@@ -216,23 +217,19 @@ public:
     }
 };
 
-inline void save_npy_f64(const std::string& path, const std::vector<size_t>& shape, const double* data) {
+inline void write_npy_header_stream(std::ofstream& f, const std::string& descr,
+                                    const std::vector<size_t>& shape) {
     std::string shp = "(";
-    size_t elems = 1;
     for (size_t i = 0; i < shape.size(); ++i) {
         if (i) shp += ", ";
         shp += std::to_string(shape[i]);
-        check(shape[i] == 0 || elems <= std::numeric_limits<size_t>::max() / shape[i],
-              "save_npy_f64 shape overflow");
-        elems *= shape[i];
     }
     if (shape.size() == 1) shp += ",";
     shp += ")";
-    std::string hdr = "{'descr': '<f8', 'fortran_order': False, 'shape': " + shp + ", }";
+    std::string hdr = "{'descr': '" + descr + "', 'fortran_order': False, 'shape': " + shp + ", }";
     while ((10 + hdr.size() + 1) % 64 != 0) hdr.push_back(' ');
     hdr.push_back('\n');
-    std::ofstream f(path, std::ios::binary | std::ios::trunc);
-    check(bool(f), "open npy out failed: " + path);
+    check(hdr.size() <= 65535, "npy header exceeds v1.0 uint16 length");
     const char magic[6] = {'\x93', 'N', 'U', 'M', 'P', 'Y'};
     const uint8_t ver[2] = {1, 0};
     const uint16_t hl = static_cast<uint16_t>(hdr.size());
@@ -240,6 +237,32 @@ inline void save_npy_f64(const std::string& path, const std::vector<size_t>& sha
     f.write(reinterpret_cast<const char*>(ver), 2);
     f.write(reinterpret_cast<const char*>(&hl), 2);
     f.write(hdr.data(), static_cast<std::streamsize>(hdr.size()));
+    check(bool(f), "write npy header failed");
+}
+
+namespace detail {
+
+inline std::ofstream open_npy_out(const std::string& path, const char* descr,
+                                  const char* caller, const std::vector<size_t>& shape,
+                                  size_t& out_elems) {
+    size_t elems = 1;
+    for (size_t dim : shape) {
+        check(dim == 0 || elems <= std::numeric_limits<size_t>::max() / dim,
+              std::string(caller) + " shape overflow");
+        elems *= dim;
+    }
+    out_elems = elems;
+    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    check(bool(f), "open npy out failed: " + path);
+    write_npy_header_stream(f, descr, shape);
+    return f;
+}
+
+}  // namespace detail
+
+inline void save_npy_f64(const std::string& path, const std::vector<size_t>& shape, const double* data) {
+    size_t elems = 0;
+    std::ofstream f = detail::open_npy_out(path, "<f8", "save_npy_f64", shape, elems);
     const char* p = reinterpret_cast<const char*>(data);
     size_t rem = elems * sizeof(double);
     while (rem > 0) {
@@ -252,29 +275,8 @@ inline void save_npy_f64(const std::string& path, const std::vector<size_t>& sha
 }
 
 inline void save_npy_f32(const std::string& path, const std::vector<size_t>& shape, const double* data) {
-    std::string shp = "(";
-    size_t elems = 1;
-    for (size_t i = 0; i < shape.size(); ++i) {
-        if (i) shp += ", ";
-        shp += std::to_string(shape[i]);
-        check(shape[i] == 0 || elems <= std::numeric_limits<size_t>::max() / shape[i],
-              "save_npy_f32 shape overflow");
-        elems *= shape[i];
-    }
-    if (shape.size() == 1) shp += ",";
-    shp += ")";
-    std::string hdr = "{'descr': '<f4', 'fortran_order': False, 'shape': " + shp + ", }";
-    while ((10 + hdr.size() + 1) % 64 != 0) hdr.push_back(' ');
-    hdr.push_back('\n');
-    std::ofstream f(path, std::ios::binary | std::ios::trunc);
-    check(bool(f), "open npy out failed: " + path);
-    const char magic[6] = {'\x93', 'N', 'U', 'M', 'P', 'Y'};
-    const uint8_t ver[2] = {1, 0};
-    const uint16_t hl = static_cast<uint16_t>(hdr.size());
-    f.write(magic, 6);
-    f.write(reinterpret_cast<const char*>(ver), 2);
-    f.write(reinterpret_cast<const char*>(&hl), 2);
-    f.write(hdr.data(), static_cast<std::streamsize>(hdr.size()));
+    size_t elems = 0;
+    std::ofstream f = detail::open_npy_out(path, "<f4", "save_npy_f32", shape, elems);
     constexpr size_t kChunkElems = 16ULL << 20;  // 64 MiB buffer
     std::vector<float> buf(std::min(elems, kChunkElems));
     size_t off = 0;
@@ -303,14 +305,13 @@ struct PairStencil64 {
     float w;
 };
 
-inline std::vector<PairRec> load_pairs_bin_zrange(
-    const std::string& pairs_path, double min_w, int max_lag,
-    double src_sp, double src_oz, double z_lo_um, double z_hi_um, bool filter_z) {
-    if (filter_z) {
-        check(src_sp > 0.0 && std::isfinite(src_sp) && std::isfinite(src_oz) &&
-                  std::isfinite(z_lo_um) && std::isfinite(z_hi_um) && z_lo_um <= z_hi_um,
-              "invalid Z filter bounds for load_pairs_bin_zrange");
-    }
+namespace detail {
+
+template <typename OnCount, typename OnRecord>
+inline void for_each_filtered_pair_rec(const std::string& pairs_path,
+                                       double min_w, int max_lag,
+                                       OnCount&& on_count,
+                                       OnRecord&& on_record) {
     std::ifstream pf(pairs_path, std::ios::binary);
     check(bool(pf), "open pairs failed: " + pairs_path);
     char magic[8]{};
@@ -323,8 +324,7 @@ inline std::vector<PairRec> load_pairs_bin_zrange(
     check(sz % sizeof(PairRec) == 0, "pairs file size not multiple of 32: " + pairs_path);
     pf.seekg(8);
     const size_t nrec = sz / sizeof(PairRec);
-    std::vector<PairRec> out;
-    if (!filter_z) out.reserve(nrec);
+    on_count(nrec);
     constexpr size_t kChunk = 1u << 16;
     std::vector<PairRec> buf(std::min(nrec, kChunk));
     size_t rem = nrec;
@@ -336,16 +336,44 @@ inline std::vector<PairRec> load_pairs_bin_zrange(
             const PairRec& r = buf[i];
             const int lag = static_cast<int>((r.tag >> 8) & 0xffu);
             if (!(static_cast<double>(r.w) >= min_w && r.w > 0.0f && lag <= max_lag)) continue;
-            if (filter_z) {
-                const double az = src_oz + double(r.a[2]) * src_sp;
-                const double bz = src_oz + double(r.b[2]) * src_sp;
-                if (!std::isfinite(az) || !std::isfinite(bz)) continue;
-                if (az < z_lo_um || az > z_hi_um || bz < z_lo_um || bz > z_hi_um) continue;
-            }
-            out.push_back(r);
+            on_record(r);
         }
         rem -= take;
     }
+}
+
+template <typename OnRecord>
+inline void for_each_filtered_pair_rec(const std::string& pairs_path,
+                                       double min_w, int max_lag,
+                                       OnRecord&& on_record) {
+    for_each_filtered_pair_rec(pairs_path, min_w, max_lag, [](size_t) {}, std::forward<OnRecord>(on_record));
+}
+
+}  // namespace detail
+
+inline std::vector<PairRec> load_pairs_bin_zrange(
+    const std::string& pairs_path, double min_w, int max_lag,
+    double src_sp, double src_oz, double z_lo_um, double z_hi_um, bool filter_z) {
+    if (filter_z) {
+        check(src_sp > 0.0 && std::isfinite(src_sp) && std::isfinite(src_oz) &&
+                  std::isfinite(z_lo_um) && std::isfinite(z_hi_um) && z_lo_um <= z_hi_um,
+              "invalid Z filter bounds for load_pairs_bin_zrange");
+    }
+    std::vector<PairRec> out;
+    detail::for_each_filtered_pair_rec(
+        pairs_path, min_w, max_lag,
+        [&](size_t nrec) {
+            if (!filter_z) out.reserve(nrec);
+        },
+        [&](const PairRec& r) {
+            if (filter_z) {
+                const double az = src_oz + double(r.a[2]) * src_sp;
+                const double bz = src_oz + double(r.b[2]) * src_sp;
+                if (!std::isfinite(az) || !std::isfinite(bz)) return;
+                if (az < z_lo_um || az > z_hi_um || bz < z_lo_um || bz > z_hi_um) return;
+            }
+            out.push_back(r);
+        });
     return out;
 }
 
@@ -365,45 +393,21 @@ inline void scan_pairs_bin_z_hist(
           "invalid Z range for scan_pairs_bin_z_hist");
     per_plane_counts.assign(total_nz, 0);
     total_in_range = 0;
-    std::ifstream pf(pairs_path, std::ios::binary);
-    check(bool(pf), "open pairs failed: " + pairs_path);
-    char magic[8]{};
-    pf.read(magic, 8);
-    check(bool(pf) && std::memcmp(magic, "SPZPAIR1", 8) == 0, "bad pairs magic: " + pairs_path);
-    pf.seekg(0, std::ios::end);
-    const std::streamoff end_pos = pf.tellg();
-    check(end_pos >= 8, "truncated pairs file: " + pairs_path);
-    const size_t sz = static_cast<size_t>(end_pos) - 8;
-    check(sz % sizeof(PairRec) == 0, "pairs file size not multiple of 32: " + pairs_path);
-    pf.seekg(8);
-    const size_t nrec = sz / sizeof(PairRec);
     const double eps = 1e-4 * sp;
     const double z_lo_all = z_base_um - eps;
     const double z_hi_all = z_base_um + double(total_nz - 1) * sp + eps;
-    constexpr size_t kChunk = 1u << 16;
-    std::vector<PairRec> buf(std::min(nrec, kChunk));
-    size_t rem = nrec;
-    while (rem > 0) {
-        const size_t take = std::min(rem, buf.size());
-        pf.read(reinterpret_cast<char*>(buf.data()), static_cast<std::streamsize>(take * sizeof(PairRec)));
-        check(bool(pf), "short pairs read: " + pairs_path);
-        for (size_t i = 0; i < take; ++i) {
-            const PairRec& r = buf[i];
-            const int lag = static_cast<int>((r.tag >> 8) & 0xffu);
-            if (!(static_cast<double>(r.w) >= min_w && r.w > 0.0f && lag <= max_lag)) continue;
-            const double az = src_oz + double(r.a[2]) * src_sp;
-            const double bz = src_oz + double(r.b[2]) * src_sp;
-            if (!std::isfinite(az) || !std::isfinite(bz)) continue;
-            const double lo_z = std::min(az, bz);
-            const double hi_z = std::max(az, bz);
-            if (lo_z < z_lo_all || hi_z > z_hi_all) continue;
-            const double rel = (lo_z - z_base_um) / sp;
-            const size_t p_lo = (rel <= 0.0) ? 0 : std::min(total_nz - 1, static_cast<size_t>(std::floor(rel + 1e-9)));
-            ++per_plane_counts[p_lo];
-            ++total_in_range;
-        }
-        rem -= take;
-    }
+    detail::for_each_filtered_pair_rec(pairs_path, min_w, max_lag, [&](const PairRec& r) {
+        const double az = src_oz + double(r.a[2]) * src_sp;
+        const double bz = src_oz + double(r.b[2]) * src_sp;
+        if (!std::isfinite(az) || !std::isfinite(bz)) return;
+        const double lo_z = std::min(az, bz);
+        const double hi_z = std::max(az, bz);
+        if (lo_z < z_lo_all || hi_z > z_hi_all) return;
+        const double rel = (lo_z - z_base_um) / sp;
+        const size_t p_lo = (rel <= 0.0) ? 0 : std::min(total_nz - 1, static_cast<size_t>(std::floor(rel + 1e-9)));
+        ++per_plane_counts[p_lo];
+        ++total_in_range;
+    });
 }
 
 // Single streaming pass partitioning SPZPAIR1 into per-band SPZPAIR1 files using bounded RAM
@@ -460,48 +464,23 @@ inline std::vector<std::string> partition_pairs_bin_for_bands(
         pending[b].clear();
     };
 
-    std::ifstream pf(pairs_path, std::ios::binary);
-    check(bool(pf), "open pairs failed: " + pairs_path);
-    char magic[8]{};
-    pf.read(magic, 8);
-    check(bool(pf) && std::memcmp(magic, "SPZPAIR1", 8) == 0, "bad pairs magic: " + pairs_path);
-    pf.seekg(0, std::ios::end);
-    const std::streamoff end_pos = pf.tellg();
-    check(end_pos >= 8, "truncated pairs file: " + pairs_path);
-    const size_t sz = static_cast<size_t>(end_pos) - 8;
-    check(sz % sizeof(PairRec) == 0, "pairs file size not multiple of 32: " + pairs_path);
-    pf.seekg(8);
-    const size_t nrec = sz / sizeof(PairRec);
-
-    constexpr size_t kChunk = 1u << 16;
-    std::vector<PairRec> buf(std::min(nrec, kChunk));
-    size_t rem = nrec;
-    while (rem > 0) {
-        const size_t take = std::min(rem, buf.size());
-        pf.read(reinterpret_cast<char*>(buf.data()), static_cast<std::streamsize>(take * sizeof(PairRec)));
-        check(bool(pf), "short pairs read: " + pairs_path);
-        for (size_t i = 0; i < take; ++i) {
-            const PairRec& r = buf[i];
-            const int lag = static_cast<int>((r.tag >> 8) & 0xffu);
-            if (!(static_cast<double>(r.w) >= min_w && r.w > 0.0f && lag <= max_lag)) continue;
-            const double az = src_oz + double(r.a[2]) * src_sp;
-            const double bz = src_oz + double(r.b[2]) * src_sp;
-            if (!std::isfinite(az) || !std::isfinite(bz)) continue;
-            const double lo_z = std::min(az, bz);
-            const double hi_z = std::max(az, bz);
-            // bands are sorted by z0 (boxes[b].lo is non-decreasing): binary search first band with boxes[b].hi >= hi_z.
-            size_t b_first = static_cast<size_t>(
-                std::lower_bound(boxes.begin(), boxes.end(), hi_z,
-                                 [](const BandZBox& bx, double v) { return bx.hi < v; }) - boxes.begin());
-            for (size_t b = b_first; b < nb && boxes[b].lo <= lo_z; ++b) {
-                if (lo_z >= boxes[b].lo && hi_z <= boxes[b].hi) {
-                    pending[b].push_back(r);
-                    if (pending[b].size() >= kFlushRecs) flush_band(b);
-                }
+    detail::for_each_filtered_pair_rec(pairs_path, min_w, max_lag, [&](const PairRec& r) {
+        const double az = src_oz + double(r.a[2]) * src_sp;
+        const double bz = src_oz + double(r.b[2]) * src_sp;
+        if (!std::isfinite(az) || !std::isfinite(bz)) return;
+        const double lo_z = std::min(az, bz);
+        const double hi_z = std::max(az, bz);
+        // bands are sorted by z0 (boxes[b].lo is non-decreasing): binary search first band with boxes[b].hi >= hi_z.
+        size_t b_first = static_cast<size_t>(
+            std::lower_bound(boxes.begin(), boxes.end(), hi_z,
+                             [](const BandZBox& bx, double v) { return bx.hi < v; }) - boxes.begin());
+        for (size_t b = b_first; b < nb && boxes[b].lo <= lo_z; ++b) {
+            if (lo_z >= boxes[b].lo && hi_z <= boxes[b].hi) {
+                pending[b].push_back(r);
+                if (pending[b].size() >= kFlushRecs) flush_band(b);
             }
         }
-        rem -= take;
-    }
+    });
     for (size_t b = 0; b < nb; ++b) {
         flush_band(b);
         if (band_counts[b] == 0) {

@@ -5,10 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass, fields
 
 import numpy as np
-from scipy.spatial import cKDTree
-
 from detector import BAND, KEEP, UNKNOWN
 from recovery import dot, unit
+from scipy.spatial import cKDTree
 
 STATIONS = np.array([-32, -16, 0, 16, 32])
 RADIUS = 48.0

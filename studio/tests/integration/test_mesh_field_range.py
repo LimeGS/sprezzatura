@@ -74,6 +74,7 @@ def test_legacy_chunked_checkpoint_is_rejected(client, headers, project_id):
 
 def test_engine_field_product_range_returns_min_max_and_shape(client, headers, project_id, monkeypatch, tmp_path):
     monkeypatch.setattr(settings(), "data_root", tmp_path)
+    monkeypatch.setenv("STUDIO_PREVIEW_ROOTS", str(tmp_path))
     monkeypatch.setattr(settings(), "engine_sha256", "a" * 64)
     (tmp_path / "engine").mkdir(mode=0o700, exist_ok=True)
     run_id = "e" * 32

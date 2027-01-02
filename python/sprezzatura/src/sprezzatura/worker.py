@@ -419,7 +419,11 @@ def _volume_online_requested(operation: str, recipe: dict) -> bool:
     top_online = bool(owner.get("online", False))
     for key in PROJECT_FILES[operation]["inputs"]:
         val = owner.get(key)
-        if isinstance(val, dict) and "url" in val and bool(val.get("online", top_online)):
+        if (
+            isinstance(val, dict)
+            and "url" in val
+            and bool(val.get("online", top_online))
+        ):
             return True
     return top_online
 
@@ -616,7 +620,9 @@ def project_inputs(operation: str, recipe: dict) -> set[str] | None:
                 raise invalid("Expected a list of turn inputs")
             objects.extend(entries)
     is_vol_op = operation in VOLUME_SOURCE_OPS
-    vol_owner = recipe.get("config", {}) if operation in ("fibres", "winding") else recipe
+    vol_owner = (
+        recipe.get("config", {}) if operation in ("fibres", "winding") else recipe
+    )
     top_online = False
     top_cache_dir = None
     if is_vol_op and isinstance(vol_owner, dict):
@@ -1551,8 +1557,7 @@ class WorkerQueue:
                 and policy_surf == self.surface_cuda_sha256
             )
             surface_cuda_probe_ok = bool(
-                surface_probe is not None
-                and surface_probe == self.surface_cuda_sha256
+                surface_probe is not None and surface_probe == self.surface_cuda_sha256
             )
             cudss_auth = bool(
                 self.cudss_sha256 is not None and policy_cudss == self.cudss_sha256
@@ -1654,7 +1659,9 @@ class WorkerQueue:
         operation = meta["operation"]
         if "cuda_sha256" in meta:
             if operation not in ("run", "reconstruct", "benchmark"):
-                raise invalid("Only run, reconstruct or benchmark can pin a CUDA field plugin")
+                raise invalid(
+                    "Only run, reconstruct or benchmark can pin a CUDA field plugin"
+                )
             if not self.cuda_sha256 or meta["cuda_sha256"] != self.cuda_sha256:
                 raise QueueError(
                     "ENGINE_CHANGED", "The original CUDA plugin is required"
@@ -1668,9 +1675,10 @@ class WorkerQueue:
                     "The worker has no successful probe for this CUDA field plugin"
                 )
         if "surface_cuda_sha256" in meta:
-            if not runtime["surface_cuda_authorized"] or meta[
-                "surface_cuda_sha256"
-            ] != self.surface_cuda_sha256:
+            if (
+                not runtime["surface_cuda_authorized"]
+                or meta["surface_cuda_sha256"] != self.surface_cuda_sha256
+            ):
                 raise QueueError(
                     "ENGINE_CHANGED", "The original GPU surface plugin is required"
                 )
@@ -1679,12 +1687,9 @@ class WorkerQueue:
                     "The worker has no successful probe for this GPU surface plugin"
                 )
         if "cudss_sha256" in meta and (
-            not runtime["cudss_authorized"]
-            or meta["cudss_sha256"] != self.cudss_sha256
+            not runtime["cudss_authorized"] or meta["cudss_sha256"] != self.cudss_sha256
         ):
-            raise QueueError(
-                "ENGINE_CHANGED", "The original cuDSS plugin is required"
-            )
+            raise QueueError("ENGINE_CHANGED", "The original cuDSS plugin is required")
         if work is not None:
             raw = read_bytes(private(work) / "recipe.json")
             if digest(raw) != meta["config_sha256"]:
@@ -2400,7 +2405,9 @@ class WorkerQueue:
             result.get("schema") != "sprezzatura-completion-v1"
             or identity.get("binary_sha256") != meta["binary_sha256"]
             or result.get("cuda_sha256") != meta.get("cuda_sha256")
-            or any(result.get(k) != meta.get(k) for k in (*SURFACE_PINS, *PREDICTION_PINS))
+            or any(
+                result.get(k) != meta.get(k) for k in (*SURFACE_PINS, *PREDICTION_PINS)
+            )
             or identity.get("argv_sha256") != meta["argv_sha256"]
             or type(result.get("exit_code")) is not int
             or result.get("exit_code") != event.get("exit_code")

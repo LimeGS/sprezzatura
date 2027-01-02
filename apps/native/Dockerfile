@@ -1,5 +1,5 @@
 # Build from the standalone C++ source distribution.
-FROM debian:bookworm-slim AS runtime
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends \
       libstdc++6 libssl3 zlib1g liblapack3 libsqlite3-0 libblosc1 libzstd1 \
     && rm -rf /var/lib/apt/lists/*

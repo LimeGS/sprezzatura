@@ -28,7 +28,32 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  fast:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      native: ${{ steps.plan.outputs.native }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select checks from the changed paths
+        id: plan
+        env:
+          BASE: >-
+            ${{ github.event.pull_request.base.sha ||
+            (github.event.before != '0000000000000000000000000000000000000000' && github.event.before) ||
+            'HEAD~1' }}
+        run: |
+          plan=$(bash tools/repo/check.sh affected --base "$BASE")
+          echo "$plan"
+          native=$(jq -r '.pilot_checks | index("native") != null' <<<"$plan")
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then native=true; fi
+          echo "native=$native" >> "$GITHUB_OUTPUT"
+
+  docs:
+    needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -43,47 +68,178 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
-          package-manager-cache: false
+          cache: npm
+          package-manager-cache: true
+          cache-dependency-path: tools/docs-ui/package-lock.json
+      - name: Cache Playwright browser
+        id: playwright-cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
+          key: ${{ runner.os }}-playwright-docs-${{ hashFiles('tools/docs-ui/package-lock.json') }}
       - name: Install the documentation UI
         run: npm ci --prefix tools/docs-ui --ignore-scripts --no-audit --no-fund
-      - name: Select checks from the changed paths
-        id: plan
-        env:
-          BASE: >-
-            ${{ github.event.pull_request.base.sha ||
-            (github.event.before != '0000000000000000000000000000000000000000' && github.event.before) ||
-            'HEAD~1' }}
-        run: |
-          plan=$(PYTHON=python bash tools/repo/check.sh affected --base "$BASE")
-          echo "$plan"
-          native=$(jq -r '.pilot_checks | index("native") != null' <<<"$plan")
-          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then native=true; fi
-          echo "native=$native" >> "$GITHUB_OUTPUT"
-      - name: Check specifications, sources and unit tests
+      - name: Check specifications, sources and workflow contracts
         run: |
           make -j4 docs-audit build/repo/specs pilot-tools
           make -C studio env-docs-check PY=python
-          # verify-pilot includes every check-fast job.
-          if [[ "${{ steps.plan.outputs.native }}" != true ]]; then
-            make check-fast PYTHON=python -j4
-          fi
           bash tests/integration/ci_workflows.sh
       - name: Check the Issue 9 dictionary and writing rules
         run: |
           python -m pip install --require-hashes -r docs/requirements.txt
           make docs-ste PYTHON=python || echo "::warning::docs-ste reported baseline drift; continuing Fast checks"
+      - name: Install Playwright Chromium shell
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: node tools/docs-ui/node_modules/playwright/cli.js install --only-shell chromium
       - name: Check the C API reference
         run: |
           make docs-check
           make docs-site PYTHON=python
-          node tools/docs-ui/node_modules/playwright/cli.js install --only-shell chromium
           make docs-browser-test
+
+  native:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/ubuntu-deps
+        with:
+          python-version: '3.12'
+          browser: 'false'
+      - name: Cache ccache
+        if: needs.plan.outputs.native == 'true'
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ runner.os }}-ccache-ci-fast-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-ccache-ci-fast-
+      - name: Run fast repository checks
+        if: needs.plan.outputs.native != 'true'
+        run: make check-fast PYTHON=python -j4
       - name: Build and test the solver, CT sampler and CPU inference
-        if: steps.plan.outputs.native == 'true'
+        if: needs.plan.outputs.native == 'true'
         run: |
-          cmake -S . -B "$RUNNER_TEMP/fast" -DCMAKE_BUILD_TYPE=Release -DWF_WERROR=ON -DWF_WORKFLOW=OFF -DWF_CT=ON -DWF_NN=ON
+          cmake -S . -B "$RUNNER_TEMP/fast" -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DWF_WERROR=ON -DWF_WORKFLOW=OFF -DWF_CT=ON -DWF_NN=ON
           cmake --build "$RUNNER_TEMP/fast" --parallel 4
           ctest --test-dir "$RUNNER_TEMP/fast" --parallel 4 --output-on-failure --no-tests=error
       - name: Compare the native solver with the rational oracle
-        if: steps.plan.outputs.native == 'true'
+        if: needs.plan.outputs.native == 'true'
         run: make verify-pilot PYTHON=python BINARY="$RUNNER_TEMP/fast/sprezzatura-native" -j4
+
+  python-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ubuntu-deps
+        with:
+          python-version: '3.12'
+          apt: 'false'
+      - name: Install pinned Ruff
+        run: python -m pip install --require-hashes -r tools/ci/locks/ci-lint.txt
+      - name: Lint and check formatting for root, SDK, and Studio Python
+        run: |
+          ruff check tools tests benchmarks python/sprezzatura deploy/native studio/tools studio/tests/standalone
+          ruff format --check tools tests benchmarks python/sprezzatura deploy/native studio/tools studio/tests/standalone
+          (cd studio && ruff check . && ruff format --check .)
+
+  studio-web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ubuntu-deps
+        with:
+          apt: 'false'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+          package-manager-cache: true
+          cache-dependency-path: studio/apps/web/package-lock.json
+      - name: Install locked frontend and run format, typecheck, unit tests, and build
+        working-directory: studio/apps/web
+        run: |
+          npm ci --no-audit --no-fund
+          npm run format:check
+          npm run typecheck
+          npm run test:unit
+          npm run build
+
+  studio-backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ubuntu-deps
+        with:
+          python-version: '3.12'
+      - name: Cache ccache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ runner.os }}-ccache-studio-backend-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-ccache-studio-backend-
+      - name: Cache uv packages
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ env.UV_CACHE_DIR }}
+          key: ${{ runner.os }}-uv-${{ hashFiles('studio/uv.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-uv-
+      - name: Build native engine target for Studio tests
+        run: |
+          cmake -S . -B "$RUNNER_TEMP/studio-engine" -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DWF_WORKFLOW=ON -DWF_CT=ON
+          cmake --build "$RUNNER_TEMP/studio-engine" --target sprezzatura sprezzatura-mesh wf_solver --parallel 4
+      - name: Install locked Studio Python environment
+        run: |
+          python -m pip install --require-hashes -r tools/ci/locks/ci-uv.txt
+          (cd studio && uv sync --frozen --extra test --extra dev)
+      - name: Check Studio client, environment docs, and pytest suite
+        env:
+          PYTHONPYCACHEPREFIX: ''
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          make -C studio client-check env-docs-check
+          (cd studio && STUDIO_TEST_ENGINE="$RUNNER_TEMP/studio-engine/sprezzatura" PYTHONPATH= .venv/bin/python -m pytest -q --tb=short)
+
+  fast:
+    needs: [plan, docs, native, python-lint, studio-web, studio-backend]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify required fast checks succeeded
+        env:
+          PLAN_RESULT: ${{ needs.plan.result }}
+          DOCS_RESULT: ${{ needs.docs.result }}
+          NATIVE_RESULT: ${{ needs.native.result }}
+          PYTHON_LINT_RESULT: ${{ needs.python-lint.result }}
+          STUDIO_WEB_RESULT: ${{ needs.studio-web.result }}
+          STUDIO_BACKEND_RESULT: ${{ needs.studio-backend.result }}
+        run: |
+          echo "plan=$PLAN_RESULT docs=$DOCS_RESULT native=$NATIVE_RESULT python-lint=$PYTHON_LINT_RESULT studio-web=$STUDIO_WEB_RESULT studio-backend=$STUDIO_BACKEND_RESULT"
+          test "$PLAN_RESULT" = success
+          test "$DOCS_RESULT" = success
+          test "$NATIVE_RESULT" = success
+          test "$PYTHON_LINT_RESULT" = success
+          test "$STUDIO_WEB_RESULT" = success
+          test "$STUDIO_BACKEND_RESULT" = success

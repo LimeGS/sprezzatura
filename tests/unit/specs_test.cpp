@@ -256,6 +256,20 @@ void links_and_snapshot() {
     rejects([&] { links(dir.root, docs); }, "broken destination");
     write(one, "[go](%74wo.md#changed)\n`[bad](gone.md)`\n~~~\n[bad](gone.md)\n~~~");
     require(links(dir.root, docs).at("one.md") == Paths{"two.md"}, "escaped link");
+    fs::create_directories(dir.root / "docs/guide");
+    Paths paged = {"one.md", "docs/README.md", "docs/specification.md", "docs/guide/README.md"};
+    write(dir.root / "docs/README.md", "# Portal\n");
+    write(dir.root / "docs/specification.md", "# Spec\n");
+    write(dir.root / "docs/guide/README.md", "# Guide\n");
+    write(one, "[root](https://limegs.github.io/sprezzatura/) [spec](https://limegs.github.io/sprezzatura/specification/#spec) "
+               "[guide](https://limegs.github.io/sprezzatura/guide/)");
+    require(links(dir.root, paged).at("one.md") ==
+                Paths{"docs/README.md", "docs/specification.md", "docs/guide/README.md"},
+            "pages links");
+    write(one, "[bad](https://limegs.github.io/sprezzatura/missing/)");
+    rejects([&] { links(dir.root, paged); }, "broken destination");
+    write(one, "[bad](https://limegs.github.io/sprezzatura/specification/#nope)");
+    rejects([&] { links(dir.root, paged); }, "missing anchor");
 }
 
 struct Evidence : Workspace {

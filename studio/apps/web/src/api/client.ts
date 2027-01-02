@@ -1,17 +1,22 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
+import type { DigestWorkerMessage, DigestWorkerRequest } from "./digest.worker";
 import { endpoints, type OperationName } from "./schema";
 
 export function isAbortError(error: unknown): boolean {
   return (error instanceof DOMException || error instanceof Error) && error.name === "AbortError";
 }
 
+function createAbortError(signal?: AbortSignal): Error | DOMException {
+  if (signal?.reason instanceof Error || signal?.reason instanceof DOMException) {
+    return signal.reason;
+  }
+  return new DOMException("The operation was aborted.", "AbortError");
+}
+
 function throwIfAborted(signal?: AbortSignal): void {
   if (!signal?.aborted) return;
-  if (signal.reason instanceof Error || signal.reason instanceof DOMException) {
-    throw signal.reason;
-  }
-  throw new DOMException("The operation was aborted.", "AbortError");
+  throw createAbortError(signal);
 }
 
 export class ApiError extends Error {
@@ -156,6 +161,83 @@ export interface DigestOptions {
   onProgress?: (hashedBytes: number, totalBytes: number) => void;
 }
 
+const DIGEST_CHUNK_BYTES = 8 * 1024 * 1024;
+const EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function digestInWorker(
+  file: Blob,
+  signal: AbortSignal | undefined,
+  reportProgress: (loaded: number, total: number) => void,
+): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const worker = new Worker(new URL("./digest.worker.ts", import.meta.url), { type: "module" });
+    let settled = false;
+
+    const cleanup = () => {
+      worker.onmessage = null;
+      worker.onerror = null;
+      worker.onmessageerror = null;
+      signal?.removeEventListener("abort", onAbort);
+      worker.terminate();
+    };
+
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(createAbortError(signal));
+    };
+
+    signal?.addEventListener("abort", onAbort, { once: true });
+
+    worker.onmessage = (event: MessageEvent<DigestWorkerMessage>) => {
+      if (settled) return;
+      const payload = event.data;
+      if (payload.type === "progress") {
+        reportProgress(payload.loaded, payload.total);
+        return;
+      }
+      settled = true;
+      cleanup();
+      if (payload.type === "done") {
+        resolve(payload.digest);
+      } else {
+        reject(new Error(payload.error || "SHA-256 digest failed."));
+      }
+    };
+
+    worker.onerror = (event: ErrorEvent) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      const message =
+        event?.message || (event?.error instanceof Error ? event.error.message : "") || "SHA-256 worker failed.";
+      reject(new Error(message));
+    };
+
+    worker.onmessageerror = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error("SHA-256 worker message deserialization failed."));
+    };
+
+    try {
+      worker.postMessage({ file } satisfies DigestWorkerRequest);
+    } catch (error) {
+      if (!settled) {
+        settled = true;
+        cleanup();
+        reject(error);
+      }
+    }
+  });
+}
+
 export async function digest(
   file: Blob,
   options: DigestOptions | ((progress: { loaded: number; total: number }) => void) = {},
@@ -163,21 +245,30 @@ export async function digest(
   const signal = typeof options === "function" ? undefined : options.signal;
   const onProgress = typeof options === "function" ? undefined : options.onProgress;
   const onProgressObj = typeof options === "function" ? options : undefined;
+  const reportProgress = (loaded: number, total: number) => {
+    onProgress?.(loaded, total);
+    onProgressObj?.({ loaded, total });
+  };
   throwIfAborted(signal);
-  const hash = sha256.create();
-  const chunk = 8 * 1024 * 1024;
   if (file.size === 0) {
-    onProgress?.(0, 0);
-    return bytesToHex(hash.digest());
+    reportProgress(0, 0);
+    return EMPTY_SHA256;
   }
-  for (let offset = 0; offset < file.size; offset += chunk) {
+  if (typeof Worker !== "undefined") {
+    return digestInWorker(file, signal, reportProgress);
+  }
+  const hash = sha256.create();
+  for (let offset = 0; offset < file.size; offset += DIGEST_CHUNK_BYTES) {
     throwIfAborted(signal);
-    const end = Math.min(offset + chunk, file.size);
+    const end = Math.min(offset + DIGEST_CHUNK_BYTES, file.size);
     const buffer = await file.slice(offset, end).arrayBuffer();
     throwIfAborted(signal);
     hash.update(new Uint8Array(buffer));
-    onProgress?.(end, file.size);
-    onProgressObj?.({ loaded: end, total: file.size });
+    reportProgress(end, file.size);
+    if (end < file.size) {
+      await yieldToEventLoop();
+      throwIfAborted(signal);
+    }
   }
   return bytesToHex(hash.digest());
 }

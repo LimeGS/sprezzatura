@@ -290,9 +290,15 @@ def surface_cuda_library_path(
     library: str | os.PathLike[str] | None = None,
 ) -> Path:
     """Resolve libwf_surface_cuda.so from explicit path or WF_SURFACE_CUDA_LIBRARY."""
-    configured = os.fspath(library) if library is not None else os.environ.get("WF_SURFACE_CUDA_LIBRARY")
+    configured = (
+        os.fspath(library)
+        if library is not None
+        else os.environ.get("WF_SURFACE_CUDA_LIBRARY")
+    )
     if not configured:
-        raise EngineError("set WF_SURFACE_CUDA_LIBRARY or pass library= to load libwf_surface_cuda")
+        raise EngineError(
+            "set WF_SURFACE_CUDA_LIBRARY or pass library= to load libwf_surface_cuda"
+        )
     path = Path(configured).resolve(strict=True)
     if not path.is_file():
         raise EngineError("WF_SURFACE_CUDA_LIBRARY must name a regular file")
@@ -303,7 +309,12 @@ def surface_cuda_library_path(
 def _load_surface_cuda(path: Path) -> ct.CDLL:
     lib = ct.CDLL(str(path))
     try:
-        lib.wf_surface_cuda_info.argtypes = [ct.c_int, ct.POINTER(_InfoV1), ct.c_char_p, ct.c_size_t]
+        lib.wf_surface_cuda_info.argtypes = [
+            ct.c_int,
+            ct.POINTER(_InfoV1),
+            ct.c_char_p,
+            ct.c_size_t,
+        ]
         lib.wf_surface_cuda_info.restype = ct.c_int
         lib.wf_surface_cuda_free.argtypes = [ct.c_void_p]
         lib.wf_surface_cuda_free.restype = None
@@ -357,7 +368,9 @@ def _load_surface_cuda(path: Path) -> ct.CDLL:
         ]
         lib.wf_cuda_slim_v2.restype = ct.c_int
     except AttributeError as exc:
-        raise EngineError("library is not a valid libwf_surface_cuda v1 plugin") from exc
+        raise EngineError(
+            "library is not a valid libwf_surface_cuda v1 plugin"
+        ) from exc
     return lib
 
 
@@ -370,7 +383,9 @@ def _prec(precision: SurfacePrecision) -> int:
 def _check_status(status: int, err: ct.Array[ct.c_char], op: str) -> None:
     if status != 0:
         msg = err.value.decode(errors="replace").strip()
-        raise EngineError(f"{op} failed (status {status}): {msg or 'unknown GPU surface error'}")
+        raise EngineError(
+            f"{op} failed (status {status}): {msg or 'unknown GPU surface error'}"
+        )
 
 
 def _np():
@@ -414,7 +429,11 @@ def surface_cuda_info(
     lib = _load_surface_cuda(surface_cuda_library_path(library))
     out = _InfoV1(struct_size=ct.sizeof(_InfoV1))
     err = ct.create_string_buffer(_ERR_BUF)
-    _check_status(lib.wf_surface_cuda_info(int(device), ct.byref(out), err, _ERR_BUF), err, "wf_surface_cuda_info")
+    _check_status(
+        lib.wf_surface_cuda_info(int(device), ct.byref(out), err, _ERR_BUF),
+        err,
+        "wf_surface_cuda_info",
+    )
     rec_map = {0: "auto", 1: "fp64", 2: "mixed"}
     return {
         "device": int(out.device),
@@ -475,10 +494,26 @@ def surface_nets_cuda(
             "wf_cuda_surface_nets_v1",
         )
         nv, nf = int(out.num_vertices), int(out.num_faces)
-        vertices = np.ctypeslib.as_array(out.vertices, shape=(nv, 3)).copy() if nv else np.empty((0, 3), dtype=np.float64)
-        normals = np.ctypeslib.as_array(out.normals, shape=(nv, 3)).copy() if nv else np.empty((0, 3), dtype=np.float64)
-        support = np.ctypeslib.as_array(out.observed_support, shape=(nv,)).copy() if nv else np.empty((0,), dtype=np.float64)
-        faces = np.ctypeslib.as_array(out.faces, shape=(nf, 3)).copy() if nf else np.empty((0, 3), dtype=np.int32)
+        vertices = (
+            np.ctypeslib.as_array(out.vertices, shape=(nv, 3)).copy()
+            if nv
+            else np.empty((0, 3), dtype=np.float64)
+        )
+        normals = (
+            np.ctypeslib.as_array(out.normals, shape=(nv, 3)).copy()
+            if nv
+            else np.empty((0, 3), dtype=np.float64)
+        )
+        support = (
+            np.ctypeslib.as_array(out.observed_support, shape=(nv,)).copy()
+            if nv
+            else np.empty((0,), dtype=np.float64)
+        )
+        faces = (
+            np.ctypeslib.as_array(out.faces, shape=(nf, 3)).copy()
+            if nf
+            else np.empty((0, 3), dtype=np.int32)
+        )
         return {
             "vertices": vertices,
             "normals": normals,
@@ -746,7 +781,11 @@ def lscm_cuda(
     )
     out = _LscmOutV1(struct_size=ct.sizeof(_LscmOutV1), out_uv=_dbl_ptr(out_uv))
     err = ct.create_string_buffer(_ERR_BUF)
-    _check_status(lib.wf_cuda_lscm_v1(ct.byref(inp), ct.byref(out), err, _ERR_BUF), err, "wf_cuda_lscm_v1")
+    _check_status(
+        lib.wf_cuda_lscm_v1(ct.byref(inp), ct.byref(out), err, _ERR_BUF),
+        err,
+        "wf_cuda_lscm_v1",
+    )
     return {
         "uv": out_uv,
         "used_cudss": bool(out.used_cudss),
@@ -792,7 +831,9 @@ def fibre_slim_cuda(
         max_iterations=int(max_iterations),
         rtol=float(rtol),
     )
-    out = _FibreSlimOutV1(struct_size=ct.sizeof(_FibreSlimOutV1), out_uv=_dbl_ptr(out_uv))
+    out = _FibreSlimOutV1(
+        struct_size=ct.sizeof(_FibreSlimOutV1), out_uv=_dbl_ptr(out_uv)
+    )
     err = ct.create_string_buffer(_ERR_BUF)
     _check_status(
         lib.wf_cuda_fibre_slim_v1(ct.byref(inp), ct.byref(out), err, _ERR_BUF),
@@ -856,7 +897,11 @@ def slim_v2_cuda(
         history_capacity=hist_cap,
     )
     err = ct.create_string_buffer(_ERR_BUF)
-    _check_status(lib.wf_cuda_slim_v2(ct.byref(inp), ct.byref(out), err, _ERR_BUF), err, "wf_cuda_slim_v2")
+    _check_status(
+        lib.wf_cuda_slim_v2(ct.byref(inp), ct.byref(out), err, _ERR_BUF),
+        err,
+        "wf_cuda_slim_v2",
+    )
     steps = int(out.iterations)
     return {
         "uv": out_uv,

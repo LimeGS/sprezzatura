@@ -121,7 +121,28 @@ def render() -> str:
         if "config" in entry["options"]:
             params.append("config_dir: str | os.PathLike[str] | None = None")
         lines += ["", f"def {name}("]
-        lines += [f"    {p}," for p in params]
+        for p in params:
+            line = f"    {p},"
+            if len(line) > 88 and " | None = None" in p:
+                head, tail = p.split(" | None = None", 1)
+                if (
+                    len(f"    {head}") > 88
+                    and "Literal[" in head
+                    and head.endswith("]")
+                ):
+                    prefix, inner = head.split("Literal[", 1)
+                    lines.extend(
+                        [
+                            f"    {prefix}Literal[",
+                            f"        {inner[:-1]}",
+                            "    ]",
+                            f"    | None = None{tail},",
+                        ]
+                    )
+                else:
+                    lines.extend([f"    {head}", f"    | None = None{tail},"])
+            else:
+                lines.append(line)
         lines.append(") -> Result:")
         doc_lines = [f"`sprezzatura {' '.join(words)}`: {entry['summary']}"]
         if entry.get("config"):

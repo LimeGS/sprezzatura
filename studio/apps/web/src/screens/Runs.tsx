@@ -95,27 +95,32 @@ function mergeRunsById(primary: Run[], extra: Run[]): Run[] {
   return merged;
 }
 
-/** Compact run list beside a run's monitor: in flight and failed first, then recent. */
-export function RunsRail({ currentId }: { currentId: string }) {
-  const { project } = useProject();
-  const native = isNativeEngine();
-  const runs = useRecentRuns();
+function usePaginatedRuns(
+  projectId: string,
+  pageOne: { runs: Run[]; next_cursor: string | null } | undefined,
+  filters: { state?: string; search?: string } = {},
+) {
+  const { state = "", search = "" } = filters;
   const [extraRuns, setExtraRuns] = useState<Run[]>([]);
   const [extraNextCursor, setExtraNextCursor] = useState<string | null | undefined>(undefined);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState<unknown>(null);
   const loadToken = useRef(0);
 
-  useEffect(() => {
+  const resetExtraPages = () => {
     loadToken.current += 1;
     setExtraRuns([]);
     setExtraNextCursor(undefined);
     setLoadingMore(false);
     setLoadMoreError(null);
-  }, [project.id]);
+  };
 
-  const rows = useMemo(() => mergeRunsById(runs.data?.runs ?? [], extraRuns), [runs.data?.runs, extraRuns]);
-  const nextCursor = extraNextCursor !== undefined ? extraNextCursor : (runs.data?.next_cursor ?? null);
+  useEffect(() => {
+    resetExtraPages();
+  }, [projectId, state, search]);
+
+  const rows = useMemo(() => mergeRunsById(pageOne?.runs ?? [], extraRuns), [pageOne?.runs, extraRuns]);
+  const nextCursor = extraNextCursor !== undefined ? extraNextCursor : (pageOne?.next_cursor ?? null);
 
   const loadMore = async () => {
     if (!nextCursor || loadingMore) return;
@@ -126,8 +131,8 @@ export function RunsRail({ currentId }: { currentId: string }) {
       const page = await api<{ runs: Run[]; total: number; next_cursor: string | null }>(
         "list_runs_v1_projects__project_id__runs_get",
         {
-          path: { project_id: project.id },
-          query: { limit: 100, cursor: nextCursor },
+          path: { project_id: projectId },
+          query: { state: state || undefined, q: search || undefined, limit: 100, cursor: nextCursor },
         },
       );
       if (loadToken.current !== token) return;
@@ -140,7 +145,20 @@ export function RunsRail({ currentId }: { currentId: string }) {
     }
   };
 
-  const recentLimit = 8 + extraRuns.length;
+  return { rows, extraRunsCount: extraRuns.length, nextCursor, loadingMore, loadMoreError, loadMore, resetExtraPages };
+}
+
+/** Compact run list beside a run's monitor: in flight and failed first, then recent. */
+export function RunsRail({ currentId }: { currentId: string }) {
+  const { project } = useProject();
+  const native = isNativeEngine();
+  const runs = useRecentRuns();
+  const { rows, extraRunsCount, nextCursor, loadingMore, loadMoreError, loadMore } = usePaginatedRuns(
+    project.id,
+    runs.data,
+  );
+
+  const recentLimit = 8 + extraRunsCount;
   const groups: Array<[string, Run[]]> = [
     ["In flight", rows.filter((run) => !isTerminalRunState(run.state))],
     ["Needs attention", rows.filter((run) => ATTENTION.includes(run.state))],
@@ -202,19 +220,6 @@ export function RunsScreen({ embedded = false }: { embedded?: boolean }) {
   const native = isNativeEngine();
   const [state, setState] = useState("");
   const [search, setSearch] = useState("");
-  const [extraRuns, setExtraRuns] = useState<Run[]>([]);
-  const [extraNextCursor, setExtraNextCursor] = useState<string | null | undefined>(undefined);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [loadMoreError, setLoadMoreError] = useState<unknown>(null);
-  const loadToken = useRef(0);
-
-  useEffect(() => {
-    loadToken.current += 1;
-    setExtraRuns([]);
-    setExtraNextCursor(undefined);
-    setLoadingMore(false);
-    setLoadMoreError(null);
-  }, [project.id, state, search]);
 
   const runs = useQuery({
     queryKey: ["runs", project.id, state, search],
@@ -226,33 +231,13 @@ export function RunsScreen({ embedded = false }: { embedded?: boolean }) {
     refetchInterval: 4_000,
   });
 
-  const rows = useMemo(() => mergeRunsById(runs.data?.runs ?? [], extraRuns), [runs.data?.runs, extraRuns]);
-  const nextCursor = extraNextCursor !== undefined ? extraNextCursor : (runs.data?.next_cursor ?? null);
+  const { rows, nextCursor, loadingMore, loadMoreError, loadMore, resetExtraPages } = usePaginatedRuns(
+    project.id,
+    runs.data,
+    { state, search },
+  );
   const active = rows.filter((run) => !isTerminalRunState(run.state)).length;
   const needsAttention = rows.filter((run) => ATTENTION.includes(run.state)).length;
-
-  const loadMore = async () => {
-    if (!nextCursor || loadingMore) return;
-    const token = loadToken.current;
-    setLoadingMore(true);
-    setLoadMoreError(null);
-    try {
-      const page = await api<{ runs: Run[]; total: number; next_cursor: string | null }>(
-        "list_runs_v1_projects__project_id__runs_get",
-        {
-          path: { project_id: project.id },
-          query: { state: state || undefined, q: search || undefined, limit: 100, cursor: nextCursor },
-        },
-      );
-      if (loadToken.current !== token) return;
-      setExtraRuns((prev) => mergeRunsById(prev, page.runs));
-      setExtraNextCursor(page.next_cursor);
-    } catch (reason) {
-      if (loadToken.current === token) setLoadMoreError(reason);
-    } finally {
-      if (loadToken.current === token) setLoadingMore(false);
-    }
-  };
 
   return (
     <div className={embedded ? "space-y-6" : "space-y-6 pt-3"}>
@@ -317,10 +302,7 @@ export function RunsScreen({ embedded = false }: { embedded?: boolean }) {
         </div>
         <Button
           onClick={() => {
-            loadToken.current += 1;
-            setExtraRuns([]);
-            setExtraNextCursor(undefined);
-            setLoadMoreError(null);
+            resetExtraPages();
             void runs.refetch();
           }}
         >

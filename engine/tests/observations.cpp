@@ -1,9 +1,17 @@
 #include "wf/observations.hpp"
+#include "wf/arrays.hpp"
+#include "../src/workflow/prepare_detail.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <stdexcept>
+#include <string>
+#include <unistd.h>
 
 namespace {
 using namespace wf::flow;
@@ -592,6 +600,217 @@ void prob_peaks_bias_regressions() {
     run_case(180.0, 1.25, 160, true, 0.02);
 }
 
+struct ScopedEnv {
+    std::string key;
+    std::string prev;
+    bool had_prev = false;
+    ScopedEnv(const char* k, const char* v) : key(k) {
+        if (const char* old = std::getenv(k)) {
+            had_prev = true;
+            prev = old;
+        }
+        ::setenv(k, v, 1);
+    }
+    ~ScopedEnv() {
+        if (had_prev) ::setenv(key.c_str(), prev.c_str(), 1);
+        else ::unsetenv(key.c_str());
+    }
+};
+
+struct TempDir {
+    std::filesystem::path path;
+    explicit TempDir(const char* tag) {
+        path = std::filesystem::temp_directory_path() /
+               (std::string("wf-obs-") + tag + "-" + std::to_string(::getpid()));
+        std::filesystem::remove_all(path);
+        std::filesystem::create_directories(path);
+    }
+    ~TempDir() {
+        std::error_code ec;
+        std::filesystem::remove_all(path, ec);
+    }
+};
+
+bool same_bits(double a, double b) {
+    return std::memcmp(&a, &b, sizeof(double)) == 0;
+}
+
+void prob_peaks_thread_determinism() {
+    constexpr double tau = 6.283185307179586476925286766559;
+    const Shape sh{28, 36, 96};
+    const Geometry geo{{0, 0, 0}, {19.2, 19.2, 19.2}};
+    const std::size_t n = sh[0] * sh[1] * sh[2];
+    const double period_nodes = 6.5;
+    const double true_rate = 1.0 / (period_nodes * 19.2);
+
+    Array prob = volume(sh, 0.0);
+    Observations base{
+        Array{{sh[0], sh[1], sh[2], 3}, std::vector<double>(n * 3, 0.0)},
+        volume(sh, 1.e-4),
+        volume(sh, 0.0),
+    };
+    for (std::size_t z = 0; z < sh[0]; ++z)
+        for (std::size_t y = 0; y < sh[1]; ++y)
+            for (std::size_t x = 0; x < sh[2]; ++x) {
+                const std::size_t i = (z * sh[1] + y) * sh[2] + x;
+                const double wave = 0.5 + 0.5 * std::cos(tau * static_cast<double>(x) / period_nodes);
+                const double p = 0.85 * std::pow(wave, 4.0);
+                prob.data[i] = p;
+                if (p >= 0.20) {
+                    const double local_under = (0.78 + 0.04 * static_cast<double>(y) / static_cast<double>(sh[1])) * true_rate;
+                    base.mask.data[i] = 1.0;
+                    base.weights.data[i] = 0.5;
+                    base.target.data[3 * i] = local_under;
+                }
+            }
+
+    ProbPeaksOptions opt;
+    opt.probe_spacing_um = 128.0; // yields >= 4*4*15 probes in block to exercise 4 threads
+
+    Observations obs1 = base;
+    ProbPeaksReport rep1{};
+    {
+        ScopedEnv env("WF_SURFACE_THREADS", "1");
+        rep1 = correct_target_pitch_from_prob(obs1, prob, geo, 1.0, opt);
+    }
+
+    Observations obs4 = base;
+    ProbPeaksReport rep4{};
+    {
+        ScopedEnv env("WF_SURFACE_THREADS", "4");
+        rep4 = correct_target_pitch_from_prob(obs4, prob, geo, 1.0, opt);
+    }
+
+    check(rep1.probes_valid > 0, "thread determinism produced zero valid probes");
+    check(rep1.probes_total == rep4.probes_total, "probes_total differed across thread counts");
+    check(rep1.probes_valid == rep4.probes_valid, "probes_valid differed across thread counts");
+    check(same_bits(rep1.median_scale, rep4.median_scale), "median_scale differed across thread counts");
+    check(same_bits(rep1.p10_scale, rep4.p10_scale), "p10_scale differed across thread counts");
+    check(same_bits(rep1.p90_scale, rep4.p90_scale), "p90_scale differed across thread counts");
+    check(obs1.target.data.size() == obs4.target.data.size(), "target size mismatch");
+    for (std::size_t i = 0; i < obs1.target.data.size(); ++i) {
+        check(same_bits(obs1.target.data[i], obs4.target.data[i]),
+              "prob_peaks target differed between 1 and 4 threads");
+    }
+}
+
+void prob_peaks_disk_coalesced_reads() {
+    constexpr double tau = 6.283185307179586476925286766559;
+    const Geometry geo{{0, 0, 0}, {19.2, 19.2, 19.2}};
+    TempDir tmp("prob-peaks-disk");
+
+    auto verify_case = [&](const char* name, Shape sh, bool mosaic) {
+        const std::size_t n = sh[0] * sh[1] * sh[2];
+        const double period_nodes = 6.0;
+        const double true_rate = 1.0 / (period_nodes * 19.2);
+        const double under_rate = 0.80 * true_rate;
+
+        Array prob{{sh[0], sh[1], sh[2]}, std::vector<double>(n, 0.0), "<f8"};
+        Observations obs{
+            Array{{sh[0], sh[1], sh[2], 3}, std::vector<double>(n * 3, 0.0), "<f8"},
+            Array{{sh[0], sh[1], sh[2]}, std::vector<double>(n, 1.e-4), "<f8"},
+            Array{{sh[0], sh[1], sh[2]}, std::vector<double>(n, 0.0), "<f8"},
+        };
+
+        const auto sub = tmp.path / name;
+        std::filesystem::create_directories(sub);
+        const auto rec_path = sub / "records.bin";
+        std::ofstream rec_out(rec_path, std::ios::binary | std::ios::trunc);
+        check(rec_out.good(), "failed to open records.bin for writing");
+
+        std::vector<double> row(8 * sh[2], 0.0);
+        for (std::size_t z = 0; z < sh[0]; ++z) {
+            for (std::size_t y = 0; y < sh[1]; ++y) {
+                for (std::size_t x = 0; x < sh[2]; ++x) {
+                    const std::size_t i = (z * sh[1] + y) * sh[2] + x;
+                    const double wave = 0.5 + 0.5 * std::cos(tau * static_cast<double>(x) / period_nodes);
+                    const double p_raw = 0.85 * std::pow(wave, 4.0);
+                    const double w_den = mosaic ? (1.0 + 0.25 * static_cast<double>((z + y + x) % 4)) : 1.0;
+                    const double p_num = mosaic ? (p_raw * w_den) : p_raw;
+                    row[8 * x + 3] = p_num;
+                    row[8 * x + 4] = w_den;
+                    const double p_eff = static_cast<double>(static_cast<float>(mosaic ? (p_num / w_den) : p_num));
+                    prob.data[i] = p_eff;
+                    if (p_eff >= 0.20) {
+                        obs.mask.data[i] = 1.0;
+                        obs.weights.data[i] = 0.5;
+                        obs.target.data[3 * i] = under_rate;
+                    }
+                }
+                rec_out.write(reinterpret_cast<const char*>(row.data()),
+                              static_cast<std::streamsize>(row.size() * sizeof(double)));
+            }
+        }
+        rec_out.close();
+        check(rec_out.good(), "failed writing records.bin");
+
+        const auto target_path = sub / "target.npy";
+        const auto observed_path = sub / "observed.npy";
+        save_array(target_path, obs.target);
+        save_array(observed_path, obs.mask);
+
+        ProbPeaksOptions opt;
+        Observations obs_res = obs;
+        const auto rep_res = correct_target_pitch_from_prob(obs_res, prob, geo, 1.0, opt);
+
+        const auto field_disk = prep::build_prob_peaks_field_disk(
+            target_path, observed_path, rec_path, mosaic, sh, geo, 1.0, opt, {});
+
+        check(rep_res.probes_valid > 0, "disk case produced zero valid probes");
+        check(field_disk.report.probes_total == rep_res.probes_total, "disk probes_total mismatch");
+        check(field_disk.report.probes_valid == rep_res.probes_valid, "disk probes_valid mismatch");
+        check(same_bits(field_disk.report.median_scale, rep_res.median_scale), "disk median_scale mismatch");
+        check(same_bits(field_disk.report.p10_scale, rep_res.p10_scale), "disk p10_scale mismatch");
+        check(same_bits(field_disk.report.p90_scale, rep_res.p90_scale), "disk p90_scale mismatch");
+
+        for (std::size_t z = 0; z < sh[0]; ++z)
+            for (std::size_t y = 0; y < sh[1]; ++y)
+                for (std::size_t x = 0; x < sh[2]; ++x) {
+                    const std::size_t i = (z * sh[1] + y) * sh[2] + x;
+                    if (obs.mask.data[i] != 0.0) {
+                        const double s = field_disk.sample(z, y, x);
+                        for (std::size_t c = 0; c < 3; ++c) {
+                            const double disk_val = obs.target.data[3 * i + c] * s;
+                            check(same_bits(disk_val, obs_res.target.data[3 * i + c]),
+                                  "disk prob_peaks target differs from resident");
+                        }
+                    }
+                }
+    };
+
+    // Full-width single tile (sx == shape[2], sy == shape[1]): 64 * 19.2 = 1228.8 um < 2048 um.
+    verify_case("full_nonmosaic", Shape{16, 20, 64}, false);
+    verify_case("full_mosaic", Shape{16, 20, 64}, true);
+    // Full-X, sub-Y tiles (sx == shape[2], sy < shape[1]): 128 * 19.2 = 2457.6 um > 2048 um.
+    verify_case("fullx_suby_nonmosaic", Shape{12, 128, 64}, false);
+    verify_case("fullx_suby_mosaic", Shape{12, 128, 64}, true);
+    // Sub-width tiles (sx < shape[2]): 140 * 19.2 = 2688.0 um > 2048 um.
+    verify_case("sub_nonmosaic", Shape{12, 16, 140}, false);
+    verify_case("sub_mosaic", Shape{12, 16, 140}, true);
+
+    // Mosaic mode must still reject uncovered winding nodes (w_den <= 1e-12).
+    {
+        const Shape sh{8, 8, 16};
+        const auto sub = tmp.path / "uncovered_mosaic";
+        std::filesystem::create_directories(sub);
+        const std::size_t n = sh[0] * sh[1] * sh[2];
+        Array target{{sh[0], sh[1], sh[2], 3}, std::vector<double>(n * 3, 0.0), "<f8"};
+        Array mask{{sh[0], sh[1], sh[2]}, std::vector<double>(n, 0.0), "<f8"};
+        save_array(sub / "target.npy", target);
+        save_array(sub / "observed.npy", mask);
+        std::vector<double> recs(8 * n, 0.0);
+        std::ofstream rec_out(sub / "records.bin", std::ios::binary | std::ios::trunc);
+        rec_out.write(reinterpret_cast<const char*>(recs.data()),
+                      static_cast<std::streamsize>(recs.size() * sizeof(double)));
+        rec_out.close();
+        invalid([&] {
+            (void)prep::build_prob_peaks_field_disk(
+                sub / "target.npy", sub / "observed.npy", sub / "records.bin",
+                true, sh, geo, 1.0, ProbPeaksOptions{}, {});
+        });
+    }
+}
+
 } // namespace
 
 int main() {
@@ -603,6 +822,8 @@ int main() {
     ct_pitch_correction();
     prob_peaks_correction();
     prob_peaks_bias_regressions();
+    prob_peaks_thread_determinism();
+    prob_peaks_disk_coalesced_reads();
     planar_ct();
     radial_ct();
 }

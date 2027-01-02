@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { act } from "react";
 import { QueryClient } from "@tanstack/react-query";
-import type { StreamEvent } from "../src/api/client";
+import { openRunEvents, type StreamEvent } from "../src/api/client";
 import type { Project } from "../src/api/types";
 import { ActivityInspector } from "../src/components/ActivityInspector";
 import { RunScreen, mergeEvents } from "../src/screens/Run";
@@ -445,6 +445,274 @@ test("RunScreen starts SSE from initial REST cursor and resumes from last seen I
     assert.equal(sseCalls.length, 2);
     assert.equal(sseCalls[1].url, "/v1/projects/p1/runs/r-live/events?after=27");
     assert.equal(sseCalls[1].lastEventId, "27");
+  } finally {
+    for (const c of streamControllers) {
+      try {
+        c.close();
+      } catch {
+        // already closed
+      }
+    }
+    if (mounted) await mounted.unmount();
+    qc.clear();
+    fetchStub.restore();
+    env.restore();
+  }
+});
+
+test("mergeEvents does not fast-path NaN event IDs", () => {
+  const prev = [makeEvent(1), makeEvent(2)];
+  const nanEvent = makeEvent(Number.NaN, "bad-id");
+  const merged = mergeEvents(prev, [nanEvent, makeEvent(3)]);
+  assert.equal(merged.length, 4);
+  assert.ok(merged.some((e) => Number.isNaN(e.id)));
+  assert.equal(merged[0].id, 1);
+  assert.equal(merged[1].id, 2);
+});
+
+test("openRunEvents stops dispatching onEvent and onTerminal after abort during onEvents", async () => {
+  const env = installBrowserEnv("http://localhost:5173/runs/r-abort");
+  const encoder = new TextEncoder();
+  const fetchStub = stubFetch(() => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          encoder.encode(
+            'data: {"id":1,"type":"a","payload":{},"created_at":"2026-01-01T00:00:00Z"}\n\n' +
+              'event: terminal\ndata: {"state":"COMPLETED"}\n\n',
+          ),
+        );
+        controller.close();
+      },
+    });
+    return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+  });
+
+  let close: (() => void) | null = null;
+  let onEventsCalls = 0;
+  let onEventCalls = 0;
+  let onTerminalCalls = 0;
+  let onErrorCalls = 0;
+  try {
+    close = openRunEvents("p1", "r-abort", {
+      onEvents: () => {
+        onEventsCalls += 1;
+        close?.();
+      },
+      onEvent: () => {
+        onEventCalls += 1;
+      },
+      onTerminal: () => {
+        onTerminalCalls += 1;
+      },
+      onError: () => {
+        onErrorCalls += 1;
+      },
+    });
+    await flushMicrotasks(8);
+    assert.equal(onEventsCalls, 1);
+    assert.equal(onEventCalls, 0);
+    assert.equal(onTerminalCalls, 0);
+    assert.equal(onErrorCalls, 0);
+  } finally {
+    close?.();
+    fetchStub.restore();
+    env.restore();
+  }
+});
+
+test("RunScreen resets terminal and SSE override after operator Retry so live streaming resumes automatically", async () => {
+  const env = installBrowserEnv("http://localhost:5173/runs/r-retry");
+  const encoder = new TextEncoder();
+  const project = makeProject();
+  let currentRunState = "RUNNING";
+  let allowedActions: string[] = ["stop"];
+  const makeDetail = () => ({
+    ...makeRunDetail("r-retry", currentRunState),
+    allowed_actions: allowedActions,
+  });
+
+  const sseCalls: Array<{ url: string; lastEventId: string | null }> = [];
+  const streamControllers: Array<ReadableStreamDefaultController<Uint8Array>> = [];
+
+  const fetchStub = stubFetch((input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const method = (init?.method ?? "GET").toUpperCase();
+    const headers = new Headers(init?.headers);
+    if (url.includes("/actions") && method === "POST") {
+      currentRunState = "RUNNING";
+      allowedActions = ["stop"];
+      return jsonResponse({ ok: true });
+    }
+    if (url.includes("/events") && headers.get("Accept") === "text/event-stream") {
+      sseCalls.push({ url, lastEventId: headers.get("Last-Event-ID") });
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          streamControllers.push(controller);
+        },
+      });
+      return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+    }
+    if (url.includes("/events")) return jsonResponse({ events: [makeEvent(1, "start")], run_id: "r-retry" });
+    if (url.includes("/state")) return jsonResponse(makeDetail());
+    if (url.includes("/logs")) {
+      return jsonResponse({ stream: "both", data: "log\n", offset: 0, next_offset: 4, updated_at: 1_700_000_000 });
+    }
+    if (url.includes("/artifacts")) return jsonResponse({ artifacts: [] });
+    if (url.includes("/monitoring")) return jsonResponse(makeMonitoring(currentRunState !== "RUNNING"));
+    if (url.includes("/runs/r-retry")) return jsonResponse(makeDetail());
+    if (url.includes("/runs")) return jsonResponse({ runs: [makeDetail()], total: 1, next_cursor: null });
+    if (url.includes("/projects")) return jsonResponse({ projects: [project] });
+    return jsonResponse({});
+  });
+
+  const qc = makeTestQueryClient();
+  let mounted: Awaited<ReturnType<typeof mountWithQuery>> | null = null;
+  try {
+    qc.setQueryData(["projects", "dev"], { projects: [project] });
+    mounted = await mountWithQuery(
+      <ProjectProvider>
+        <RunScreen runId="r-retry" />
+      </ProjectProvider>,
+      qc,
+    );
+    await flushMicrotasks(15);
+    assert.equal(sseCalls.length, 1);
+
+    // Deliver terminal SSE event; streaming pauses and backend transitions to FAILED with Retry allowed.
+    currentRunState = "FAILED";
+    allowedActions = ["retry"];
+    await act(async () => {
+      streamControllers[0].enqueue(encoder.encode('event: terminal\ndata: {"state":"FAILED"}\n\n'));
+    });
+    await flushMicrotasks(15);
+
+    const eventsTab = findElements(
+      mounted.container,
+      (n) => n.tagName === "BUTTON" && n.getAttribute?.("role") === "tab" && n.textContent.startsWith("Events"),
+    );
+    await act(async () => {
+      (getReactProps(eventsTab[0])?.onClick as (() => void) | undefined)?.();
+    });
+    assert.ok(mounted.container.textContent.includes("Terminal event: Failed"));
+    assert.ok(mounted.container.textContent.includes("Reconnect"));
+
+    // Click Retry; act.onSuccess resets terminal + streamingOverride and resumes live SSE automatically.
+    const retryBtn = findElements(mounted.container, (n) => n.tagName === "BUTTON" && n.textContent.trim() === "Retry");
+    assert.equal(retryBtn.length, 1);
+    await act(async () => {
+      (getReactProps(retryBtn[0])?.onClick as (() => void) | undefined)?.();
+    });
+    await flushMicrotasks(20);
+
+    assert.equal(sseCalls.length, 2);
+    assert.ok(!mounted.container.textContent.includes("Terminal event: Failed"));
+    assert.ok(mounted.container.textContent.includes("Streaming"));
+  } finally {
+    for (const c of streamControllers) {
+      try {
+        c.close();
+      } catch {
+        // already closed
+      }
+    }
+    if (mounted) await mounted.unmount();
+    qc.clear();
+    fetchStub.restore();
+    env.restore();
+  }
+});
+
+test("RunScreen scopes streamingOverride per run so switching to a completed run fires no spurious SSE", async () => {
+  const env = installBrowserEnv("http://localhost:5173/runs/r-one");
+  const project = makeProject();
+  const rOne = makeRunDetail("r-one", "COMPLETED");
+  const rTwo = makeRunDetail("r-two", "COMPLETED");
+
+  const sseCalls: string[] = [];
+  const streamControllers: Array<ReadableStreamDefaultController<Uint8Array>> = [];
+
+  const fetchStub = stubFetch((input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const headers = new Headers(init?.headers);
+    if (url.includes("/events") && headers.get("Accept") === "text/event-stream") {
+      sseCalls.push(url);
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          streamControllers.push(controller);
+        },
+      });
+      return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+    }
+    if (url.includes("/runs/r-one/events")) return jsonResponse({ events: [makeEvent(1)], run_id: "r-one" });
+    if (url.includes("/runs/r-two/events")) return jsonResponse({ events: [makeEvent(2)], run_id: "r-two" });
+    if (url.includes("/runs/r-one/state")) return jsonResponse(rOne);
+    if (url.includes("/runs/r-two/state")) return jsonResponse(rTwo);
+    if (url.includes("/logs")) {
+      return jsonResponse({ stream: "both", data: "done\n", offset: 0, next_offset: 5, updated_at: 1_700_000_000 });
+    }
+    if (url.includes("/artifacts")) return jsonResponse({ artifacts: [] });
+    if (url.includes("/monitoring")) return jsonResponse(makeMonitoring(true));
+    if (url.includes("/runs/r-one")) return jsonResponse(rOne);
+    if (url.includes("/runs/r-two")) return jsonResponse(rTwo);
+    if (url.includes("/runs")) return jsonResponse({ runs: [rOne, rTwo], total: 2, next_cursor: null });
+    if (url.includes("/projects")) return jsonResponse({ projects: [project] });
+    return jsonResponse({});
+  });
+
+  const qc = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false, gcTime: Infinity, staleTime: Infinity },
+    },
+  });
+  let mounted: Awaited<ReturnType<typeof mountWithQuery>> | null = null;
+  try {
+    qc.setQueryData(["projects", "dev"], { projects: [project] });
+    qc.setQueryData(["run", "p1", "r-two"], rTwo);
+    qc.setQueryData(["run-state", "p1", "r-two"], rTwo);
+    qc.setQueryData(["run-events", "p1", "r-two"], { events: [makeEvent(2)], run_id: "r-two" });
+
+    mounted = await mountWithQuery(
+      <ProjectProvider>
+        <RunScreen runId="r-one" />
+      </ProjectProvider>,
+      qc,
+    );
+    await flushMicrotasks(12);
+    assert.equal(sseCalls.length, 0);
+
+    // Manually click Reconnect on completed r-one -> opens SSE for r-one.
+    const eventsTab = findElements(
+      mounted.container,
+      (n) => n.tagName === "BUTTON" && n.getAttribute?.("role") === "tab" && n.textContent.startsWith("Events"),
+    );
+    await act(async () => {
+      (getReactProps(eventsTab[0])?.onClick as (() => void) | undefined)?.();
+    });
+    const reconnectBtn = findElements(
+      mounted.container,
+      (n) => n.tagName === "BUTTON" && n.textContent === "Reconnect",
+    );
+    assert.equal(reconnectBtn.length, 1);
+    await act(async () => {
+      (getReactProps(reconnectBtn[0])?.onClick as (() => void) | undefined)?.();
+    });
+    await flushMicrotasks(10);
+    assert.equal(sseCalls.length, 1);
+    assert.ok(sseCalls[0].includes("/runs/r-one/events"));
+
+    // Switch runId on the same mounted RunScreen to cached completed r-two -> NO SSE for r-two.
+    await mounted.rerender(
+      <ProjectProvider>
+        <RunScreen runId="r-two" />
+      </ProjectProvider>,
+    );
+    await flushMicrotasks(12);
+    assert.equal(
+      sseCalls.filter((u) => u.includes("/runs/r-two/")).length,
+      0,
+      `Expected no SSE for r-two, got: ${sseCalls.join(", ")}`,
+    );
   } finally {
     for (const c of streamControllers) {
       try {

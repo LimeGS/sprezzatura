@@ -104,7 +104,7 @@ export function mergeEvents(previous: StreamEvent[], incoming: StreamEvent[]): S
   let prevId = previous.length > 0 ? previous[previous.length - 1].id : -Infinity;
   for (let i = 0; i < incoming.length; i += 1) {
     const id = incoming[i].id;
-    if (typeof id !== "number" || id <= prevId) {
+    if (typeof id !== "number" || !Number.isFinite(id) || id <= prevId) {
       strictlyMonotonic = false;
       break;
     }
@@ -124,7 +124,7 @@ function maxEventId(items: StreamEvent[] | undefined): number {
   let max = 0;
   for (let i = 0; i < items.length; i += 1) {
     const id = items[i].id;
-    if (typeof id === "number" && id > max) max = id;
+    if (typeof id === "number" && Number.isFinite(id) && id > max) max = id;
   }
   return max;
 }
@@ -152,7 +152,7 @@ export function RunScreen({ runId }: { runId: string }) {
   const [resumeError, setResumeError] = useState<string | null>(null);
   const [following, setFollowing] = useState(true);
   const [searchOutput, setSearchOutput] = useState("");
-  const [streamingOverride, setStreamingOverride] = useState<boolean | null>(null);
+  const [streamingOverride, setStreamingOverride] = useState<{ runKey: string; value: boolean } | null>(null);
   const [streamError, setStreamError] = useState<string | null>(null);
   const [terminal, setTerminal] = useState<string | null>(null);
   const [actionError, setActionError] = useState<unknown>(null);
@@ -161,6 +161,7 @@ export function RunScreen({ runId }: { runId: string }) {
   const logRef = useRef<HTMLPreElement>(null);
   const runKey = `${project.id}:${runId}`;
   const lastEventIdRef = useRef<{ runKey: string; id: number }>({ runKey, id: 0 });
+  const prevRunActiveRef = useRef<{ runKey: string; active: boolean }>({ runKey, active: false });
   const monitoring = useQuery<RunMonitoring>({
     queryKey: ["run-monitoring", project.id, runId, attemptId],
     enabled: false,
@@ -191,7 +192,8 @@ export function RunScreen({ runId }: { runId: string }) {
   const current = state.data ?? run.data;
   const hasRunState = current !== undefined;
   const runActive = !isTerminalRunState(current?.state);
-  const streaming = streamingOverride ?? (hasRunState ? runActive : false);
+  const activeStreamingOverride = streamingOverride?.runKey === runKey ? streamingOverride.value : null;
+  const streaming = activeStreamingOverride ?? (hasRunState ? runActive : false);
   const events = useQuery({
     queryKey: ["run-events", project.id, runId],
     queryFn: () =>
@@ -278,7 +280,22 @@ export function RunScreen({ runId }: { runId: string }) {
     setStreamError(null);
     setActivityTab("logs");
     lastEventIdRef.current = { runKey, id: 0 };
+    prevRunActiveRef.current = { runKey, active: false };
   }, [project.id, runId, runKey]);
+
+  useEffect(() => {
+    if (prevRunActiveRef.current.runKey !== runKey) {
+      prevRunActiveRef.current = { runKey, active: hasRunState && runActive };
+      return;
+    }
+    if (!hasRunState) return;
+    if (!prevRunActiveRef.current.active && runActive) {
+      setTerminal(null);
+      setStreamError(null);
+      setStreamingOverride(null);
+    }
+    prevRunActiveRef.current = { runKey, active: runActive };
+  }, [runKey, hasRunState, runActive]);
 
   useEffect(() => {
     if (events.data?.events?.length) applyIncomingEvents(events.data.events);
@@ -298,7 +315,7 @@ export function RunScreen({ runId }: { runId: string }) {
         onEvents: applyIncomingEvents,
         onTerminal: (finalState) => {
           setTerminal(finalState);
-          setStreamingOverride(false);
+          setStreamingOverride({ runKey, value: false });
           void client.invalidateQueries({ queryKey: ["run", project.id, runId] });
           void client.invalidateQueries({ queryKey: ["run-state", project.id, runId] });
           void client.invalidateQueries({ queryKey: ["run-logs", project.id, runId] });
@@ -306,7 +323,7 @@ export function RunScreen({ runId }: { runId: string }) {
         },
         onError: (error) => {
           setStreamError(error.message);
-          setStreamingOverride(false);
+          setStreamingOverride({ runKey, value: false });
         },
       },
       { after },
@@ -332,6 +349,9 @@ export function RunScreen({ runId }: { runId: string }) {
       }),
     onSuccess: () => {
       setActionError(null);
+      setTerminal(null);
+      setStreamError(null);
+      setStreamingOverride(null);
       void client.invalidateQueries({ queryKey: ["run", project.id, runId] });
       void client.invalidateQueries({ queryKey: ["run-state", project.id, runId] });
       void client.invalidateQueries({ queryKey: ["run-events", project.id, runId] });
@@ -758,7 +778,7 @@ export function RunScreen({ runId }: { runId: string }) {
                         <Button
                           size="sm"
                           variant={streaming ? "subtle" : "ghost"}
-                          onClick={() => setStreamingOverride(!streaming)}
+                          onClick={() => setStreamingOverride({ runKey, value: !streaming })}
                         >
                           {streaming ? "Streaming" : "Reconnect"}
                         </Button>

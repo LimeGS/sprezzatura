@@ -374,10 +374,13 @@ export function openRunEvents(
       : 0;
 
   const flushBatch = (batch: StreamEvent[]) => {
-    if (!batch.length) return;
+    if (!batch.length || controller.signal.aborted) return;
     handlers.onEvents?.(batch);
     if (handlers.onEvent) {
-      for (const event of batch) handlers.onEvent(event);
+      for (const event of batch) {
+        if (controller.signal.aborted) return;
+        handlers.onEvent(event);
+      }
     }
   };
 
@@ -402,7 +405,7 @@ export function openRunEvents(
       let buffer = "";
       while (true) {
         const { done, value } = await reader.read();
-        if (done) break;
+        if (done || controller.signal.aborted) break;
         buffer += decoder.decode(value, { stream: true });
         const batch: StreamEvent[] = [];
         let split = buffer.indexOf("\n\n");
@@ -420,6 +423,7 @@ export function openRunEvents(
           const parsed = JSON.parse(data) as StreamEvent | { state: string };
           if (eventName === "terminal") {
             flushBatch(batch);
+            if (controller.signal.aborted) return;
             handlers.onTerminal((parsed as { state: string }).state);
             controller.abort();
             return;

@@ -20,7 +20,17 @@ from ..services import artifacts as artifacts_service
 from ..services import resources as resources_service
 from ..settings import settings
 from ..storage import secure_join
-from .deps import AdminProject, CorrelationId, OperatorProject, ViewerProject, include_paths, next_cursor, page_params
+from .deps import (
+    AdminProject,
+    CorrelationId,
+    OperatorProject,
+    OperatorRevision,
+    ViewerProject,
+    ViewerRevision,
+    include_paths,
+    next_cursor,
+    page_params,
+)
 
 router = APIRouter(tags=["resources"])
 
@@ -281,14 +291,8 @@ def archive_resource(resource_id: str, context: AdminProject, session: DbSession
 
 
 @router.get("/projects/{project_id}/revisions/{revision_id}")
-def get_revision(revision_id: str, context: ViewerProject, session: DbSession) -> dict:
-    revision = session.get(ResourceRevision, revision_id)
-    if revision is None:
-        raise ApiError(404, "REVISION_NOT_FOUND", "revision not found")
-    resource = session.get(Resource, revision.resource_id)
-    if resource is None or resource.project_id != context.project.id:
-        raise ApiError(403, "FORBIDDEN", "revision is not part of this project")
-    payload = resources_service.revision_dict(session, revision)
+def get_revision(context: ViewerRevision, session: DbSession) -> dict:
+    payload = resources_service.revision_dict(session, context.revision)
     if not include_paths(context.role):
         for location in payload["locations"]:
             location.pop("path", None)
@@ -313,24 +317,16 @@ def _managed_revision_path(session, revision: ResourceRevision) -> Path:
 
 @router.get("/projects/{project_id}/revisions/{revision_id}/array")
 def revision_array(
-    revision_id: str,
-    context: ViewerProject,
+    context: ViewerRevision,
     session: DbSession,
     level: str = "0",
 ) -> dict:
-    revision = session.get(ResourceRevision, revision_id)
-    if revision is None:
-        raise ApiError(404, "REVISION_NOT_FOUND", "revision not found")
-    resource = session.get(Resource, revision.resource_id)
-    if resource is None or resource.project_id != context.project.id:
-        raise ApiError(403, "FORBIDDEN", "revision is not part of this project")
-    return artifacts_service.array_info(_managed_revision_path(session, revision), level=level)
+    return artifacts_service.array_info(_managed_revision_path(session, context.revision), level=level)
 
 
 @router.get("/projects/{project_id}/revisions/{revision_id}/tiles")
 def revision_tile(
-    revision_id: str,
-    context: ViewerProject,
+    context: ViewerRevision,
     session: DbSession,
     level: str = "0",
     plane: Annotated[str, Query(pattern="^(xy|xz|yz)$")] = "xy",
@@ -342,13 +338,7 @@ def revision_tile(
     vmin: float | None = None,
     vmax: float | None = None,
 ) -> Response:
-    revision = session.get(ResourceRevision, revision_id)
-    if revision is None:
-        raise ApiError(404, "REVISION_NOT_FOUND", "revision not found")
-    resource = session.get(Resource, revision.resource_id)
-    if resource is None or resource.project_id != context.project.id:
-        raise ApiError(403, "FORBIDDEN", "revision is not part of this project")
-    path = _managed_revision_path(session, revision)
+    path = _managed_revision_path(session, context.revision)
     if not path.is_dir():
         raise ApiError(422, "NOT_A_ZARR_STORE", "tile previews require a Zarr directory revision")
     payload = artifacts_service.preview_tile(
@@ -363,19 +353,13 @@ def revision_tile(
 
 @router.post("/projects/{project_id}/revisions/{revision_id}/verify")
 def verify_revision(
-    revision_id: str,
-    context: OperatorProject,
+    context: OperatorRevision,
     session: DbSession,
-    principal: CurrentPrincipal,
     x_correlation_id: CorrelationId = None,
 ) -> dict:
-    revision = session.get(ResourceRevision, revision_id)
-    if revision is None:
-        raise ApiError(404, "REVISION_NOT_FOUND", "revision not found")
-    resource = session.get(Resource, revision.resource_id)
-    if resource is None or resource.project_id != context.project.id:
-        raise ApiError(403, "FORBIDDEN", "revision is not part of this project")
-    record = resources_service.verify_revision(session, revision, principal.subject, x_correlation_id or "")
+    record = resources_service.verify_revision(
+        session, context.revision, context.principal.subject, x_correlation_id or ""
+    )
     return {
         "id": record.id,
         "status": record.status,
@@ -386,14 +370,8 @@ def verify_revision(
 
 
 @router.get("/projects/{project_id}/revisions/{revision_id}/lineage")
-def revision_lineage(revision_id: str, context: ViewerProject, session: DbSession) -> dict:
-    revision = session.get(ResourceRevision, revision_id)
-    if revision is None:
-        raise ApiError(404, "REVISION_NOT_FOUND", "revision not found")
-    resource = session.get(Resource, revision.resource_id)
-    if resource is None or resource.project_id != context.project.id:
-        raise ApiError(403, "FORBIDDEN", "revision is not part of this project")
-    return resources_service.lineage(session, context.project.id, revision_id)
+def revision_lineage(context: ViewerRevision, session: DbSession) -> dict:
+    return resources_service.lineage(session, context.project.id, context.revision.id)
 
 
 VIEWER_DIRS = ("meshes", "flat", "renders", "surfaces")

@@ -31,7 +31,8 @@ export function navigate(to: string): void {
 }
 
 export function replaceRoute(to: string): void {
-  if (window.location.pathname + window.location.search === to) return;
+  const current = window.location.pathname + window.location.search + (window.location.hash ?? "");
+  if (current === to) return;
   window.history.replaceState(null, "", to);
   for (const listener of listeners) listener();
 }

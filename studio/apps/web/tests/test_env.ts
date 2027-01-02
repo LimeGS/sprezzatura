@@ -72,6 +72,7 @@ export function installBrowserEnv(initialUrl = "http://localhost:5173/"): Browse
     protocol: "http:",
     pathname: "/",
     search: "",
+    hash: "",
     href: initialUrl,
     reload() {
       reloadCalls += 1;
@@ -83,6 +84,7 @@ export function installBrowserEnv(initialUrl = "http://localhost:5173/"): Browse
     locationObj.protocol = parsed.protocol;
     locationObj.pathname = parsed.pathname;
     locationObj.search = parsed.search;
+    locationObj.hash = parsed.hash;
     locationObj.href = parsed.href;
   };
   setUrl(initialUrl);

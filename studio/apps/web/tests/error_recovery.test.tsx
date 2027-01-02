@@ -438,3 +438,43 @@ test("PlanScreen renders ErrorNotice with retry handlers on resources and produc
     env.restore();
   }
 });
+
+test("ProjectProvider preserves URL hash on project switch and skips same-project route sanitization", async () => {
+  const env = installBrowserEnv("http://localhost:5173/engine?run=run-1&tab=logs#details");
+  const projectA: Project = { ...PROJECT, id: "proj-a", slug: "proj-a", name: "Project A" };
+  const projectB: Project = { ...PROJECT, id: "proj-b", slug: "proj-b", name: "Project B" };
+  const client = makeQueryClient();
+  client.setQueryData(["projects", "dev"], { projects: [projectA, projectB] });
+  env.localStorage.setItem("wf.project", "proj-a");
+  let capturedSelect: ((id: string) => void) | null = null;
+  function Probe() {
+    capturedSelect = useProject().selectProject;
+    return null;
+  }
+  const mounted = await mountWithQuery(
+    <ProjectProvider>
+      <Probe />
+    </ProjectProvider>,
+    client,
+  );
+  try {
+    // Calling selectProject with the active project ID leaves ?run= and #details intact.
+    await act(async () => {
+      capturedSelect?.("proj-a");
+    });
+    assert.equal(env.historyCalls.length, 0);
+    assert.equal(window.location.search, "?run=run-1&tab=logs");
+    assert.equal(window.location.hash, "#details");
+
+    // Switching to another project drops ?run= while preserving global params and #details.
+    await act(async () => {
+      capturedSelect?.("proj-b");
+    });
+    assert.equal(env.historyCalls.at(-1)?.url, "/engine?tab=logs#details");
+    assert.equal(window.location.search, "?tab=logs");
+    assert.equal(window.location.hash, "#details");
+  } finally {
+    await mounted.unmount();
+    env.restore();
+  }
+});

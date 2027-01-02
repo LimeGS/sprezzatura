@@ -1023,14 +1023,18 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
 
   const selectProject = useCallback(
     (projectId: string) => {
+      const currentProjectId = selected || query.data?.projects[0]?.id;
+      if (projectId === currentProjectId) return;
       localStorage.setItem(PROJECT_KEY, projectId);
-      replaceRoute(sanitizeRouteForProjectChange(window.location.pathname + window.location.search));
+      replaceRoute(
+        sanitizeRouteForProjectChange(window.location.pathname + window.location.search + (window.location.hash ?? "")),
+      );
       setSelected(projectId);
       void queryClient.invalidateQueries({
         predicate: (q) => q.queryKey[0] !== "projects",
       });
     },
-    [queryClient],
+    [query.data?.projects, queryClient, selected],
   );
 
   const createProject = useCallback(
@@ -1048,7 +1052,9 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
         return { projects: next };
       });
       localStorage.setItem(PROJECT_KEY, created.id);
-      replaceRoute(sanitizeRouteForProjectChange(window.location.pathname + window.location.search));
+      replaceRoute(
+        sanitizeRouteForProjectChange(window.location.pathname + window.location.search + (window.location.hash ?? "")),
+      );
       setSelected(created.id);
       void queryClient.invalidateQueries({ queryKey: ["projects", user] });
       void queryClient.invalidateQueries({

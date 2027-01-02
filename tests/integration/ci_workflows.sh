@@ -59,6 +59,8 @@ reject '.pages.jobs.site.steps[].run |= if . then sub("make docs-ste"; "echo ski
 reject '.pages.jobs.site.steps[].run |= if . then sub("make docs-site"; "echo skipped") else "" end' 'missing make docs-site'
 reject '.pages.jobs.site.steps[] |= if (.uses? // "" | startswith("actions/setup-node@")) then .with."package-manager-cache" = "false" else . end' 'disabled npm cache'
 reject '."ci-fast".jobs.docs.steps[].run |= if . then sub("make docs-browser-test"; "echo skipped") else "" end' 'missing make docs-browser-test'
+reject '."ci-fast".jobs.docs.steps[].run |= if . then sub("shellcheck -S warning"; "echo skipped") else "" end' 'missing shellcheck -S warning'
+reject '."ubuntu-deps".runs.steps[0].run |= sub("shellcheck"; "removed")' 'missing shellcheck'
 reject '."ci-fast".jobs.docs."timeout-minutes" = "31"' 'fast budget'
 reject '."ci-fast".jobs.native."timeout-minutes" = "31"' 'fast budget'
 reject '."ci-fast".jobs.docs.steps[].run |= if . then sub("make -j4 docs-audit"; "make -j8 docs-audit") else "" end' 'missing make -j4'

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Verify the local wheels in independent, empty Python environments.
 set -euo pipefail
+# shellcheck source=tools/qualification/installed_identity.sh
 source "$(dirname "$0")/installed_identity.sh"
 shopt -s nullglob dotglob
 unset UNZIP UNZIPOPT ZIPINFO ZIPINFOOPT

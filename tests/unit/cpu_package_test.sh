@@ -9,19 +9,20 @@ mkdir -p "$profile/dist" "$build" "$tmp/pointer"
 for file in sprezzatura-native libwf_ct.so libwf_solver.so extra; do
     printf %s "$file" > "$build/$file"
 done
-export ct=$(sha "$build/libwf_ct.so")
+ct=$(sha "$build/libwf_ct.so")
+export ct
 head=$(git rev-parse HEAD)
 tree=$(git rev-parse HEAD:python/sprezzatura)
 version=$(git show "$tree:pyproject.toml" | sed -n 's/^version = "\([^"]*\)"$/\1/p')
 prefix=sprezzatura-$version
-wheel=$prefix-py3-none-any.whl
+wheel_name=$prefix-py3-none-any.whl
 printf 'Name: sprezzatura\nVersion: %s\n' "$version" > "$tmp/METADATA"
 git archive --format=zip --prefix="$prefix.dist-info/" --add-file="$tmp/METADATA" \
-    --prefix= "$tree:src" > "$profile/dist/$wheel"
+    --prefix= "$tree:src" > "$profile/dist/$wheel_name"
 jq -n --arg head "$head" --arg tree "$tree" --arg version "$version" \
     --arg native "$(sha "$build/sprezzatura-native")" --arg library "$(sha "$build/libwf_solver.so")" \
-    --arg fixture "$(sha tests/fixtures/oracle/coupled.rows)" --arg file "$wheel" \
-    --arg digest "$(sha "$profile/dist/$wheel")" '
+    --arg fixture "$(sha tests/fixtures/oracle/coupled.rows)" --arg file "$wheel_name" \
+    --arg digest "$(sha "$profile/dist/$wheel_name")" '
     {candidate:$head,status:"PASS",profile:"sdk-cpu",version:$version,source_tree:$tree,
      native_sha256:$native,solver_library_sha256:$library,artifacts:{($file):{sha256:$digest}},
      bare_runtime:{case:"coupled",paused_at:2,iterations:66,target:128,blocks:3,
@@ -52,7 +53,7 @@ mkdir "$tmp/bin"
 printf '#!/bin/bash\necho " M apps/native/main.cpp"\n' > "$tmp/bin/git"
 chmod +x "$tmp/bin/git"
 PATH="$tmp/bin:$PATH" reject 'build inputs must be clean'
-for file in "$profile/dist/$wheel" "$build"/{lib*.so,sprezzatura-native}; do
+for file in "$profile/dist/$wheel_name" "$build"/{lib*.so,sprezzatura-native}; do
     cp "$file" "$tmp/saved"
     printf changed > "$file"
     if [[ $file == *.whl ]]; then reject 'wheel hash mismatch'; else reject 'tested build'; fi
@@ -62,7 +63,7 @@ package
 if package 2>"$tmp/error"; then exit 1; fi
 tar -xf "$output/sprezzatura-cpu-pilot-$head.tar" -C "$output"
 [[ -x $output/sprezzatura-native ]]
-diff -u <(printf '%s\n' summary.json coupled.rows "$wheel" sprezzatura-native \
+diff -u <(printf '%s\n' summary.json coupled.rows "$wheel_name" sprezzatura-native \
     libwf_solver.so libwf_ct.so SHA256SUMS) <(tar -tf "$output/"*.tar)
 (cd "$output" && sha256sum --check --strict SHA256SUMS)
 [[ $(wc -l < "$output/SHA256SUMS") == 6 ]]
@@ -89,12 +90,12 @@ if check_plans; then exit 1; fi
 jq '.bare_runtime | {iterations,problem_sha256,converged:true,rtol:1e-12,relative_residual:1.0000000000000002e-12,
     physical_review:"unassessed"}' summary.json > good.json
 cp good.json resumed.json
-recovery_receipt "$digest" "$wheel" | jq -e '.status=="PASS"' >/dev/null
+recovery_receipt "$digest" "$wheel_name" | jq -e '.status=="PASS"' >/dev/null
 if recovery_receipt "$digest" missing.whl > "$tmp/missing" 2>"$tmp/error"; then exit 1; fi
 [[ ! -s $tmp/missing ]]
 for change in 'del(.relative_residual)' 'del(.physical_review)' '.rtol=1' \
     '.relative_residual=1' '.relative_residual=1.0000000000000004e-12'; do
     jq "$change" good.json > resumed.json
-    if recovery_receipt "$digest" "$wheel" 2>"$tmp/error"; then exit 1; fi
+    if recovery_receipt "$digest" "$wheel_name" 2>"$tmp/error"; then exit 1; fi
     grep -Fq 'CPU recovery differs' "$tmp/error"
 done

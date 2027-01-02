@@ -114,7 +114,7 @@ command_for() {
     esac
 }
 
-action= base=HEAD binary= selection= campaign= show_commands=false
+action='' base=HEAD binary='' selection='' campaign='' show_commands=false
 while (($#)); do
     case $1 in
         -h|--help) usage; exit ;;

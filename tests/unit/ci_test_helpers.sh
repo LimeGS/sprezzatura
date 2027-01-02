@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Shared setup for the offline CI checks. Run each test from the repository root.
 set -Eeuo pipefail
 work=$(mktemp -d)
@@ -6,6 +7,7 @@ trap 'rm -rf -- "$work"' EXIT
 trap 'echo "$0:$LINENO: $BASH_COMMAND failed" >&2' ERR
 mkdir "$work/bin"
 export PATH="$work/bin:$PATH" TMPDIR="$work"
+# shellcheck disable=SC2034
 python=${1:-${PYTHON:-python3.12}}
 
 mock() {

@@ -80,6 +80,10 @@ jobs:
           key: ${{ runner.os }}-playwright-docs-${{ hashFiles('tools/docs-ui/package-lock.json') }}
       - name: Install the documentation UI
         run: npm ci --prefix tools/docs-ui --ignore-scripts --no-audit --no-fund
+      - name: Check shell scripts
+        run: |
+          mapfile -t sh_files < <(git ls-files '*.sh' ':!**/vendor/**' ':!**/third_party/**')
+          shellcheck -S warning "${sh_files[@]}"
       - name: Check specifications, sources and workflow contracts
         run: |
           make -j4 docs-audit build/repo/specs pilot-tools

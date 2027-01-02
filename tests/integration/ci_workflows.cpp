@@ -275,7 +275,8 @@ void job(const std::string& workflow_name, const std::string& name, const Json& 
         require(config.at("needs") == "plan", "docs must depend on plan");
         require(setup.value("with", Json::object()).value("browser", "false") == "true", "docs needs browser deps");
         has_cache(list, "PLAYWRIGHT_BROWSERS_PATH", "tools/docs-ui/package-lock.json");
-        includes(commands, {"make -j4 docs-audit build/repo/specs pilot-tools\n",
+        includes(commands, {"shellcheck -S warning",
+            "make -j4 docs-audit build/repo/specs pilot-tools\n",
             "make -C studio env-docs-check PY=python", "bash tests/integration/ci_workflows.sh",
             "make docs-check", "make docs-browser-test"});
         excludes(commands, {"WF_SANITIZE", "WF_TSAN", "clang-tidy", "pytest"});
@@ -540,6 +541,7 @@ int main(int argc, char** argv) try {
                 require(step_env.value("INSTALL_BROWSER", "") == "${{ inputs.browser }}",
                         "ubuntu-deps INSTALL_BROWSER env");
                 includes(cmd, {"packages=()", "if [[ \"$INSTALL_APT\" == true ]]; then",
+                               "shellcheck",
                                "if [[ \"$INSTALL_BROWSER\" == true ]]; then"});
                 has_apt_step = true;
             }

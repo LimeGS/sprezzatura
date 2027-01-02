@@ -244,7 +244,7 @@ jobs:
       - name: Build native engine target for Studio tests
         run: |
           cmake -S . -B "$RUNNER_TEMP/studio-engine" -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DWF_WERROR=ON -DWF_WORKFLOW=ON -DWF_CT=ON
-          cmake --build "$RUNNER_TEMP/studio-engine" --target sprezzatura sprezzatura-mesh sprezzatura_sdk wf_solver --parallel 4
+          cmake --build "$RUNNER_TEMP/studio-engine" --target sprezzatura sprezzatura-mesh sprezzatura_sdk wf_solver workflow_turn_test workflow_winding_import_test --parallel 4
       - name: Install locked Studio Python environment
         run: |
           python -m pip install --require-hashes -r tools/ci/locks/ci-uv.txt

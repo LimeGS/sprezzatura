@@ -332,7 +332,7 @@ void job(const std::string& workflow_name, const std::string& name, const Json& 
             "-DWF_WERROR=ON",
             "pip install --require-hashes -r tools/ci/locks/ci-uv.txt",
             "uv sync --frozen --extra test --extra dev",
-            "--target sprezzatura sprezzatura-mesh sprezzatura_sdk wf_solver",
+            "--target sprezzatura sprezzatura-mesh sprezzatura_sdk wf_solver workflow_turn_test workflow_winding_import_test",
             "STUDIO_ENGINE_BIN=\"$RUNNER_TEMP/studio-engine/sprezzatura\" make -C studio contract-check",
             "make -C studio client-check env-docs-check",
             "STUDIO_TEST_ENGINE=",

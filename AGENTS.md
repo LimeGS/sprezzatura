@@ -39,10 +39,11 @@ Report missing review or evidence as pending. Recheck fixes before handoff.
 Use Python 3.12 at the root. Follow the [build and isolation instructions](README.md).
 
 - Run `make install-hooks` to install local `.pre-commit-config.yaml` Git hooks.
-- Run `make check-local` for local Python Ruff, Studio lint, env docs, conditional `client-check` (when `studio/.venv` exists), Studio web typecheck/unit tests/build, portal checks, and CI workflow validation.
+- Run `make check-local` for local Python Ruff, `shellcheck`, Studio lint, env docs, conditional `client-check` (when `studio/.venv` exists), Studio web typecheck/unit tests/build, portal checks, and CI workflow validation.
 - Run `make check-fast` for specifications, source integrity and unit checks.
 - Run `make verify-pilot` for native tests and the rational oracle.
 - Run `shellcheck -S warning $(git ls-files '*.sh' ':!**/vendor/**' ':!**/third_party/**')` for shell script lint checks.
+- Run `make docs-audit`, `make docs-check`, `make docs-site`, and `make docs-browser-test` for documentation, C API reference, and docs site checks.
 - Run `ruff check tools tests benchmarks python/sprezzatura deploy/native studio/tools studio/tests/standalone` and `ruff format --check tools tests benchmarks python/sprezzatura deploy/native studio/tools studio/tests/standalone` (plus `cd studio && ruff check . && ruff format --check .`) with `ruff==0.17.6` for Python lint and formatting checks.
 - Run `npm run format:check`, `npm run typecheck`, `npm run test:unit`, `npm run build`, `npm run test:e2e:smoke`, `npm run test:e2e:mocked`, and `npm run test:e2e:native` in `studio/apps/web` for Studio web checks.
 - Run `make -C studio client-check env-docs-check` and `cd studio && STUDIO_TEST_ENGINE=<build>/sprezzatura PYTHONPATH= .venv/bin/python -m pytest -q --tb=short` (after `cd studio && uv sync --frozen --extra test --extra dev`) for Studio backend checks.

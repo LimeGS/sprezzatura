@@ -3,11 +3,13 @@
 
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <regex>
 #include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 using Json = nlohmann::json;
 using Strings = std::initializer_list<std::string>;
@@ -179,7 +181,7 @@ void job(const std::string& workflow_name, const std::string& name, const Json& 
     } else {
         includes(predicate, {"github.repository == 'LimeGS/sprezzatura'", "github.ref == 'refs/heads/main'"});
     }
-    if (name != "site" && !(workflow_name == "release" && name == "publish"))
+    if (!(workflow_name == "pages" && name == "deploy") && !(workflow_name == "release" && name == "publish"))
         require(config.value("permissions", Json{{"contents", "read"}}) == Json{{"contents", "read"}},
                 "unexpected job permissions");
     const auto& list = config.at("steps");
@@ -193,6 +195,19 @@ void job(const std::string& workflow_name, const std::string& name, const Json& 
         require(predicate == "always()", "fast gate must run always()");
         includes(commands, {"PLAN_RESULT", "DOCS_RESULT", "NATIVE_RESULT",
                             "PYTHON_LINT_RESULT", "STUDIO_WEB_RESULT", "STUDIO_BACKEND_RESULT"});
+        return;
+    }
+    if (workflow_name == "pages" && name == "deploy") {
+        require(config.at("runs-on") == "ubuntu-latest", "expected ubuntu-latest runner");
+        require(config.at("needs") == Json::array({"build"}), "pages deploy must depend on build");
+        require(config.at("permissions") == Json{{"pages", "write"}, {"id-token", "write"}} &&
+                    config.at("environment").at("name") == "github-pages" &&
+                    config.at("environment").at("url") == "${{ steps.deploy.outputs.page_url }}",
+                "unsafe Pages deployment");
+        includes(predicate, {"vars.SPREZZATURA_PAGES_READY == 'true'"});
+        require(list.size() == 1 && list.at(0).value("id", "") == "deploy" &&
+                    has_action_prefix(list, "actions/deploy-pages@"),
+                "unsafe Pages deployment");
         return;
     }
     const auto& checkout = list.at(0);
@@ -237,7 +252,7 @@ void job(const std::string& workflow_name, const std::string& name, const Json& 
     } else {
         require(cache_dep_path.empty(), "unexpected ubuntu-deps cache-dependency-path");
     }
-    if (name == "docs" || name == "site") {
+    if (name == "docs" || (workflow_name == "pages" && name == "build")) {
         check_node_cache(list, "tools/docs-ui/package-lock.json");
         includes(commands, {"python -m pip install --require-hashes -r docs/requirements.txt",
                             "make docs-ste PYTHON=python", "npm ci --prefix tools/docs-ui --ignore-scripts",
@@ -267,10 +282,12 @@ void job(const std::string& workflow_name, const std::string& name, const Json& 
         }
         return;
     }
-    if (name == "site") {
-        require(config.at("permissions") == Json{{"contents", "read"}, {"pages", "write"}, {"id-token", "write"}} &&
-                config.at("environment").at("name") == "github-pages" &&
-                list.back().at("if") == "vars.SPREZZATURA_PAGES_READY == 'true'", "unsafe Pages deployment");
+    if (workflow_name == "pages" && name == "build") {
+        require(!config.contains("environment"), "pages build must not target an environment");
+        require(has_action_prefix(list, "actions/upload-pages-artifact@"),
+                "missing actions/upload-pages-artifact");
+        require(!has_action_prefix(list, "actions/deploy-pages@"),
+                "pages build must not deploy");
     } else if (name == "docs") {
         require(config.at("needs") == "plan", "docs must depend on plan");
         require(setup.value("with", Json::object()).value("browser", "false") == "true", "docs needs browser deps");
@@ -480,12 +497,93 @@ void ci_locks(int count, char** files) {
     for (auto name : {"ruff", "setuptools", "wheel", "build", "numpy", "uv"})
         require(names.contains(name), std::string("missing CI lock tool: ") + name);
 }
+
+void dependabot_ignore(const Json& entry, const std::string& dependency, Strings update_types) {
+    std::set<std::string> ignored;
+    if (entry.contains("ignore")) {
+        const auto& rules = entry.at("ignore");
+        require(rules.is_array(), "dependabot ignore must be a list");
+        for (const auto& rule : rules) {
+            if (rule.value("dependency-name", std::string{}) == dependency && rule.contains("update-types")) {
+                const auto& types = rule.at("update-types");
+                require(types.is_array(), "dependabot update-types must be a list");
+                for (const auto& type : types) ignored.insert(type.get<std::string>());
+            }
+        }
+    }
+    for (const auto& expected : update_types) {
+        require(ignored.contains(expected),
+                "missing dependabot ignore for " + dependency + ": " + expected);
+    }
+}
+
+void dependabot(const Json& doc) {
+    context = "dependabot";
+    require(doc.at("version") == "2", "dependabot version must be 2");
+    const auto& updates = doc.at("updates");
+    require(updates.is_array(), "dependabot updates must be a list");
+
+    std::map<std::pair<std::string, std::string>, const Json*> by_key;
+    for (const auto& entry : updates) {
+        const auto ecosystem = entry.at("package-ecosystem").get<std::string>();
+        const auto directory = entry.at("directory").get<std::string>();
+        require(!(ecosystem == "pip" && directory == "/studio"),
+                "studio must use uv, not pip");
+        require(entry.at("schedule").at("interval") == "weekly",
+                "dependabot schedule must be weekly for " + ecosystem + " " + directory);
+        require(by_key.emplace(std::make_pair(ecosystem, directory), &entry).second,
+                "duplicate dependabot entry: " + ecosystem + " " + directory);
+    }
+
+    auto find_entry = [&](const std::string& ecosystem, const std::string& directory) -> const Json& {
+        const auto it = by_key.find({ecosystem, directory});
+        require(it != by_key.end(), "missing dependabot entry: " + ecosystem + " " + directory);
+        return *it->second;
+    };
+
+    auto check_group = [](const Json& entry, const std::string& group) {
+        require(entry.contains("groups") && entry.at("groups").is_object() &&
+                entry.at("groups").contains(group),
+                "missing dependabot group: " + group);
+        const auto& patterns = entry.at("groups").at(group).at("patterns");
+        require(patterns.is_array() && !patterns.empty(),
+                "empty dependabot group patterns: " + group);
+    };
+
+    check_group(find_entry("github-actions", "/"), "actions");
+    check_group(find_entry("npm", "/studio/apps/web"), "studio-web");
+    check_group(find_entry("npm", "/tools/docs-ui"), "docs-ui");
+    check_group(find_entry("uv", "/studio"), "studio-python");
+    check_group(find_entry("pip", "/python/sprezzatura"), "python-sdk");
+    check_group(find_entry("pip", "/docs"), "docs-python");
+
+    const auto& ci_locks_entry = find_entry("pip", "/tools/ci/locks");
+    check_group(ci_locks_entry, "ci-locks");
+    dependabot_ignore(ci_locks_entry, "uv",
+                      {"version-update:semver-major",
+                       "version-update:semver-minor",
+                       "version-update:semver-patch"});
+
+    (void)find_entry("docker", "/apps/native");
+
+    const auto& studio_deploy = find_entry("docker", "/studio/deploy");
+    dependabot_ignore(studio_deploy, "python",
+                      {"version-update:semver-major",
+                       "version-update:semver-minor"});
+    dependabot_ignore(studio_deploy, "ghcr.io/astral-sh/uv",
+                      {"version-update:semver-major",
+                       "version-update:semver-minor",
+                       "version-update:semver-patch"});
+
+    const auto& studio_compose = find_entry("docker-compose", "/studio");
+    dependabot_ignore(studio_compose, "postgres", {"version-update:semver-major"});
+}
 } // namespace
 
 int main(int argc, char** argv) try {
     if (argc < 3) return 2;
     const auto docs = Json::parse(std::cin);
-    keys(docs, {"migration", "lean-pilot", "gpu-qualification", "ci-fast", "pages", "release", "action", "ubuntu-deps"});
+    keys(docs, {"migration", "lean-pilot", "gpu-qualification", "ci-fast", "pages", "release", "action", "ubuntu-deps", "dependabot"});
     for (const auto& [doc_name, doc] : docs.items()) {
         context = doc_name;
         check_expression_scopes(doc);
@@ -496,7 +594,7 @@ int main(int argc, char** argv) try {
     workflow(docs, "gpu-qualification", {"workflow_dispatch"}, {"hardware"});
     workflow(docs, "ci-fast", {"pull_request", "push", "workflow_dispatch"},
              {"plan", "docs", "native", "python-lint", "studio-web", "studio-backend", "fast"});
-    workflow(docs, "pages", {"push", "workflow_dispatch"}, {"site"});
+    workflow(docs, "pages", {"push", "workflow_dispatch"}, {"build", "deploy"});
     workflow(docs, "release", {"push", "workflow_dispatch"},
              {"validate", "package-cpp", "package-sdk", "package-cpu-pilot", "verify-manifest", "publish"});
     context = "dispatch";
@@ -563,6 +661,7 @@ int main(int argc, char** argv) try {
     includes(deps_commands, {"ccache", "PIP_CACHE_DIR=", "UV_CACHE_DIR=",
                              "npm_config_cache=", "CCACHE_DIR=", "PLAYWRIGHT_BROWSERS_PATH="});
     excludes(deps_commands, {"PIP_NO_CACHE_DIR=1"});
+    dependabot(docs.at("dependabot"));
     pins(argv[1]);
     ci_locks(argc - 2, argv + 2);
     return !std::cout.flush();

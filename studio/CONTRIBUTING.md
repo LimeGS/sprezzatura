@@ -25,7 +25,7 @@ The optional Ubuntu installer (`tools/install.sh`) leaves services stopped.
 ```bash
 make contract-check  # native Studio API and contract verification
 make client-check    # generated frontend OpenAPI client consistency check
-make verify          # lint, contracts, generated client, backend tests, frontend build
+make verify          # lint, contracts, generated client, backend tests, frontend typecheck/unit tests/build
 make smoke           # native worker, MCP, and Chromium smoke suite
 make e2e             # runs ../tools/ci/native_studio.sh "$(STUDIO_ENGINE_BIN)" --full
 ```

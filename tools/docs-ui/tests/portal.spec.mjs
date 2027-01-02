@@ -458,6 +458,7 @@ test('header search button matches visible label across viewports and active nav
     await expect(dialog).toBeHidden()
     await expect(searchBtn).toBeFocused()
   }
+})
 
 test('3D viewer exposes inset focus ring and overlay rotation buttons across viewports and render paths', async ({
   page,

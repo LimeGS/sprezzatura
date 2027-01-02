@@ -78,7 +78,9 @@ def parse_schemas(cpp_text: str) -> dict[str, ToolSchema]:
                 optional.append(arg_name)
         elif break_re.match(line):
             if not pending_kinds:
-                raise ValueError("Found break without preceding ToolKind case in schema()")
+                raise ValueError(
+                    "Found break without preceding ToolKind case in schema()"
+                )
             schema = ToolSchema(tuple(required), tuple(optional))
             for kind in pending_kinds:
                 if kind in schemas:
@@ -200,13 +202,15 @@ def render_tools_section(
     for family_name, family_tools in families:
         lines.append(f"### {family_name} ({len(family_tools)})")
         lines.append("")
-        lines.append("| Tool | CLI command | Required arguments | Optional arguments | Purpose |")
+        lines.append(
+            "| Tool | CLI command | Required arguments | Optional arguments | Purpose |"
+        )
         lines.append("| --- | --- | --- | --- | --- |")
         for tool in family_tools:
             schema = schemas[tool.kind]
-            guide_rel = os.path.relpath(ROOT / guides[tool.cli_name], link_base).replace(
-                os.sep, "/"
-            )
+            guide_rel = os.path.relpath(
+                ROOT / guides[tool.cli_name], link_base
+            ).replace(os.sep, "/")
             cli_link = f"[`{tool.cli_name}`]({guide_rel})"
             purpose = tool.description.replace("|", "\\|")
             lines.append(
@@ -232,7 +236,9 @@ def update_document(
     start = doc_text.index(BEGIN_MARKER)
     end = doc_text.index(END_MARKER)
     if end < start:
-        raise ValueError("Generated MCP tool markers are out of order in docs/ref/native-mcp.md")
+        raise ValueError(
+            "Generated MCP tool markers are out of order in docs/ref/native-mcp.md"
+        )
     return doc_text[:start] + generated_section + doc_text[end + len(END_MARKER) :]
 
 
@@ -245,7 +251,11 @@ def main(argv: list[str] | None = None, doc_path: Path = DOC_PATH) -> int:
     updated = update_document(current, generated_section)
     if args == ["--check"]:
         if current != updated:
-            display = doc_path.relative_to(ROOT) if doc_path.is_relative_to(ROOT) else doc_path
+            display = (
+                doc_path.relative_to(ROOT)
+                if doc_path.is_relative_to(ROOT)
+                else doc_path
+            )
             print(
                 f"{display} is stale; run python3 python/sprezzatura/docs_tools/generate_mcp_docs.py"
             )

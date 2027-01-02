@@ -130,15 +130,17 @@ def test_missing_chunks_render_but_stay_marked(preview):
     assert response.content.startswith(b"\x89PNG")
 
 
-def test_mesh_render_cache_hits_bypass_science_semaphore_and_invalidate_on_change(preview, tmp_path, monkeypatch):
+def test_mesh_render_cache_hits_bypass_science_semaphore_and_invalidate_on_change(preview, monkeypatch):
     from studio_preview import main as preview_main
 
     from tests.unit.test_science_mesh import chart
 
-    directory, name, *_ = chart(tmp_path)
+    root = settings().data_root / "managed-data" / "mesh-render-cache"
+    root.mkdir(parents=True, exist_ok=True)
+    directory, name, *_ = chart(root)
     obj_path = directory / (name + ".obj")
-    geo_args = {"root": str(tmp_path), "path": str(obj_path), "family": "chart", "part": "geometry"}
-    tex_args = {"root": str(tmp_path), "path": str(obj_path), "family": "chart", "part": "texture"}
+    geo_args = {"root": str(root), "path": str(obj_path), "family": "chart", "part": "geometry"}
+    tex_args = {"root": str(root), "path": str(obj_path), "family": "chart", "part": "texture"}
 
     first_geo = preview.post("/science/mesh.render", json={"args": geo_args}, headers=TOKEN)
     assert first_geo.status_code == 200, first_geo.text

@@ -48,6 +48,7 @@ science.use_client(TestClient(science_service.app))
 def _reset() -> None:
     db.reset_engine()
     (TEST_ROOT / "studio.db").unlink(missing_ok=True)
+    shutil.rmtree(TEST_ROOT / "engine", ignore_errors=True)
     for root in settings().managed_root_paths + settings().import_root_paths:
         if TEST_ROOT.resolve() not in root.resolve().parents:
             raise RuntimeError("Refusing to reset storage outside the test directory")

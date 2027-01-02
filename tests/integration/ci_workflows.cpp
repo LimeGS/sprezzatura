@@ -73,14 +73,15 @@ void sanitizers(const Json& list) {
         "workflow-safe_io|workflow-worker|workflow-queue|workflow-sdk|nn)$'"});
 }
 
-void job(const std::string& name, const Json& config) {
+void job(const std::string& wf, const std::string& name, const Json& config) {
     const auto timeout = config.at("timeout-minutes").get<std::string>();
     static const std::regex positive("[1-9][0-9]*");
     require(std::regex_match(timeout, positive), "invalid timeout");
     const auto predicate = config.value("if", std::string{});
     excludes(predicate, {"github.event.repository.private"});
-    if (name == "fast") {
-        excludes(predicate, {"head.repo.full_name"});
+    const bool is_ci_fast = wf == "ci-fast";
+    if (is_ci_fast) {
+        excludes(predicate, {"head.repo.full_name", "refs/heads/main"});
     } else if (name == "proofs-and-bridges") {
         includes(predicate, {"github.repository == 'LimeGS/sprezzatura'", "github.ref == 'refs/heads/main'"});
     } else {
@@ -135,6 +136,37 @@ void job(const std::string& name, const Json& config) {
             "make verify-pilot PYTHON=python BINARY=\"$RUNNER_TEMP/fast/sprezzatura-native\"",
             "\nctest --test-dir \"$RUNNER_TEMP/fast\" --parallel 4 --output-on-failure --no-tests=error\n"});
         excludes(commands, {"WF_SANITIZE", "WF_TSAN", "clang-tidy", "pytest"});
+    } else if (is_ci_fast && name == "python-lint") {
+        require(std::stoul(timeout) <= 30, "python-lint budget exceeded");
+        require(setup.value("with", Json::object()).value("apt", "true") == "false", "python-lint must set apt=false");
+        includes(commands, {
+            "ruff==0.17.6",
+            "ruff check tools tests benchmarks python/sprezzatura deploy/native studio/tools studio/tests/standalone",
+            "ruff format --check tools tests benchmarks python/sprezzatura deploy/native studio/tools studio/tests/standalone",
+            "cd studio && ruff check . && ruff format --check .",
+        });
+    } else if (is_ci_fast && name == "studio-web") {
+        require(std::stoul(timeout) <= 30, "studio-web budget exceeded");
+        require(setup.value("with", Json::object()).value("apt", "true") == "false", "studio-web must set apt=false");
+        require(config.at("defaults").at("run").at("working-directory") == "studio/apps/web",
+                "studio-web working-directory");
+        includes(commands, {
+            "npm ci --no-audit --no-fund",
+            "npm run format:check",
+            "npm run typecheck",
+            "npm run test:unit",
+            "npm run build",
+        });
+    } else if (is_ci_fast && name == "studio-backend") {
+        require(std::stoul(timeout) <= 30, "studio-backend budget exceeded");
+        includes(commands, {
+            "uv==0.13.13",
+            "uv sync --frozen --extra test --extra dev",
+            "--target sprezzatura sprezzatura-mesh wf_solver",
+            "make -C studio client-check env-docs-check",
+            "STUDIO_TEST_ENGINE=",
+            "pytest -q --tb=short",
+        });
     } else if (name == "pilot" || name == "native-sanitizers" || name == "installed-science") {
         includes(predicate, {"github.event_name == 'schedule'", "inputs.target == 'linux'"});
         if (name == "pilot") {
@@ -185,7 +217,7 @@ void workflow(const Json& docs, const std::string& name, Strings events, Strings
     keys(doc.at("jobs"), jobs);
     for (const auto& [id, config] : doc.at("jobs").items()) {
         context = name + "/" + id;
-        job(id, config);
+        job(name, id, config);
     }
 }
 
@@ -225,7 +257,8 @@ int main(int argc, char** argv) try {
              {"preflight", "native-sanitizers", "cpp", "pilot", "studio-web", "installed-science", "native-arm64"});
     workflow(docs, "lean-pilot", {"workflow_call", "schedule", "workflow_dispatch"}, {"proofs-and-bridges"});
     workflow(docs, "gpu-qualification", {"workflow_dispatch"}, {"hardware"});
-    workflow(docs, "ci-fast", {"pull_request", "push", "workflow_dispatch"}, {"fast"});
+    workflow(docs, "ci-fast", {"pull_request", "push", "workflow_dispatch"},
+             {"fast", "python-lint", "studio-web", "studio-backend"});
     workflow(docs, "pages", {"push", "workflow_dispatch"}, {"site"});
     context = "dispatch";
     const auto& gpu = docs.at("gpu-qualification").at("on").at("workflow_dispatch").at("inputs");

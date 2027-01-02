@@ -331,7 +331,11 @@ def resolve(command: str, name: str, inline: bool, spec: dict | None = None) -> 
         kind = spec.get("type", "value")
         choices = spec.get("enum", [])
         domain = " or ".join(f"`{value}`" for value in choices) if choices else kind
-        default = str(spec["default"]) if "default" in spec else (REQUIRED if spec.get("required") else OPTIONAL)
+        default = (
+            str(spec["default"])
+            if "default" in spec
+            else (REQUIRED if spec.get("required") else OPTIONAL)
+        )
         advice = spec.get("description", "Use the value accepted by this command.")
         return domain, default, advice
     raise KeyError(name)

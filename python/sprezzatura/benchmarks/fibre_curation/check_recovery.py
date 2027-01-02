@@ -6,15 +6,14 @@ import argparse
 import csv
 from pathlib import Path
 
-import numpy as np
-import tifffile
-
 import audit
 import dataset
-from detector import KEEP, RADIUS
+import numpy as np
 import recheck
 import recovery
+import tifffile
 import wsm
+from detector import KEEP, RADIUS
 
 
 def sample(labels, rng: np.random.Generator, *, tracking: bool = False):
@@ -78,16 +77,16 @@ def main() -> None:
         )
         for group, i in cases:
             cid = np.searchsorted(offsets[1:], i, side="right")
-            event = dict(cube=cube, bin_index=i, chain=cid)
+            event = {"cube": cube, "bin_index": i, "chain": cid}
             if min(i - offsets[cid], offsets[cid + 1] - 1 - i) < RADIUS:
-                row = dict(
-                    cube=cube,
-                    bin_index=i,
-                    assessed=0,
-                    repeated=0,
-                    priority_again=0,
-                    peak_turns="",
-                )
+                row = {
+                    "cube": cube,
+                    "bin_index": i,
+                    "assessed": 0,
+                    "repeated": 0,
+                    "priority_again": 0,
+                    "peak_turns": "",
+                }
                 row["short"] = 1
             else:
                 row = recheck.revisit(event, offsets, points, ct, apple.predict)

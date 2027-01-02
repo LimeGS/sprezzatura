@@ -1,13 +1,13 @@
 """Regression checks for complete paths, CT texture and fixed control pairs."""
 
 import unittest
-import numpy as np
 
 import controls
-from detector import KEEP, UNKNOWN, REVIEW
 import multiscale
+import numpy as np
 import recover
 import segment_audit as audit
+from detector import KEEP, REVIEW, UNKNOWN
 from segments import Evidence, Volume, arm, follow
 from test_identity import fixture
 from test_multiscale import tube
@@ -94,18 +94,18 @@ class SegmentTests(unittest.TestCase):
         self.assertEqual(before[0], KEEP)
 
     def test_support_never_redefines_matched_cohorts(self):
-        original = dict(
-            tile=1,
-            assessed=1,
-            identity_keep=1,
-            seg_assessed=0,
-            seg_keep=1,
-            seg_spatial=0,
-            seg_texture=0,
-        )
+        original = {
+            "tile": 1,
+            "assessed": 1,
+            "identity_keep": 1,
+            "seg_assessed": 0,
+            "seg_keep": 1,
+            "seg_spatial": 0,
+            "seg_texture": 0,
+        }
         trial = dict(original, seg_assessed=1, seg_spatial=1, seg_texture=1, seg_keep=0)
         pairs = [
-            dict(original=original, gradual=t)
+            {"original": original, "gradual": t}
             for t in (trial, dict(trial, assessed=0), dict(trial, tile=2))
         ]
         result = audit.comparison(pairs, "gradual")

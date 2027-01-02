@@ -105,7 +105,9 @@ class NativeZarrSessionChecks(unittest.TestCase):
         from unittest.mock import patch
 
         if not os.environ.get("SPREZZATURA_LIBRARY"):
-            self.skipTest("Set SPREZZATURA_LIBRARY to run native ZarrCache session checks")
+            self.skipTest(
+                "Set SPREZZATURA_LIBRARY to run native ZarrCache session checks"
+            )
         try:
             import numpy as np
         except ImportError:
@@ -142,7 +144,10 @@ class NativeZarrSessionChecks(unittest.TestCase):
                                 "path": "0",
                                 "coordinateTransformations": [
                                     {"type": "scale", "scale": [4.0, 4.0, 4.0]},
-                                    {"type": "translation", "translation": [0.0, 0.0, 0.0]},
+                                    {
+                                        "type": "translation",
+                                        "translation": [0.0, 0.0, 0.0],
+                                    },
                                 ],
                             }
                         ],
@@ -184,9 +189,11 @@ class NativeZarrSessionChecks(unittest.TestCase):
                     "Volume.read must not fall back to stateless sz_read_crop_f64_v1"
                 )
 
-            with patch.dict(os.environ, {"WF_TEST_ALLOW_LOOPBACK_HTTP": ""}):
-                with self.assertRaisesRegex(ValueError, "Vesuvius S3|HuggingFace"):
-                    Volume("http://127.0.0.1:8080", level=0, cache=cache, offline=True)
+            with (
+                patch.dict(os.environ, {"WF_TEST_ALLOW_LOOPBACK_HTTP": ""}),
+                self.assertRaisesRegex(ValueError, "Vesuvius S3|HuggingFace"),
+            ):
+                Volume("http://127.0.0.1:8080", level=0, cache=cache, offline=True)
 
             with (
                 patch.dict(os.environ, {"WF_TEST_ALLOW_LOOPBACK_HTTP": "1"}),
@@ -224,11 +231,11 @@ class NativeZarrSessionChecks(unittest.TestCase):
                     cached.write_bytes(bytes(len(saved)))
                     with self.assertRaisesRegex(ValueError, "source chunk changed"):
                         off.confirm()
-                    with Volume(url, level=0, cache=cache, offline=True) as fresh:
-                        with self.assertRaisesRegex(
-                            ValueError, "cached CT object changed"
-                        ):
-                            fresh.read((0, 0, 0), (2, 2, 2))
+                    with (
+                        Volume(url, level=0, cache=cache, offline=True) as fresh,
+                        self.assertRaisesRegex(ValueError, "cached CT object changed"),
+                    ):
+                        fresh.read((0, 0, 0), (2, 2, 2))
                     cached.write_bytes(saved)
 
 

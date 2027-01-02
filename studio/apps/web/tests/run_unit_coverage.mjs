@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import * as esbuild from "esbuild";
+import { transformWithOxc } from "vite";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const webDir = path.resolve(__dirname, "..");
@@ -141,13 +141,11 @@ async function transpileAll() {
       const source = fs.readFileSync(absFile, "utf8");
       const outFile = outPathFor(absFile);
       fs.mkdirSync(path.dirname(outFile), { recursive: true });
-      const transformed = await esbuild.transform(source, {
-        loader: absFile.endsWith(".tsx") ? "tsx" : "ts",
-        format: "esm",
-        jsx: "automatic",
+      const transformed = await transformWithOxc(source, absFile, {
+        lang: absFile.endsWith(".tsx") ? "tsx" : "ts",
+        jsx: { runtime: "automatic" },
         target: "node22",
         sourcemap: false,
-        sourcefile: absFile,
         define: {
           "import.meta.env": "globalThis.__STUDIO_TEST_ENV__",
         },

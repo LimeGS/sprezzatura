@@ -107,8 +107,11 @@ def test_main_middleware_validation_readyz_and_openapi(client, headers, project_
     assert "x-studio-result-version" in doc["info"]
 
     # /readyz under native_only=True: OFFLINE -> 503, ONLINE + incompatible -> 503
-    pending = settings().data_root / "engine" / "pending"
-    pending.mkdir(parents=True, exist_ok=True)
+    engine_dir = settings().data_root / "engine"
+    engine_dir.mkdir(mode=0o700, exist_ok=True)
+    engine_dir.chmod(0o700)
+    pending = engine_dir / "pending"
+    pending.mkdir(mode=0o700, exist_ok=True)
     monkeypatch.setenv("STUDIO_NATIVE_ONLY", "1")
     monkeypatch.setenv("STUDIO_ENGINE_SHA256", "a" * 64)
     settings.cache_clear()
@@ -477,8 +480,11 @@ def test_admin_endpoints_permissions_native_worker_status_and_archives(
     assert len(client.get("/v1/admin/runtimes", headers=headers).json()["runtimes"]) == 1
 
     # Workers list includes registered worker AND native worker (OFFLINE -> ONLINE -> DRAINING)
-    pending = settings().data_root / "engine" / "pending"
-    pending.mkdir(parents=True, exist_ok=True)
+    engine_dir = settings().data_root / "engine"
+    engine_dir.mkdir(mode=0o700, exist_ok=True)
+    engine_dir.chmod(0o700)
+    pending = engine_dir / "pending"
+    pending.mkdir(mode=0o700, exist_ok=True)
     monkeypatch.setenv("STUDIO_ENGINE_SHA256", "b" * 64)
     settings.cache_clear()
     try:

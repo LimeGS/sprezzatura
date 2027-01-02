@@ -3,13 +3,12 @@
 import unittest
 
 import numpy as np
-
-from detector import KEEP, REVIEW, UNKNOWN
 import recover
 import recovery
 import track
 import tracking
 import wsm
+from detector import KEEP, REVIEW, UNKNOWN
 
 
 class TrackingTests(unittest.TestCase):
@@ -109,21 +108,21 @@ class TrackingTests(unittest.TestCase):
         curves = dict(recover.transfers(points, 24, 73, 1, True))
         np.testing.assert_allclose(curves["gradual"][24], curves["extended"][24])
         self.assertFalse(np.allclose(curves["gradual"], curves["extended"]))
-        a = dict(
-            cube="A",
-            first_index=1,
-            second_index=2,
-            kind="original",
-            tile=1,
-            assessed=1,
-            alert_after=0,
-            track_assessed=1,
-            track_supported=1,
-            combined_keep=1,
-            tracks_keep=1,
-            orientation_keep=1,
-            joint_keep=1,
-        )
+        a = {
+            "cube": "A",
+            "first_index": 1,
+            "second_index": 2,
+            "kind": "original",
+            "tile": 1,
+            "assessed": 1,
+            "alert_after": 0,
+            "track_assessed": 1,
+            "track_supported": 1,
+            "combined_keep": 1,
+            "tracks_keep": 1,
+            "orientation_keep": 1,
+            "joint_keep": 1,
+        }
         b = dict(a, kind="gradual", track_assessed=0, track_supported=0)
         c = dict(a, kind="extended", assessed=0)
         d = dict(a, kind="switched", tile=2)

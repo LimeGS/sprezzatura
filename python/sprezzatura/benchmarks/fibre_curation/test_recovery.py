@@ -2,12 +2,11 @@
 
 import unittest
 
-import numpy as np
-
 import controls
-from detector import KEEP, REVIEW, UNKNOWN
+import numpy as np
 import recover
 import recovery as rc
+from detector import KEEP, REVIEW, UNKNOWN
 
 
 def line(y=24, z=26, length=49):
@@ -125,15 +124,15 @@ class RecoveryTests(unittest.TestCase):
             self.assertTrue(detour.item())
 
     def test_control_window_and_pairing(self):
-        row = dict(
-            cube="A",
-            first_index=1,
-            second_index=2,
-            kind="original",
-            tile=0,
-            assessed=1,
-            alert=0,
-        )
+        row = {
+            "cube": "A",
+            "first_index": 1,
+            "second_index": 2,
+            "kind": "original",
+            "tile": 0,
+            "assessed": 1,
+            "alert": 0,
+        }
         veto = np.zeros(49, bool)
         veto[15] = True
         recover.compare_trial(

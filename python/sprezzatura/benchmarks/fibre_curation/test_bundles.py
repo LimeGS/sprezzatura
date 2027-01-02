@@ -2,11 +2,10 @@
 
 import unittest
 
-import numpy as np
-
-import bundles as b
 import bundle_audit as audit
+import bundles as b
 import check_bundles
+import numpy as np
 from detector import KEEP, REVIEW, UNKNOWN
 from test_multiscale import tube
 
@@ -147,7 +146,14 @@ class BundleTests(unittest.TestCase):
     def test_control_excludes_both_trees_and_retains_original_denominator(self):
         points = np.vstack([tube(20), tube(30)])
         trials = [
-            dict(first_index=i, second_index=j, kind=k, tile=1, seg_keep=1, assessed=1)
+            {
+                "first_index": i,
+                "second_index": j,
+                "kind": k,
+                "tile": 1,
+                "seg_keep": 1,
+                "assessed": 1,
+            }
             for i, j in ((64, 193), (193, 64))
             for k in ("original", "gradual", "extended", "switched")
         ]
@@ -162,7 +168,7 @@ class BundleTests(unittest.TestCase):
         audit.record(trials, [x[0] for x in paths], b.Evidence.empty(8))
         a, r = trials[:2]
         pairs = [
-            dict(original=a, gradual=t)
+            {"original": a, "gradual": t}
             for t in (r, dict(r, assessed=0), dict(r, tile=2))
         ]
         results = audit.comparison(pairs, "gradual")

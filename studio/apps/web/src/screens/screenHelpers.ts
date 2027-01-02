@@ -1,4 +1,4 @@
-import type { Resource } from "../api/types";
+import type { Experiment, ImportJob, Resource, Run } from "../api/types";
 
 export type Plane = "xy" | "xz" | "yz";
 
@@ -72,4 +72,78 @@ export function displayState(value: string): string {
     .toLowerCase()
     .replaceAll("_", " ")
     .replace(/^./, (c) => c.toUpperCase());
+}
+
+export const TERMINAL_RUN_STATES = ["COMPLETED", "FAILED", "CANCELLED", "EXITED_NO_RECEIPT"] as const;
+
+export function isTerminalRunState(state: string | null | undefined): boolean {
+  return Boolean(state && (TERMINAL_RUN_STATES as readonly string[]).includes(state));
+}
+
+export function runsRefetchInterval(runs?: ReadonlyArray<Pick<Run, "state">> | null): number | false {
+  return runs?.some((run) => !isTerminalRunState(run.state)) ? 4_000 : false;
+}
+
+export const TERMINAL_IMPORT_STATES = ["COMPLETED", "FAILED"] as const;
+
+export function isTerminalImportState(state: string | null | undefined): boolean {
+  return Boolean(state && (TERMINAL_IMPORT_STATES as readonly string[]).includes(state));
+}
+
+export function hasActiveImports(imports?: ReadonlyArray<Pick<ImportJob, "state">> | null): boolean {
+  return Boolean(imports?.some((job) => !isTerminalImportState(job.state)));
+}
+
+export function importsRefetchInterval(imports?: ReadonlyArray<Pick<ImportJob, "state">> | null): number | false {
+  return hasActiveImports(imports) ? 2_000 : false;
+}
+
+export function resourcesRefetchInterval(importsActive: boolean): number | false {
+  return importsActive ? 8_000 : false;
+}
+
+export function didActiveImportFinish(
+  prevActiveIds: ReadonlySet<string>,
+  imports?: ReadonlyArray<Pick<ImportJob, "id" | "state">> | null,
+): { finished: boolean; nextActiveIds: Set<string> } {
+  const nextActiveIds = new Set<string>();
+  for (const job of imports ?? []) {
+    if (!isTerminalImportState(job.state)) {
+      nextActiveIds.add(job.id);
+    }
+  }
+  let finished = false;
+  for (const id of prevActiveIds) {
+    if (!nextActiveIds.has(id)) {
+      finished = true;
+      break;
+    }
+  }
+  return { finished, nextActiveIds };
+}
+
+export function isExperimentActive(experiment: Pick<Experiment, "state" | "trials"> | null | undefined): boolean {
+  if (!experiment) return false;
+  const trials = experiment.trials ?? [];
+  if (trials.some((trial) => Boolean(trial.run_state && !isTerminalRunState(trial.run_state)))) {
+    return true;
+  }
+  if (experiment.state !== "RUNNING") return false;
+  const launchedTrials = trials.filter(
+    (trial) => trial.run_id != null || trial.run_state != null || trial.state === "QUEUED",
+  );
+  if (launchedTrials.length === 0) return true;
+  return launchedTrials.some((trial) => !isTerminalRunState(trial.run_state));
+}
+
+export function experimentsRefetchInterval(
+  experiments?: ReadonlyArray<Pick<Experiment, "state" | "trials">> | null,
+): number | false {
+  return experiments?.some((experiment) => isExperimentActive(experiment)) ? 6_000 : false;
+}
+
+export function experimentDetailRefetchInterval(
+  experiment: Pick<Experiment, "state" | "trials"> | null | undefined,
+): number | false {
+  return isExperimentActive(experiment) ? 5_000 : false;
 }

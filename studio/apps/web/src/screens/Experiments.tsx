@@ -25,9 +25,9 @@ import {
   useProject,
 } from "../ui";
 import { Link } from "../router";
-import { FlaskConical, Play, Snowflake } from "lucide-react";
+import { FlaskConical, Play, RefreshCw, Snowflake } from "lucide-react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
-import { parseObject } from "./screenHelpers";
+import { experimentDetailRefetchInterval, experimentsRefetchInterval, parseObject } from "./screenHelpers";
 
 export function ExperimentsScreen() {
   const { project, role } = useProject();
@@ -57,7 +57,7 @@ export function ExperimentsScreen() {
       api<{ experiments: Experiment[] }>("list_experiments_v1_projects__project_id__experiments_get", {
         path: { project_id: project.id },
       }),
-    refetchInterval: 6_000,
+    refetchInterval: (query) => experimentsRefetchInterval(query.state.data?.experiments),
   });
   const detail = useQuery({
     queryKey: ["experiment", project.id, selected],
@@ -66,7 +66,7 @@ export function ExperimentsScreen() {
         path: { project_id: project.id, experiment_id: selected ?? "" },
       }),
     enabled: Boolean(selected),
-    refetchInterval: 5_000,
+    refetchInterval: (query) => experimentDetailRefetchInterval(query.state.data),
   });
   const comparison = useQuery({
     queryKey: ["comparison", project.id, selected],
@@ -140,6 +140,22 @@ export function ExperimentsScreen() {
         eyebrow="Experiments · frozen comparisons"
         title="Sweep with the denominator intact"
         description="Sweeps freeze inputs and base parameters at creation. Failed, blocked and empty trials stay in the comparison denominator; evaluation is a separate recorded fact."
+        actions={
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              void experiments.refetch();
+              if (selected) {
+                void detail.refetch();
+                void comparison.refetch();
+              }
+            }}
+          >
+            <RefreshCw aria-hidden="true" />
+            Refresh
+          </Button>
+        }
       />
 
       <div className="grid gap-3 sm:grid-cols-3">

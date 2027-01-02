@@ -406,7 +406,7 @@ function Scroll3D({
           tabIndex={0}
           onKeyDown={onKeyDown}
           data-ready={ready ? "true" : "false"}
-          className="h-full w-full cursor-grab touch-none outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring"
+          className="focus-ring-inset h-full w-full cursor-grab touch-none rounded-[inherit] outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring"
         >
           Interactive 3D scroll preview canvas. Use the scroll 3D preview controls toolbar or keyboard shortcuts to
           rotate, zoom, and reset the view.

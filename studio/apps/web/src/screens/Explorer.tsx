@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api, apiBlob, ApiError } from "../api/client";
 import { listResources } from "../api/resources";
 import type { Artifact, ResourceDetail } from "../api/types";
@@ -22,7 +22,16 @@ import {
 } from "../ui";
 import { Link, useLocation } from "../router";
 import { Database, Layers, SlidersHorizontal, Scan, Box, Play, RotateCcw } from "lucide-react";
-import { arrayShapeName, AXES, clampInt as clamp, initialWindow, type Plane, type WindowValues } from "./screenHelpers";
+import {
+  arrayShapeName,
+  AXES,
+  clampInt as clamp,
+  initialWindow,
+  latestRevisionIdForResource,
+  windowFieldLabel,
+  type Plane,
+  type WindowValues,
+} from "./screenHelpers";
 
 interface ArrayInfo {
   level: string;
@@ -60,6 +69,8 @@ export function ExplorerScreen() {
   const [vmin, setVmin] = useState("");
   const [vmax, setVmax] = useState("");
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
+  const activeBlobRef = useRef<{ blob: Blob; url: string } | null>(null);
+  const pendingAutoSelectResourceRef = useRef<string | null>(null);
 
   const resetIndex = () => {
     setIndex(0);
@@ -83,6 +94,17 @@ export function ExplorerScreen() {
       }),
     enabled: Boolean(resourceId),
   });
+
+  useEffect(() => {
+    if (!resourceId || pendingAutoSelectResourceRef.current !== resourceId) return;
+    if (!revisionResource.data || revisionResource.data.id !== resourceId) return;
+    pendingAutoSelectResourceRef.current = null;
+    const fallbackId = latestRevisionIdForResource(revisionResource.data, revisionResource.data.revisions);
+    if (fallbackId) {
+      setSource(`revision:${fallbackId}`);
+      resetIndex();
+    }
+  }, [resourceId, revisionResource.data]);
 
   const [kind, id] = source.split(":") as [string, string];
   const isArtifact = kind === "artifact" && Boolean(id);
@@ -171,24 +193,56 @@ export function ExplorerScreen() {
           });
     },
     enabled: (isArtifact || isRevision) && Boolean(metadata.data) && is3d && validWindow,
+    placeholderData: (previousData, previousQuery) => {
+      const prevKey = previousQuery?.queryKey;
+      if (
+        Array.isArray(prevKey) &&
+        prevKey[0] === "tile" &&
+        prevKey[1] === project.id &&
+        prevKey[2] === source &&
+        prevKey[3] === level &&
+        prevKey[4] === plane
+      ) {
+        return keepPreviousData(previousData);
+      }
+      return undefined;
+    },
     retry: false,
     staleTime: 20_000,
   });
 
   const previewValid = (isArtifact || isRevision) && Boolean(metadata.data) && is3d && validWindow && !tile.error;
+  const isUpdatingTile = Boolean(objectUrl) && previewValid && (tile.isFetching || index !== debouncedIndex);
 
   useEffect(() => {
     if (!previewValid || !tile.data) {
+      if (activeBlobRef.current) {
+        URL.revokeObjectURL(activeBlobRef.current.url);
+        activeBlobRef.current = null;
+      }
       setObjectUrl(null);
       return;
     }
-    const url = URL.createObjectURL(tile.data);
-    setObjectUrl(url);
+    if (activeBlobRef.current?.blob === tile.data) {
+      return;
+    }
+    const nextUrl = URL.createObjectURL(tile.data);
+    const previous = activeBlobRef.current;
+    activeBlobRef.current = { blob: tile.data, url: nextUrl };
+    setObjectUrl(nextUrl);
+    if (previous) {
+      URL.revokeObjectURL(previous.url);
+    }
+  }, [tile.data, previewValid]);
+
+  useEffect(() => {
     return () => {
-      URL.revokeObjectURL(url);
-      setObjectUrl((current) => (current === url ? null : current));
+      if (activeBlobRef.current) {
+        URL.revokeObjectURL(activeBlobRef.current.url);
+        activeBlobRef.current = null;
+      }
     };
-  }, [tile.data, previewValid, source, level, plane, validWindow, tile.error]);
+  }, []);
 
   const artifactOptions = useMemo(() => artifacts.data?.artifacts ?? [], [artifacts.data]);
   const resourceOptions = useMemo(() => resources.data?.resources ?? [], [resources.data]);
@@ -228,6 +282,7 @@ export function ExplorerScreen() {
                   value={isArtifact ? id : ""}
                   onChange={(event) => {
                     const value = event.target.value;
+                    pendingAutoSelectResourceRef.current = null;
                     setSource(value ? `artifact:${value}` : "");
                     setResourceId("");
                     setVmin("");
@@ -251,8 +306,12 @@ export function ExplorerScreen() {
                 <Select
                   value={resourceId}
                   onChange={(event) => {
-                    setResourceId(event.target.value);
-                    setSource("");
+                    const nextResourceId = event.target.value;
+                    const selected = resourceOptions.find((item) => item.id === nextResourceId);
+                    const latestId = latestRevisionIdForResource(selected);
+                    pendingAutoSelectResourceRef.current = nextResourceId && !latestId ? nextResourceId : null;
+                    setResourceId(nextResourceId);
+                    setSource(latestId ? `revision:${latestId}` : "");
                     setVmin("");
                     setVmax("");
                     resetIndex();
@@ -276,6 +335,7 @@ export function ExplorerScreen() {
                     <Select
                       value={isRevision ? id : ""}
                       onChange={(event) => {
+                        pendingAutoSelectResourceRef.current = null;
                         setSource(event.target.value ? `revision:${event.target.value}` : "");
                         resetIndex();
                       }}
@@ -360,7 +420,7 @@ export function ExplorerScreen() {
           {metadata.data && is3d ? (
             <Panel title="View" icon={<SlidersHorizontal className="size-5" />}>
               <div className="grid grid-cols-2 gap-3">
-                <Field label={`Index (${"ZYX"[axes.index]})`} hint={`0 – ${planeCount - 1}`}>
+                <Field label={`Index (${axes.indexAxis})`} hint={`0 – ${planeCount - 1}`}>
                   <Input
                     type="number"
                     min={0}
@@ -381,7 +441,7 @@ export function ExplorerScreen() {
                   />
                 </div>
                 {(["row0", "row1", "col0", "col1"] as const).map((key) => (
-                  <Field key={key} label={key.replace("row", "row ").replace("col", "col ")}>
+                  <Field key={key} label={windowFieldLabel(plane, key)}>
                     <Input
                       type="number"
                       min={0}
@@ -428,7 +488,24 @@ export function ExplorerScreen() {
         <Panel
           title={isArtifact || isRevision ? "Plane preview" : "Preview"}
           icon={<Scan className="size-5" />}
-          actions={objectUrl && tile.data ? <Badge tone="neutral">{formatBytes(tile.data.size)} PNG</Badge> : null}
+          actions={
+            isUpdatingTile || (objectUrl && tile.data) ? (
+              <>
+                {isUpdatingTile ? (
+                  <span role="status" aria-live="polite" aria-atomic="true">
+                    <Badge tone="warn">
+                      <span
+                        className="mr-1.5 inline-block size-1.5 animate-pulse rounded-full bg-amber-400"
+                        aria-hidden="true"
+                      />
+                      Updating tile
+                    </Badge>
+                  </span>
+                ) : null}
+                {objectUrl && tile.data ? <Badge tone="neutral">{formatBytes(tile.data.size)} PNG</Badge> : null}
+              </>
+            ) : null
+          }
         >
           {!isArtifact && !isRevision ? (
             <Empty
@@ -457,20 +534,24 @@ export function ExplorerScreen() {
                 : "Array metadata is read first; the preview pool only decodes the requested window."}
             </Empty>
           ) : null}
-          {tile.isPending && metadata.data ? <Loading label="Rendering tile" /> : null}
+          {tile.isPending && metadata.data && !objectUrl ? (
+            <div className="flex min-h-[540px] items-center justify-center rounded border border-white/[0.07] bg-black/50">
+              <Loading label="Rendering tile" />
+            </div>
+          ) : null}
           {tile.error ? <ErrorNotice error={tile.error} onRetry={() => void tile.refetch()} /> : null}
           {objectUrl ? (
             <div className="space-y-2">
-              <div className="overflow-auto rounded border border-white/[0.07] bg-black/50">
+              <div className="flex min-h-[540px] items-center justify-center overflow-auto rounded border border-white/[0.07] bg-black/50 p-2">
                 <img
                   src={objectUrl}
-                  alt={`${plane} plane ${index} preview`}
-                  className="max-w-full [image-rendering:pixelated]"
+                  alt={`${plane.toUpperCase()} plane at ${axes.indexAxis} ${index} preview`}
+                  className="max-h-full max-w-full object-contain [image-rendering:pixelated]"
                 />
               </div>
-              <p className="text-xs text-muted-foreground">
-                {plane} · index {index} · rows {windowValues.row0}–{windowValues.row1} · cols {windowValues.col0}–
-                {windowValues.col1} · missing chunks render red
+              <p className="font-mono text-xs text-muted-foreground">
+                {plane.toUpperCase()} · {axes.indexAxis} {index} · {axes.rowAxis} {windowValues.row0}–
+                {windowValues.row1} · {axes.colAxis} {windowValues.col0}–{windowValues.col1} · missing chunks render red
               </p>
             </div>
           ) : null}

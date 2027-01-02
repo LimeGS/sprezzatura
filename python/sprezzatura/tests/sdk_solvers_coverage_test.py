@@ -720,6 +720,279 @@ class GridAndConsensusTests(unittest.TestCase):
         with self.assertRaisesRegex(EngineError, "custom consensus centering"):
             op_mock.residual(x, center_weights=[1.0, 1.0, 1.0])
 
+    @unittest.skipUnless(SOLVER_LIB.is_file(), "libwf_solver.so not built")
+    def test_consensus_operator_vectorized_buffers_and_out(self) -> None:
+        from array import array
+
+        indptr = np.array([0, 2, 4, 6], dtype=np.int64)
+        indices = np.array([0, 1, 1, 2, 2, 3], dtype=np.int32)
+        data = np.array([1.0, -1.0, 1.0, -1.0, 1.0, -1.0], dtype=np.float64)
+        weights = np.array([1.0, 2.0, 3.0], dtype=np.float32)
+        targets = np.array([0.5, 1.0, 1.5], dtype=np.float64)
+        groups = np.array([-1, 0, 0], dtype=np.int64)
+
+        op_ref = consensus.ConsensusOperator(
+            4,
+            indptr.tolist(),
+            indices.tolist(),
+            data.tolist(),
+            weights.tolist(),
+            targets.tolist(),
+            groups.tolist(),
+            library=SOLVER_LIB,
+        )
+        op_np = consensus.ConsensusOperator(
+            4, indptr, indices, data, weights, targets, groups, library=SOLVER_LIB
+        )
+        op_arr = consensus.ConsensusOperator(
+            4,
+            array("Q", indptr.tolist()),
+            array("i", indices.tolist()),
+            array("d", data.tolist()),
+            array("f", weights.tolist()),
+            array("d", targets.tolist()),
+            array("q", groups.tolist()),
+            library=SOLVER_LIB,
+        )
+        # Non-contiguous slices and read-only NumPy inputs
+        ro_data = np.empty(12, dtype=np.float64)
+        ro_data[::2] = data
+        ro_view = ro_data[::2]
+        ro_view.flags.writeable = False
+        op_ro = consensus.ConsensusOperator(
+            4,
+            indptr,
+            np.array([0, 99, 1, 99, 1, 99, 2, 99, 2, 99, 3, 99], dtype=np.int64)[::2],
+            ro_view,
+            weights,
+            targets,
+            None,
+            library=SOLVER_LIB,
+        )
+        self.assertEqual(op_ro.shape, (3, 4))
+
+        x_np = np.array([0.0, 1.0, 2.0, 3.0], dtype=np.float64)
+        x_ro = x_np.copy()
+        x_ro.flags.writeable = False
+        x_arr = array("d", x_np.tolist())
+        y_np = np.array([1.0, 2.0, 3.0], dtype=np.float64)
+        cw_np = np.array([1.0, 1.0, 1.0], dtype=np.float64)
+
+        for op in (op_np, op_arr):
+            self.assertEqual(op.apply(x_ro), op_ref.apply(x_np))
+            self.assertEqual(op.adjoint(y_np), op_ref.adjoint(y_np))
+            self.assertEqual(op.center_weight(y_np), op_ref.center_weight(y_np))
+            self.assertEqual(op.matvec(x_arr), op_ref.matvec(x_np))
+            self.assertEqual(op.rhs(), op_ref.rhs())
+            self.assertEqual(op.diagonal(), op_ref.diagonal())
+            self.assertEqual(op.residual(x_np), op_ref.residual(x_np))
+            self.assertEqual(
+                op.residual(x_np, center_weights=cw_np),
+                op_ref.residual(x_np, center_weights=cw_np),
+            )
+            e = op.energy(x_np)
+            self.assertIsInstance(e, float)
+            self.assertEqual(e, op_ref.energy(x_np))
+
+        # NumPy and array('d') out buffers for every evaluation method
+        for make_out in (
+            lambda n: np.full(n, -99.0, dtype=np.float64),
+            lambda n: array("d", [-99.0] * n),
+        ):
+            out3 = make_out(3)
+            res = op_np.apply(x_np, out=out3)
+            self.assertIs(res, out3)
+            self.assertEqual(tuple(res), op_ref.apply(x_np))
+
+            out4 = make_out(4)
+            res = op_np.adjoint(y_np, out=out4)
+            self.assertIs(res, out4)
+            self.assertEqual(tuple(res), op_ref.adjoint(y_np))
+
+            out3 = make_out(3)
+            res = op_np.center_weight(y_np, out=out3)
+            self.assertIs(res, out3)
+            self.assertEqual(tuple(res), op_ref.center_weight(y_np))
+
+            out4 = make_out(4)
+            res = op_np.matvec(x_np, out=out4)
+            self.assertIs(res, out4)
+            self.assertEqual(tuple(res), op_ref.matvec(x_np))
+
+            out4 = make_out(4)
+            res = op_np.rhs(out=out4)
+            self.assertIs(res, out4)
+            self.assertEqual(tuple(res), op_ref.rhs())
+
+            out4 = make_out(4)
+            res = op_np.diagonal(out=out4)
+            self.assertIs(res, out4)
+            self.assertEqual(tuple(res), op_ref.diagonal())
+
+            out3 = make_out(3)
+            res = op_np.residual(x_np, out=out3)
+            self.assertIs(res, out3)
+            self.assertEqual(tuple(res), op_ref.residual(x_np))
+
+            out3 = make_out(3)
+            res = op_np.residual(x_np, center_weights=cw_np, out=out3)
+            self.assertIs(res, out3)
+            self.assertEqual(
+                tuple(res), op_ref.residual(x_np, center_weights=cw_np)
+            )
+
+        # Restrict with NumPy arrays and array.array
+        loc_np = op_np.restrict(np.array([0, 1], dtype=np.uint64), x_np)
+        self.assertEqual(loc_np.shape, (3, 2))
+        self.assertEqual(loc_np.apply(np.array([0.0, 1.0])), op_ref.restrict([0, 1], x_np).apply([0.0, 1.0]))
+
+        # Pure-Python fallback (when NumPy is unavailable)
+        with patch.object(consensus, "_numpy", return_value=None):
+            op_py = consensus.ConsensusOperator(
+                4,
+                array("Q", indptr.tolist()),
+                array("i", indices.tolist()),
+                array("d", data.tolist()),
+                array("f", weights.tolist()),
+                targets.tolist(),
+                None,
+                library=SOLVER_LIB,
+            )
+            out4 = array("d", [0.0] * 4)
+            self.assertIs(op_py.matvec(x_arr, out=out4), out4)
+            self.assertEqual(tuple(out4), op_ro.matvec(x_np))
+            op_py_grp = consensus.ConsensusOperator(
+                4,
+                indptr.tolist(),
+                indices.tolist(),
+                data.tolist(),
+                weights.tolist(),
+                targets.tolist(),
+                array("q", groups.tolist()),
+                library=SOLVER_LIB,
+            )
+            self.assertEqual(op_py_grp.energy(x_arr), op_ref.energy(x_np))
+
+    @unittest.skipUnless(SOLVER_LIB.is_file(), "libwf_solver.so not built")
+    def test_consensus_operator_vectorized_validation_errors(self) -> None:
+        from array import array
+
+        indptr = np.array([0, 2, 4, 6], dtype=np.int64)
+        indices = np.array([0, 1, 1, 2, 2, 3], dtype=np.int64)
+        data = np.array([1.0, -1.0, 1.0, -1.0, 1.0, -1.0], dtype=np.float64)
+        weights = np.array([1.0, 2.0, 3.0], dtype=np.float64)
+        targets = np.array([0.5, 1.0, 1.5], dtype=np.float64)
+        groups = np.array([-1, 0, 0], dtype=np.int64)
+        op = consensus.ConsensusOperator(
+            4, indptr, indices, data, weights, targets, groups, library=SOLVER_LIB
+        )
+        x = np.array([0.0, 1.0, 2.0, 3.0], dtype=np.float64)
+
+        # Booleans and complex numbers rejected for floats and indices
+        with self.assertRaises(TypeError):
+            op.apply(np.array([True, False, True, False]))
+        with self.assertRaises(TypeError):
+            op.apply(np.array([1 + 0j, 2 + 0j, 3 + 0j, 4 + 0j]))
+        with self.assertRaises(TypeError):
+            consensus.ConsensusOperator(
+                4, np.array([True, False, True, False]), indices, data, weights, targets, groups, library=SOLVER_LIB
+            )
+        with self.assertRaises(TypeError):
+            consensus.ConsensusOperator(
+                4, indptr, np.array([0.0, 1.0, 1.0, 2.0, 2.0, 3.0]), data, weights, targets, groups, library=SOLVER_LIB
+            )
+        with self.assertRaises(TypeError):
+            consensus.ConsensusOperator(
+                4, indptr, indices, data, weights, targets, np.array([True, False, True]), library=SOLVER_LIB
+            )
+        with self.assertRaises(TypeError):
+            consensus.ConsensusOperator(
+                4, indptr, indices, array("u", "abcdef"), weights, targets, groups, library=SOLVER_LIB
+            )
+        with self.assertRaises(TypeError):
+            consensus.ConsensusOperator(
+                4, indptr, array("d", [0.0, 1.0, 1.0, 2.0, 2.0, 3.0]), data, weights, targets, groups, library=SOLVER_LIB
+            )
+
+        # Precision-losing integers in float64
+        for bad_int in (
+            np.array([0, 1, 2, (1 << 53) + 1], dtype=np.int64),
+            np.array([0, 1, 2, (1 << 63) - 1], dtype=np.int64),
+            np.array([0, 1, 2, (1 << 53) + 1], dtype=np.uint64),
+            np.array([0, 1, 2, (1 << 64) - 1], dtype=np.uint64),
+            array("q", [0, 1, 2, (1 << 53) + 1]),
+        ):
+            with self.assertRaises(ValueError):
+                op.apply(bad_int)
+        # Exact power-of-two large integer is accepted
+        self.assertEqual(
+            len(op.apply(np.array([0, 1, 2, 1 << 54], dtype=np.int64))), 3
+        )
+
+        # Out-of-range indices and groups (negative and > sys.maxsize)
+        with self.assertRaises(ValueError):
+            consensus.ConsensusOperator(
+                4, indptr, np.array([0, -1, 1, 2, 2, 3], dtype=np.int64), data, weights, targets, groups, library=SOLVER_LIB
+            )
+        with self.assertRaises(ValueError):
+            consensus.ConsensusOperator(
+                4, indptr, np.array([0, 1, 1, 2, 2, sys.maxsize + 1], dtype=np.uint64), data, weights, targets, groups, library=SOLVER_LIB
+            )
+        with self.assertRaises(ValueError):
+            consensus.ConsensusOperator(
+                4, indptr, array("Q", [0, 1, 1, 2, 2, sys.maxsize + 1]), data, weights, targets, groups, library=SOLVER_LIB
+            )
+        with self.assertRaises(ValueError):
+            consensus.ConsensusOperator(
+                4, indptr, indices, data, weights, targets, np.array([-2, 0, 0], dtype=np.int64), library=SOLVER_LIB
+            )
+        with self.assertRaises(ValueError):
+            consensus.ConsensusOperator(
+                4, indptr, indices, data, weights, targets, np.array([0, 0, sys.maxsize + 1], dtype=np.uint64), library=SOLVER_LIB
+            )
+        with self.assertRaises(ValueError):
+            consensus.ConsensusOperator(
+                4, indptr, indices, data, weights, targets, np.array([0, 0], dtype=np.int64), library=SOLVER_LIB
+            )
+
+        # 2D input array rejected
+        with self.assertRaises(ValueError):
+            op.apply(np.zeros((2, 2), dtype=np.float64))
+
+        # Invalid out buffers: wrong type, wrong dtype, wrong length, 2D, non-contiguous, read-only, aliased
+        with self.assertRaises(TypeError):
+            op.matvec(x, out=[0.0, 0.0, 0.0, 0.0])
+        with self.assertRaises(TypeError):
+            op.matvec(x, out=np.zeros(4, dtype=np.float32))
+        with self.assertRaises(TypeError):
+            op.matvec(x, out=array("f", [0.0] * 4))
+        with self.assertRaises(TypeError):
+            op.matvec(x, out=np.zeros(4, dtype=">f8"))
+        with self.assertRaises(ValueError):
+            op.matvec(x, out=np.zeros(3, dtype=np.float64))
+        with self.assertRaises(ValueError):
+            op.matvec(x, out=array("d", [0.0] * 3))
+        with self.assertRaises(ValueError):
+            op.matvec(x, out=np.zeros((2, 2), dtype=np.float64))
+        with self.assertRaises(ValueError):
+            op.matvec(x, out=np.zeros(8, dtype=np.float64)[::2])
+        ro_out = np.zeros(4, dtype=np.float64)
+        ro_out.flags.writeable = False
+        with self.assertRaises(ValueError):
+            op.matvec(x, out=ro_out)
+        # Aliased out buffers (same array, overlapping slice, array('d'), and custom center_weights)
+        with self.assertRaises(ValueError):
+            op.matvec(x, out=x)
+        shared = np.arange(6, dtype=np.float64)
+        with self.assertRaises(ValueError):
+            op.apply(shared[:4], out=shared[2:5])
+        x_arr = array("d", [0.0, 1.0, 2.0, 3.0])
+        with self.assertRaises(ValueError):
+            op.matvec(x_arr, out=x_arr)
+        cw = np.array([1.0, 1.0, 1.0], dtype=np.float64)
+        with self.assertRaises(ValueError):
+            op.residual(x, center_weights=cw, out=cw)
+
 
 class BlocksPlanGlobalCheckpointTests(unittest.TestCase):
     def setUp(self) -> None:

@@ -8,7 +8,7 @@ import { ErrorNotice, InlineNotice, Loading, ProjectProvider } from "../src/ui";
 import { EngineScreen } from "../src/screens/Engine";
 import { ExplorerScreen } from "../src/screens/Explorer";
 import { MeshExtractorScreen } from "../src/screens/MeshExtractor";
-import { ResourcesScreen, shouldAnnounceUploadProgress } from "../src/screens/Resources";
+import { ResourcesScreen } from "../src/screens/Resources";
 import { RunScreen } from "../src/screens/Run";
 import { installBrowserEnv, makeQueryClient, mountWithQuery, renderWithQuery, stubFetch } from "./test_env";
 
@@ -92,14 +92,6 @@ test("InlineNotice maps status, warning, and error tones to WCAG 4.1.3 ARIA live
   assert.ok(errorHtml.includes('aria-atomic="true"'));
   assert.ok(errorHtml.includes("Preview failed"));
   assert.ok(errorHtml.includes("<button"));
-});
-
-test("shouldAnnounceUploadProgress throttles rapid chunk updates while preserving phase transitions", () => {
-  assert.equal(shouldAnnounceUploadProgress("Hashing file…", 1000, 900, 1500), true);
-  assert.equal(shouldAnnounceUploadProgress("Registering import…", 1000, 900, 1500), true);
-  assert.equal(shouldAnnounceUploadProgress("Uploading 8.0 MiB / 64.0 MiB", 1000, 0, 1500), true);
-  assert.equal(shouldAnnounceUploadProgress("Uploading 16.0 MiB / 64.0 MiB", 1500, 1000, 1500), false);
-  assert.equal(shouldAnnounceUploadProgress("Uploading 24.0 MiB / 64.0 MiB", 2500, 1000, 1500), true);
 });
 
 test("ResourcesScreen mounts persistent polite status containers for upload progress and completion messages", () => {

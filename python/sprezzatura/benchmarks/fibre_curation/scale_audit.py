@@ -2,19 +2,15 @@
 
 from __future__ import annotations
 
-import argparse
-import json
-from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import audit
 import controls
-import dataset
+import harness
 import multiscale as ms
 import numpy as np
 import recover
 import recovery as rc
-import tifffile
 import track
 import wsm
 from detector import KEEP, REVIEW, UNKNOWN
@@ -146,32 +142,27 @@ def evaluate(
         "supported_keep_um": float(
             weights[(previous == KEEP) & (ms.repeated(ev.material))].sum()
         ),
+        **harness.length_partition(
+            weights, previous, prefix="previous_", order=harness.KEEP_UNKNOWN_REVIEW
+        ),
+        **harness.length_partition(
+            weights, new, prefix="multiscale_", order=harness.KEEP_UNKNOWN_REVIEW
+        ),
     }
-    for label, state in (("previous", previous), ("multiscale", new)):
-        for key, code in (("keep", KEEP), ("unknown", UNKNOWN), ("review", REVIEW)):
-            metrics[label + "_" + key + "_um"] = float(weights[state == code].sum())
-        if not np.isclose(
-            sum(
-                metrics[label + "_" + k + "_um"] for k in ("keep", "unknown", "review")
-            ),
-            weights.sum(),
-            rtol=1e-10,
-        ):
-            raise ValueError("length partition mismatch")
-    np.savez_compressed(
+    harness.write_archive(
         out / prior.name,
         local_zyx=points[:n],
-        tree_id=trees,
         offsets=offsets,
+        tree_id=trees,
         step_um=steps,
         previous=previous,
         status=new,
+        source=source,
         added=added,
         removed=removed,
         eligible=eligible & ~prior_conflict,
         assessed=ms.repeated(ev.material),
         **vars(ev),
-        **source,
     )
     print(
         prior.stem,
@@ -200,52 +191,41 @@ def groups(trials: list[dict]) -> list[dict]:
 
 
 def matched(p: dict, kind: str) -> bool:
-    a, b = p["original"], p[kind]
-    return a["tile"] == b["tile"] and bool(a["assessed"] and b["assessed"])
+    return harness.matched(p, kind)
 
 
 def comparison(pairs: list[dict], kind: str) -> dict:
-    report = {}
-    for label in ("matched", "all_same_tile"):
-        selected = [
-            p
-            for p in pairs
-            if p["original"]["tile"] == p[kind]["tile"]
-            and (label == "all_same_tile" or matched(p, kind))
-        ]
-        row = {"n": len(selected)}
-        for key in ("original", kind):
-            samples = [p[key] for p in selected]
-            before = np.array([r["joint_keep"] for r in samples], bool)
-            after = np.array([r["ms_keep"] for r in samples], bool)
-            single = np.array(
-                [
-                    bool(r["ms_separated"] & r["ms_drift"] & r["ms_bilateral"])
-                    for r in samples
-                ],
-                bool,
-            )
-            row[key] = {
-                "previous": int(before.sum()),
-                "keep": int(after.sum()),
-                "withdrawn": int((before & ~after).sum()),
-                "added": int((~before & after).sum()),
-                "overlapping_veto": sum(
-                    int(r["joint_keep"] and r["ms_candidate"] != 0) for r in samples
-                ),
-                "one_veto": int((before & single).sum()),
-                "retained_without_two_tracks": sum(
-                    r["ms_keep"] and not bool(checked)
-                    for r, checked in zip(
-                        samples,
-                        ms.repeated(
-                            np.array([v["ms_material"] for v in samples], dtype="u1")
-                        ),
-                    )
-                ),
-            }
-        report[label] = row
-    return report
+    def summarize(samples: list[dict]) -> dict:
+        before = np.array([r["joint_keep"] for r in samples], bool)
+        after = np.array([r["ms_keep"] for r in samples], bool)
+        single = np.array(
+            [
+                bool(r["ms_separated"] & r["ms_drift"] & r["ms_bilateral"])
+                for r in samples
+            ],
+            bool,
+        )
+        return {
+            "previous": int(before.sum()),
+            "keep": int(after.sum()),
+            "withdrawn": int((before & ~after).sum()),
+            "added": int((~before & after).sum()),
+            "overlapping_veto": sum(
+                int(r["joint_keep"] and r["ms_candidate"] != 0) for r in samples
+            ),
+            "one_veto": int((before & single).sum()),
+            "retained_without_two_tracks": sum(
+                r["ms_keep"] and not bool(checked)
+                for r, checked in zip(
+                    samples,
+                    ms.repeated(
+                        np.array([v["ms_material"] for v in samples], dtype="u1")
+                    ),
+                )
+            ),
+        }
+
+    return harness.compare_cohorts(pairs, kind, summarize)
 
 
 def report(metrics: list[dict], trials: list[dict], out: Path) -> None:
@@ -257,57 +237,20 @@ def report(metrics: list[dict], trials: list[dict], out: Path) -> None:
         and p["gradual"]["combined_keep"]
         and not p["gradual"]["base_keep"]
     ]
-    totals = {k: sum(r[k] for r in metrics) for k in metrics[0] if k != "cube"}
-    summary = dict(
-        cubes=len(metrics),
-        wsm=wsm.PIN,
-        scales=ms.SCALES,
-        physical_false_positive_rate=None,
-        totals=totals,
-        prior_cases=len(focus),
-        **{
-            kind: comparison(pairs, kind)
-            for kind in ("switched", "gradual", "extended")
-        },
-    )
-    audit.write_csv(out / "cubes.csv", metrics)
-    audit.write_csv(out / "controls.csv", trials)
-    audit.write_csv(out / "prior_cases.csv", focus, list(trials[0]))
-    (out / "summary.json").write_text(
-        json.dumps(summary, indent=2, allow_nan=False) + "\n"
+    harness.write_report(
+        metrics, trials, pairs, focus, comparison, out, metadata={"scales": ms.SCALES}
     )
 
 
 def cube(job: tuple[Path, Path, str, Path, Path]) -> tuple:
-    ct, nml, digest, fields, out = job
-    previous = out / "reference"
-    baseline = track.cube((ct, nml, digest, fields, previous))
-    trials = [dict(row) for row in baseline[2]]
-    metrics = evaluate(
-        tifffile.memmap(ct, mode="r"),
-        digest,
-        fields,
-        previous / (ct.stem + ".npz"),
-        trials,
-        out,
-    )
-    return baseline, metrics, trials
+    return harness.chain_cube(job, "reference", track.cube, evaluate)
 
 
 def main() -> None:
-    cli = argparse.ArgumentParser(description=__doc__)
-    for name in ("data", "fields", "out"):
-        cli.add_argument("--" + name, type=Path, required=True)
-    cli.add_argument("--workers", type=int, default=1, choices=range(1, 5))
-    args = cli.parse_args()
-    args.out.mkdir(exist_ok=False, parents=True)
-    previous = args.out / "reference"
-    (previous / "recovery" / "baseline").mkdir(parents=True)
-    jobs = [
-        (ct, nml, h, args.fields, args.out) for ct, nml, h in dataset.cases(args.data)
-    ]
-    with ProcessPoolExecutor(max_workers=args.workers) as pool:
-        results = list(pool.map(cube, jobs))
+    args = harness.parser(__doc__).parse_args()
+    results = harness.run_cubes(
+        cube, args, subdirs=[Path("reference/recovery/baseline")]
+    )
     reports(results, args.out)
 
 

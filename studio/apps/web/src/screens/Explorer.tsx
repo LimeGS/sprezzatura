@@ -334,7 +334,7 @@ export function ExplorerScreen() {
                 </Field>
                 <div className="space-y-1.5">
                   <p className="text-sm font-medium">Plane</p>
-                  <div role="group" aria-label="Plane" className="flex gap-1 rounded-md border border-border p-1">
+                  <div role="group" aria-label="Plane" className="flex gap-1 rounded-md border border-input p-1">
                     {(Object.keys(AXES) as Plane[]).map((item) => (
                       <Button
                         key={item}

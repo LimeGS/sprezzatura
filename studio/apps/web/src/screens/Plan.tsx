@@ -274,6 +274,9 @@ export function PlanScreen() {
           >
             {runReferences.length ? (
               <div className="mb-5 space-y-5">
+                {producerRuns.error ? (
+                  <ErrorNotice error={producerRuns.error} onRetry={() => void producerRuns.refetch()} />
+                ) : null}
                 {runReferences.map((reference) => {
                   const current = revisions[reference.name] ?? "";
                   const [selected, ...rest] = current.startsWith("run:") ? current.slice(4).split("/") : [""];
@@ -344,6 +347,9 @@ export function PlanScreen() {
             ) : null}
             {pathParameters.length ? (
               <div className="space-y-5">
+                {resources.error ? (
+                  <ErrorNotice error={resources.error} onRetry={() => void resources.refetch()} />
+                ) : null}
                 {pathParameters.map((parameter) => (
                   <Field
                     key={parameter.name}
@@ -372,7 +378,7 @@ export function PlanScreen() {
                     </Select>
                   </Field>
                 ))}
-                {!selectableRevisions.length ? (
+                {resources.isSuccess && !selectableRevisions.length ? (
                   <p className="text-sm leading-6 text-amber-200">
                     No available revisions.{" "}
                     <Link to="/resources" className="underline">

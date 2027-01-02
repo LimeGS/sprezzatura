@@ -654,6 +654,322 @@ class ReferenceChecks(unittest.TestCase):
             self.assertEqual(mcp_docs.main(["--check"], doc_path=stale), 0)
             self.assertEqual(stale.read_text(encoding="utf-8"), original)
 
+    @staticmethod
+    def _parse_workflow_jobs(yaml_text: str) -> dict[str, dict[str, object]]:
+        """Extract top-level jobs, runs-on, and timeout-minutes using stdlib only."""
+        jobs: dict[str, dict[str, object]] = {}
+        in_jobs = False
+        current_job: str | None = None
+        for raw_line in yaml_text.splitlines():
+            stripped = raw_line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            indent = len(raw_line) - len(raw_line.lstrip(" "))
+            if indent == 0:
+                in_jobs = stripped == "jobs:"
+                current_job = None
+                continue
+            if not in_jobs:
+                continue
+            if indent == 2 and stripped.endswith(":"):
+                current_job = stripped[:-1].strip()
+                jobs[current_job] = {"runs_on": None, "timeout_minutes": None}
+                continue
+            if indent == 4 and current_job is not None:
+                key, sep, value = stripped.partition(":")
+                if not sep:
+                    continue
+                clean_val = value.split("#", 1)[0].strip()
+                if key == "runs-on":
+                    jobs[current_job]["runs_on"] = clean_val
+                elif key == "timeout-minutes":
+                    jobs[current_job]["timeout_minutes"] = int(clean_val)
+        return jobs
+
+    @classmethod
+    def _check_ci_doc_parity(
+        cls,
+        ci_fast_text: str,
+        migration_text: str,
+        gpu_qual_text: str,
+        ci_runner_doc: str,
+        qualification_doc: str,
+    ) -> None:
+        number_words = {
+            1: "one",
+            2: "two",
+            3: "three",
+            4: "four",
+            5: "five",
+            6: "six",
+            7: "seven",
+            8: "eight",
+            9: "nine",
+            10: "ten",
+        }
+
+        fast_jobs = cls._parse_workflow_jobs(ci_fast_text)
+        if not fast_jobs:
+            raise AssertionError("No jobs parsed from .github/workflows/ci-fast.yml")
+        fast_timeouts = [
+            t
+            for job in fast_jobs.values()
+            if isinstance((t := job["timeout_minutes"]), int)
+        ]
+        if len(fast_timeouts) != len(fast_jobs):
+            raise AssertionError("Every job in ci-fast.yml must define timeout-minutes")
+        fast_max_timeout = max(fast_timeouts)
+
+        migration_jobs = cls._parse_workflow_jobs(migration_text)
+        linux_migration_jobs = [
+            name
+            for name, job in migration_jobs.items()
+            if job["runs_on"] == "ubuntu-latest"
+        ]
+        if not linux_migration_jobs:
+            raise AssertionError(
+                "No ubuntu-latest Linux jobs parsed from .github/workflows/migration.yml"
+            )
+
+        # Verify SPREZZATURA_CI_READY gating scope in workflows.
+        if "SPREZZATURA_CI_READY" in ci_fast_text:
+            raise AssertionError("ci-fast.yml must not reference SPREZZATURA_CI_READY")
+        if "SPREZZATURA_CI_READY" in migration_text:
+            raise AssertionError(
+                "migration.yml must not reference SPREZZATURA_CI_READY"
+            )
+        if "SPREZZATURA_CI_READY" not in gpu_qual_text:
+            raise AssertionError(
+                "gpu-qualification.yml must reference SPREZZATURA_CI_READY"
+            )
+
+        # 1. Verify docs/migration/ci-runner.md parity.
+        for job_name in fast_jobs:
+            if f"`{job_name}`" not in ci_runner_doc:
+                raise AssertionError(
+                    f"Fast CI job `{job_name}` missing from docs/migration/ci-runner.md"
+                )
+        for job_name in linux_migration_jobs:
+            if f"`{job_name}`" not in ci_runner_doc:
+                raise AssertionError(
+                    f"Linux migration job `{job_name}` missing from docs/migration/ci-runner.md"
+                )
+
+        linux_count = len(linux_migration_jobs)
+        count_word = number_words.get(linux_count, str(linux_count))
+        linux_count_pattern = re.compile(
+            rf"\b(?:{linux_count}|{re.escape(count_word)})\s+Linux\s+(?:jobs|suites)\b",
+            re.IGNORECASE,
+        )
+        if not linux_count_pattern.search(ci_runner_doc):
+            raise AssertionError(
+                f"docs/migration/ci-runner.md must document {linux_count} ({count_word}) Linux jobs"
+            )
+        for other_num, other_word in number_words.items():
+            if other_num == linux_count:
+                continue
+            stale_count = re.compile(
+                rf"\b(?:{other_num}|{re.escape(other_word)})\s+Linux\s+(?:jobs|suites)\b",
+                re.IGNORECASE,
+            )
+            if stale_count.search(ci_runner_doc):
+                raise AssertionError(
+                    f"docs/migration/ci-runner.md cites stale Linux job count ({other_num}/{other_word}); expected {linux_count}"
+                )
+
+        fast_timeout_pattern = re.compile(
+            rf"\b{fast_max_timeout}(?:-minute|\s+minutes?)\b"
+        )
+        if not fast_timeout_pattern.search(ci_runner_doc):
+            raise AssertionError(
+                f"docs/migration/ci-runner.md must document the {fast_max_timeout}-minute Fast CI maximum timeout"
+            )
+
+        # Verify SPREZZATURA_CI_READY is scoped to gpu-qualification.yml in ci-runner.md.
+        ready_paragraphs = [
+            para
+            for para in re.split(r"\n\s*\n", ci_runner_doc)
+            if "SPREZZATURA_CI_READY" in para
+        ]
+        if not ready_paragraphs:
+            raise AssertionError(
+                "docs/migration/ci-runner.md must document SPREZZATURA_CI_READY"
+            )
+        if not any("gpu-qualification.yml" in para for para in ready_paragraphs):
+            raise AssertionError(
+                "docs/migration/ci-runner.md must scope SPREZZATURA_CI_READY to gpu-qualification.yml"
+            )
+        stale_gating_patterns = (
+            r"automatic\s+jobs\s+require\s+the\s+value\s+`?true`?",
+            r"suspend\s+new\s+full\s+suites,\s+set\s+`?SPREZZATURA_CI_READY`?",
+            r"enable\s+automatic\s+jobs.*SPREZZATURA_CI_READY",
+        )
+        for pattern in stale_gating_patterns:
+            if re.search(pattern, ci_runner_doc, re.IGNORECASE | re.DOTALL):
+                raise AssertionError(
+                    f"docs/migration/ci-runner.md contains stale SPREZZATURA_CI_READY gating claim: {pattern}"
+                )
+
+        # 2. Verify docs/migration/qualification.md Incremental CI parity.
+        if "## Incremental CI" not in qualification_doc:
+            raise AssertionError(
+                "Missing '## Incremental CI' section in docs/migration/qualification.md"
+            )
+        inc_section = qualification_doc.split("## Incremental CI", 1)[1]
+        local_match = re.search(r"^\|\s*Local\s*\|.*$", inc_section, re.MULTILINE)
+        fast_match = re.search(r"^\|\s*Fast\s*\|.*$", inc_section, re.MULTILINE)
+        if not local_match or not fast_match:
+            raise AssertionError(
+                "Missing Local or Fast row in docs/migration/qualification.md Incremental CI table"
+            )
+        local_row = local_match.group(0)
+        fast_row = fast_match.group(0)
+
+        for target in ("make install-hooks", "make check-local"):
+            if f"`{target}`" not in local_row:
+                raise AssertionError(
+                    f"Local row in docs/migration/qualification.md must include `{target}`"
+                )
+        for job_name in fast_jobs:
+            if f"`{job_name}`" not in fast_row:
+                raise AssertionError(
+                    f"Fast row in docs/migration/qualification.md missing job `{job_name}`"
+                )
+        if not fast_timeout_pattern.search(fast_row):
+            raise AssertionError(
+                f"Fast row in docs/migration/qualification.md must cite the {fast_max_timeout}-minute maximum job timeout"
+            )
+        prose_after_table = inc_section.split(fast_row, 1)[1]
+        if not fast_timeout_pattern.search(prose_after_table):
+            raise AssertionError(
+                f"Incremental CI prose in docs/migration/qualification.md must cite the {fast_max_timeout}-minute maximum job timeout"
+            )
+
+    def test_ci_workflow_doc_parity(self) -> None:
+        root = portal.ROOT
+        workflows = root / ".github/workflows"
+        ci_fast = (workflows / "ci-fast.yml").read_text(encoding="utf-8")
+        migration = (workflows / "migration.yml").read_text(encoding="utf-8")
+        gpu_qual = (workflows / "gpu-qualification.yml").read_text(encoding="utf-8")
+        ci_runner = (DOCS / "migration/ci-runner.md").read_text(encoding="utf-8")
+        qualification = (DOCS / "migration/qualification.md").read_text(
+            encoding="utf-8"
+        )
+
+        # Positive check against the repository.
+        self._check_ci_doc_parity(
+            ci_fast, migration, gpu_qual, ci_runner, qualification
+        )
+
+        # Negative checks: altering a documented job name, timeout, job count, or gating rule must fail.
+        with (
+            self.subTest(case="missing_fast_job_in_qualification"),
+            self.assertRaisesRegex(AssertionError, "python-lint"),
+        ):
+            self._check_ci_doc_parity(
+                ci_fast,
+                migration,
+                gpu_qual,
+                ci_runner,
+                qualification.replace("`python-lint`", "`lint-renamed`"),
+            )
+
+        with (
+            self.subTest(case="mismatched_fast_timeout_in_qualification"),
+            self.assertRaisesRegex(AssertionError, "30-minute"),
+        ):
+            self._check_ci_doc_parity(
+                ci_fast,
+                migration,
+                gpu_qual,
+                ci_runner,
+                qualification.replace("30-minute", "15-minute"),
+            )
+
+        with (
+            self.subTest(case="mismatched_fast_timeout_in_workflow"),
+            self.assertRaisesRegex(AssertionError, "45-minute"),
+        ):
+            self._check_ci_doc_parity(
+                ci_fast.replace("timeout-minutes: 30", "timeout-minutes: 45", 1),
+                migration,
+                gpu_qual,
+                ci_runner,
+                qualification,
+            )
+
+        with (
+            self.subTest(case="stale_linux_job_count"),
+            self.assertRaisesRegex(AssertionError, "Linux job"),
+        ):
+            self._check_ci_doc_parity(
+                ci_fast,
+                migration,
+                gpu_qual,
+                ci_runner.replace("five Linux jobs", "seven Linux jobs"),
+                qualification,
+            )
+
+        with (
+            self.subTest(case="altered_gating_scope"),
+            self.assertRaisesRegex(AssertionError, "SPREZZATURA_CI_READY"),
+        ):
+            self._check_ci_doc_parity(
+                ci_fast,
+                migration,
+                gpu_qual,
+                ci_runner.replace("gpu-qualification.yml", "migration.yml"),
+                qualification,
+            )
+
+    def test_native_worker_parity(self) -> None:
+        root = portal.ROOT
+        worker_cpp = (root / "apps/native/worker.cpp").read_text(encoding="utf-8")
+        worker_doc = (DOCS / "ref/native-worker.md").read_text(encoding="utf-8")
+
+        assignment_keys = self._cpp_brace_keys(
+            worker_cpp, 'static const Names keys{"schema"'
+        )
+        self.assertTrue(assignment_keys)
+        missing_keys = sorted(
+            key for key in assignment_keys if f"`{key}`" not in worker_doc
+        )
+        self.assertEqual(
+            missing_keys,
+            [],
+            f"Undocumented worker assignment keys in docs/ref/native-worker.md: {missing_keys}",
+        )
+
+        manifests = self._cpp_brace_keys(
+            worker_cpp, 'for (const char* file : {"RUN.json"'
+        )
+        self.assertIn("EVALUATION.json", manifests)
+        missing_manifests = sorted(name for name in manifests if name not in worker_doc)
+        self.assertEqual(
+            missing_manifests,
+            [],
+            f"Undocumented worker manifests in docs/ref/native-worker.md: {missing_manifests}",
+        )
+
+        core_commands = self._cpp_brace_keys(
+            worker_cpp, 'static const Names allowed{"run"'
+        )
+        self.assertIn("consensus", core_commands)
+        missing_commands = sorted(
+            cmd for cmd in core_commands if f"`{cmd}`" not in worker_doc
+        )
+        self.assertEqual(
+            missing_commands,
+            [],
+            f"Undocumented worker commands in docs/ref/native-worker.md: {missing_commands}",
+        )
+
+        self.assertNotIn(
+            "winding-field",
+            worker_doc,
+            "docs/ref/native-worker.md must not claim winding-field is accepted",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

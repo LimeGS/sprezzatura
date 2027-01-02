@@ -18,6 +18,18 @@ install(TARGETS sprezzatura-scroll-pairs RUNTIME DESTINATION bin COMPONENT cpp-s
 
 if(BUILD_TESTING)
   add_test(NAME scroll-pairs-selftest COMMAND sprezzatura-scroll-pairs --self-test)
+  add_executable(scroll_ingest_test wsm_ridge_ingest_test.cpp)
+  target_include_directories(scroll_ingest_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+  target_link_libraries(scroll_ingest_test PRIVATE Threads::Threads)
+  if(OpenMP_CXX_FOUND)
+    target_link_libraries(scroll_ingest_test PRIVATE OpenMP::OpenMP_CXX)
+  else()
+    target_compile_options(scroll_ingest_test PRIVATE -Wno-unknown-pragmas)
+  endif()
+  target_compile_features(scroll_ingest_test PRIVATE cxx_std_20)
+  target_compile_options(scroll_ingest_test PRIVATE -Wall -Wextra $<$<BOOL:${WF_WERROR}>:-Werror>)
+  set_target_properties(scroll_ingest_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+  add_test(NAME scroll-ingest-manifest COMMAND scroll_ingest_test)
 endif()
 
 if(WF_WORKFLOW)

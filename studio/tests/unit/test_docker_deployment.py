@@ -1,5 +1,6 @@
 """Deployment must use the local C++ worker and isolated Python control plane."""
 
+import re
 from pathlib import Path
 
 import yaml
@@ -21,6 +22,14 @@ def test_backend_builds_the_local_engine_and_locks_control_dependencies():
     assert dockerfile.count("USER 10001:10001\nRUN /bin/sh /app/engine-entrypoint.sh") == 2
     assert "DOCKER_CLI" not in dockerfile
     assert "FROM python:3.12." in dockerfile
+    (uv_version,) = re.findall(
+        r'^UV_VERSION = "([^"]+)"$',
+        (ROOT / "packages/contracts/studio_contracts/profiles.py").read_text(),
+        re.MULTILINE,
+    )
+    assert re.search(
+        rf"^FROM ghcr\.io/astral-sh/uv:{re.escape(uv_version)}@sha256:[a-f0-9]{{64}} AS uv$", dockerfile, re.MULTILINE
+    )
     assert "studio_api.main, studio_scheduler.main" in dockerfile
     assert "import studio_preview.main" in dockerfile
 
@@ -29,6 +38,7 @@ def test_native_queue_is_private():
     compose = (ROOT / "docker-compose.yml").read_text()
     services = yaml.safe_load(compose)["services"]
     assert "CLI_IMAGE" not in compose and "docker.sock" not in compose
+    assert re.match(r"^postgres:16-alpine@sha256:[a-f0-9]{64}$", services["db"]["image"])
     worker = services["worker"]
     assert worker["network_mode"] == "none" and worker["read_only"]
     assert worker["environment"] == {

@@ -200,6 +200,21 @@ jobs:
           test -s "$RUNNER_TEMP/cpu-pilot/recovery.json"
       - name: Rehearse the Studio bind and PostgreSQL restore in an isolated Compose project
         run: python -I studio/tools/check_docker_backup.py
+      - name: Build and smoke-test the non-root Studio backend container images
+        working-directory: studio
+        env:
+          DOCKER_BUILDKIT: '1'
+        run: |
+          docker build --build-context engine_src=.. --target worker -t sprezzatura-studio-worker-test -f deploy/Dockerfile .
+          test "$(docker run --rm --network none --entrypoint id sprezzatura-studio-worker-test -u)" = 10001
+          docker run --rm --network none sprezzatura-studio-worker-test '! command -v python && ! command -v python3'
+          docker run --rm --network none sprezzatura-studio-worker-test 'sprezzatura doctor'
+          docker build --build-context engine_src=.. --target control -t sprezzatura-studio-control-test -f deploy/Dockerfile .
+          test "$(docker run --rm --network none --entrypoint id sprezzatura-studio-control-test -u)" = 10001
+          docker run --rm --network none sprezzatura-studio-control-test python -I -c 'import os, re, studio_api.main, studio_scheduler.main; assert re.fullmatch(r"[a-f0-9]{64}", os.environ["STUDIO_ENGINE_SHA256"])'
+          docker build --build-context engine_src=.. --target preview -t sprezzatura-studio-preview-test -f deploy/Dockerfile .
+          test "$(docker run --rm --network none --entrypoint id sprezzatura-studio-preview-test -u)" = 10001
+          docker run --rm --network none sprezzatura-studio-preview-test python -I -c 'import os, re, studio_preview.main; assert re.fullmatch(r"[a-f0-9]{64}", os.environ["STUDIO_ENGINE_SHA256"])'
       - name: Check gcov line coverage
         run: |
           cmake -S . -B "$RUNNER_TEMP/cov" -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DWF_COVERAGE=ON -DWF_WERROR=ON -DWF_CT=ON -DCMAKE_BUILD_TYPE=Debug

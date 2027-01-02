@@ -24,7 +24,7 @@
   --muted: #202834;
   --muted-foreground: #9dabc0;
   --text-subtle: #8a99af;
-  --status-running-bg: #007f73;
+  --status-running-bg: #00766a;
   --status-running-fg: #eff3fc;
   --accent: #143b3b;
   --accent-foreground: #5ad5bf;
@@ -64,13 +64,7 @@
   --radius-lg: var(--radius);
   --radius-md: calc(var(--radius) - 2px);
   --radius-sm: calc(var(--radius) - 4px);
-  --color-ink-950: #12161c;
   --color-ink-900: #161b23;
-  --color-ink-800: #1b222c;
-  --color-ink-700: #202834;
-  --color-ink-600: #2a3340;
-  --color-amber-glow: #facc15;
-  --color-teal-glow: #5ad5bf;
 }
 
 @layer base {
@@ -111,22 +105,6 @@ select {
 }
 button:disabled {
   cursor: not-allowed;
-}
-@layer utilities {
-  .hairline {
-    border-color: var(--border);
-  }
-  .text-dim {
-    color: var(--muted-foreground);
-  }
-}
-.start-panel [data-slot="card-header"] {
-  padding-top: 12px;
-  padding-bottom: 8px;
-  border-bottom: 0;
-}
-.start-panel [data-slot="card-content"] {
-  padding-top: 8px;
 }
 .progress-active {
   position: relative;

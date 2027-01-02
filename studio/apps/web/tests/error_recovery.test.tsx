@@ -1,14 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { App } from "../src/App";
 import { ApiError } from "../src/api/client";
-import type { Project } from "../src/api/types";
+import type { Operation, Project, Recipe } from "../src/api/types";
 import { ErrorBoundary } from "../src/components/ErrorBoundary";
 import { NativeRunMonitor } from "../src/components/NativeRunMonitor";
 import { describeError, isEngineUnavailableError, shouldRetryQuery } from "../src/errorRecovery";
 import { MeshExtractorScreen } from "../src/screens/MeshExtractor";
-import { ErrorNotice, ProjectProvider } from "../src/ui";
-import { installBrowserEnv, makeQueryClient, renderWithQuery } from "./test_env";
+import { PlanScreen } from "../src/screens/Plan";
+import { ErrorNotice, ProjectProvider, useProject } from "../src/ui";
+import { installBrowserEnv, makeQueryClient, mountWithQuery, renderWithQuery, stubFetch } from "./test_env";
 
 const PROJECT: Project = {
   id: "proj-err",
@@ -58,6 +61,7 @@ test("describeError maps common service, auth, network, and WebGL errors to plai
   const auth = describeError(new ApiError(401, "UNAUTHORIZED", "Missing token"));
   assert.equal(auth.title, "Sign-in required");
   assert.ok(auth.guidance?.includes("session"));
+  assert.deepEqual(auth.recommendedAction, { kind: "reload", label: "Reload page" });
 
   const forbidden = describeError(new ApiError(403, "FORBIDDEN", "Viewer role"));
   assert.equal(forbidden.title, "Permission required");
@@ -250,6 +254,263 @@ test("MeshExtractorScreen renders recent runs 503 error with clickable Retry but
     assert.ok(html.includes("Engine worker is unavailable"));
     assert.ok(html.includes(">Retry</button>"));
   } finally {
+    env.restore();
+  }
+});
+
+function collectButtons(node: { tagName?: string; childNodes: unknown[] }): Array<Record<string, unknown>> {
+  const out: Array<Record<string, unknown>> = [];
+  if (node.tagName === "BUTTON") out.push(node as Record<string, unknown>);
+  for (const child of node.childNodes) {
+    out.push(...collectButtons(child as { tagName?: string; childNodes: unknown[] }));
+  }
+  return out;
+}
+
+function invokeReactClick(button: Record<string, unknown>): void {
+  const propsKey = Object.keys(button).find((key) => key.startsWith("__reactProps$"));
+  assert.ok(propsKey, "Expected React props on rendered button");
+  const props = button[propsKey] as { onClick?: () => void };
+  assert.equal(typeof props.onClick, "function");
+  props.onClick!();
+}
+
+test("ErrorNotice supplies built-in Reload page button for HTTP 401 and preserves caller action precedence", async () => {
+  const env = installBrowserEnv("http://localhost:5173/engine");
+  try {
+    const authError = new ApiError(401, "UNAUTHORIZED", "Expired session");
+
+    // Without caller-supplied actions, ErrorNotice renders a working Reload page button.
+    const mounted = await mountWithQuery(<ErrorNotice error={authError} />);
+    try {
+      const buttons = collectButtons(mounted.container);
+      const reloadButton = buttons.find((button) => String(button.textContent).trim() === "Reload page");
+      assert.ok(reloadButton, "Expected built-in Reload page button for HTTP 401");
+      await act(async () => {
+        invokeReactClick(reloadButton);
+      });
+      assert.equal(env.reloadCalls, 1);
+    } finally {
+      await mounted.unmount();
+    }
+
+    // With caller onRetry only, caller Retry stays primary and Reload page is secondary.
+    const withRetryHtml = renderToStaticMarkup(
+      <ErrorNotice error={authError} onRetry={() => {}} retryLabel="Try again" />,
+    );
+    assert.ok(withRetryHtml.includes("Try again"));
+    assert.ok(withRetryHtml.includes("Reload page"));
+
+    // With both caller onRetry and secondaryAction, both caller actions take precedence.
+    const withBothHtml = renderToStaticMarkup(
+      <ErrorNotice
+        error={authError}
+        onRetry={() => {}}
+        retryLabel="Custom retry"
+        secondaryAction={{ label: "Custom secondary", onClick: () => {} }}
+      />,
+    );
+    assert.ok(withBothHtml.includes("Custom retry"));
+    assert.ok(withBothHtml.includes("Custom secondary"));
+    assert.ok(!withBothHtml.includes("Reload page"));
+  } finally {
+    env.restore();
+  }
+});
+
+test("ProjectProvider sanitizes scoped routes on selectProject and createProject before invalidating queries", async () => {
+  const env = installBrowserEnv("http://localhost:5173/runs/run-old?run=run-old");
+  const projectB: Project = { ...PROJECT, id: "proj-b", slug: "proj-b", name: "Project B" };
+  const createdProject: Project = { ...PROJECT, id: "proj-c", slug: "proj-c", name: "Project C" };
+  const fetchMock = stubFetch((rawUrl, init) => {
+    const url = String(rawUrl);
+    if (url.endsWith("/v1/projects") && init?.method === "POST") {
+      return new Response(JSON.stringify(createdProject), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return new Response(JSON.stringify({ projects: [PROJECT, projectB] }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  });
+
+  try {
+    const client = makeQueryClient();
+    client.setQueryData(["projects", "dev"], { projects: [PROJECT, projectB] });
+    const urlsAtInvalidate: string[] = [];
+    const origInvalidate = client.invalidateQueries.bind(client);
+    client.invalidateQueries = ((...args: Parameters<typeof client.invalidateQueries>) => {
+      urlsAtInvalidate.push(window.location.pathname + window.location.search);
+      return origInvalidate(...args);
+    }) as typeof client.invalidateQueries;
+
+    let apiRef: ReturnType<typeof useProject> | null = null;
+    function Capture() {
+      apiRef = useProject();
+      return null;
+    }
+
+    const mounted = await mountWithQuery(
+      <ProjectProvider>
+        <Capture />
+      </ProjectProvider>,
+      client,
+    );
+    try {
+      assert.ok(apiRef);
+      await act(async () => {
+        apiRef!.selectProject(projectB.id);
+      });
+      assert.equal(window.location.pathname + window.location.search, "/runs");
+      assert.equal(urlsAtInvalidate.at(-1), "/runs");
+
+      env.setUrl("http://localhost:5173/plan?recipe=ct.run.afv&run=stale&mesh=m1");
+      await act(async () => {
+        await apiRef!.createProject({ name: "Project C", slug: "proj-c" });
+      });
+      assert.equal(window.location.pathname + window.location.search, "/plan?recipe=ct.run.afv");
+      assert.equal(urlsAtInvalidate.at(-1), "/plan?recipe=ct.run.afv");
+    } finally {
+      await mounted.unmount();
+    }
+  } finally {
+    fetchMock.restore();
+    env.restore();
+  }
+});
+
+test("App unknown-route fallback renders recovery buttons for native and classic modes", () => {
+  const env = installBrowserEnv("http://localhost:5173/missing-screen");
+  try {
+    const client = makeQueryClient();
+    client.setQueryData(["projects", "dev"], { projects: [PROJECT] });
+
+    env.env.VITE_NATIVE_ENGINE = "1";
+    const nativeHtml = renderWithQuery(<App />, client);
+    assert.ok(nativeHtml.includes("This screen does not exist"));
+    assert.ok(nativeHtml.includes("/missing-screen"));
+    assert.ok(nativeHtml.includes('href="/engine"'));
+    assert.ok(nativeHtml.includes("Return to Engine"));
+    assert.ok(nativeHtml.includes('href="/runs"'));
+    assert.ok(nativeHtml.includes("Open Runs"));
+    assert.ok(nativeHtml.includes("Switching projects clears stale run and asset links"));
+
+    env.env.VITE_NATIVE_ENGINE = "0";
+    const classicHtml = renderWithQuery(<App />, client);
+    assert.ok(classicHtml.includes('href="/"'));
+    assert.ok(classicHtml.includes("Return to Studio"));
+    assert.ok(classicHtml.includes('href="/runs"'));
+    assert.ok(classicHtml.includes("Open Runs"));
+  } finally {
+    env.restore();
+  }
+});
+
+test("PlanScreen renders ErrorNotice with retry handlers on resources and producerRuns errors instead of empty state", () => {
+  const env = installBrowserEnv("http://localhost:5173/plan?recipe=wf.test");
+  try {
+    const client = makeQueryClient();
+    client.setQueryData(["projects", "dev"], { projects: [PROJECT] });
+    const recipe: Recipe = {
+      id: "wf.test",
+      operation_id: "wf.op",
+      title: "Test recipe",
+      category: "test",
+      description: "Test description",
+      terminal: "terminal",
+      notes: [],
+      defaults: {},
+      run_references: { prior_run: ["wf.producer"] },
+      runtime_requirements: {},
+      parameters: {
+        type: "object",
+        required: ["volume"],
+        properties: {
+          volume: { type: "string" },
+        },
+      },
+    };
+    const operation: Operation = {
+      operation_id: "wf.op",
+      parameters: {
+        volume: { value_kind: "path" },
+      },
+    } as unknown as Operation;
+
+    client.setQueryData(["recipes"], { recipes: [recipe] });
+    client.setQueryData(["operations"], { operations: [operation] });
+
+    const setErr = (queryKey: unknown[], error: Error) => {
+      const q = client.getQueryCache().build(client, { queryKey });
+      q.setState({ status: "error", error, fetchStatus: "idle" });
+    };
+    setErr(["resources", PROJECT.id], new Error("Resources fetch failed"));
+    setErr(["runs", PROJECT.id, "references"], new Error("Producer runs fetch failed"));
+
+    const errorHtml = renderWithQuery(
+      <ProjectProvider>
+        <PlanScreen />
+      </ProjectProvider>,
+      client,
+    );
+    assert.ok(errorHtml.includes("Resources fetch failed"));
+    assert.ok(errorHtml.includes("Producer runs fetch failed"));
+    assert.ok(errorHtml.includes("Retry"));
+    assert.ok(!errorHtml.includes("No available revisions."));
+
+    // When resources succeeds with an empty list, the empty-revisions notice is shown.
+    client.setQueryData(["resources", PROJECT.id], { resources: [] });
+    client.setQueryData(["runs", PROJECT.id, "references"], { runs: [] });
+    const emptyHtml = renderWithQuery(
+      <ProjectProvider>
+        <PlanScreen />
+      </ProjectProvider>,
+      client,
+    );
+    assert.ok(emptyHtml.includes("No available revisions."));
+  } finally {
+    env.restore();
+  }
+});
+
+test("ProjectProvider preserves URL hash on project switch and skips same-project route sanitization", async () => {
+  const env = installBrowserEnv("http://localhost:5173/engine?run=run-1&tab=logs#details");
+  const projectA: Project = { ...PROJECT, id: "proj-a", slug: "proj-a", name: "Project A" };
+  const projectB: Project = { ...PROJECT, id: "proj-b", slug: "proj-b", name: "Project B" };
+  const client = makeQueryClient();
+  client.setQueryData(["projects", "dev"], { projects: [projectA, projectB] });
+  env.localStorage.setItem("wf.project", "proj-a");
+  let capturedSelect: ((id: string) => void) | null = null;
+  function Probe() {
+    capturedSelect = useProject().selectProject;
+    return null;
+  }
+  const mounted = await mountWithQuery(
+    <ProjectProvider>
+      <Probe />
+    </ProjectProvider>,
+    client,
+  );
+  try {
+    // Calling selectProject with the active project ID leaves ?run= and #details intact.
+    await act(async () => {
+      capturedSelect?.("proj-a");
+    });
+    assert.equal(env.historyCalls.length, 0);
+    assert.equal(window.location.search, "?run=run-1&tab=logs");
+    assert.equal(window.location.hash, "#details");
+
+    // Switching to another project drops ?run= while preserving global params and #details.
+    await act(async () => {
+      capturedSelect?.("proj-b");
+    });
+    assert.equal(env.historyCalls.at(-1)?.url, "/engine?tab=logs#details");
+    assert.equal(window.location.search, "?tab=logs");
+    assert.equal(window.location.hash, "#details");
+  } finally {
+    await mounted.unmount();
     env.restore();
   }
 });

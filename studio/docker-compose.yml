@@ -21,6 +21,7 @@ x-studio: &studio
     STUDIO_OIDC_JWKS_URL: ${STUDIO_OIDC_JWKS_URL:-}
     STUDIO_OIDC_ADMIN_GROUP: ${STUDIO_OIDC_ADMIN_GROUP:-}
     STUDIO_REQUIRE_HTTPS: ${STUDIO_REQUIRE_HTTPS:-0}
+    STUDIO_TRUSTED_PROXY_IPS: ${STUDIO_TRUSTED_PROXY_IPS:-127.0.0.1,::1}
     STUDIO_WORKER_TOKEN: ${STUDIO_WORKER_TOKEN:-dev-worker-token-change-me}
     STUDIO_PREVIEW_TOKEN: ${STUDIO_PREVIEW_TOKEN:-dev-preview-token-change-me}
     STUDIO_PREVIEW_URL: http://preview:8010
@@ -45,7 +46,7 @@ x-studio: &studio
 
 services:
   db:
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
     environment:
       POSTGRES_DB: studio
       POSTGRES_USER: studio

@@ -50,18 +50,22 @@ export function isNativeTerminal(status: string | undefined): boolean {
   );
 }
 
+export function isNativeActiveStatus(status: string | undefined): boolean {
+  return status === "QUEUED" || status === "RUNNING" || status === "STOP_REQUESTED";
+}
+
 export function nativeStatusTone(status: string | undefined): "good" | "warn" | "bad" | "info" | "neutral" {
   if (status === "SUCCEEDED") return "good";
   if (status === "RUNNING" || status === "QUEUED" || status === "STOP_REQUESTED") return "info";
   if (status === "PAUSED" || status === "STOPPED" || status === "CANCELLED") return "warn";
-  if (status === "FAILED" || status === "REJECTED" || status === "RECONCILIATION_REQUIRED") return "bad";
+  if (
+    status === "FAILED" ||
+    status === "REJECTED" ||
+    status === "RECONCILIATION_REQUIRED" ||
+    status === "AUDIT_FAILED" ||
+    status === "INVALID_RECEIPT"
+  ) {
+    return "bad";
+  }
   return "neutral";
-}
-
-export function formatSpan(seconds: number | null | undefined): string {
-  if (seconds == null || !Number.isFinite(seconds)) return "Unavailable";
-  const value = Math.max(0, Math.floor(seconds));
-  if (value < 60) return `${value}s`;
-  if (value < 3600) return `${Math.floor(value / 60)}m ${value % 60}s`;
-  return `${Math.floor(value / 3600)}h ${Math.floor(value / 60) % 60}m`;
 }

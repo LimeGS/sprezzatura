@@ -969,8 +969,8 @@ RESULTS = {
         "runs",
         {
             "oneOf": [
-                record(**ENGINE_SUMMARY),
-                record(run_id=STRING, status={"const": "INVALID_RECEIPT"}),
+                record(**ENGINE_SUMMARY, submitted_at=STRING),
+                record(run_id=STRING, status={"const": "INVALID_RECEIPT"}, submitted_at=STRING),
             ]
         },
     ),

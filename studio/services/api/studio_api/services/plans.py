@@ -44,8 +44,6 @@ THEN_FLATTEN_PLACEHOLDER = "$OUTPUT-flatten"
 OUTPUT_FILE_PREFIX = OUTPUT_PLACEHOLDER + "/"
 FIELD_SURFACES_RECIPE = "prepared.field.surfaces"
 OUTPUT_PARAMETERS = {"output"}
-OUTPUT_POSITIONALS = {"output"}
-PNG_SIDE_EXTENSIONS = {".png"}
 REUSE_PATH_PARAMETERS = {"reuse_from", "reuse_from_sha256"}
 
 

@@ -648,7 +648,7 @@ export function AdminScreen() {
                       setPreview(null);
                       setApplyResult(null);
                     }}
-                    className="rounded border-border"
+                    className="rounded border-input"
                   />
                   Include global rebuildable cache (Studio admins only)
                 </label>

@@ -31,6 +31,7 @@ export interface BrowserEnvHandle {
   env: Record<string, string | undefined>;
   historyCalls: Array<{ state: unknown; title: string; url?: string | URL | null }>;
   scrollCalls: Array<unknown>;
+  reloadCalls: number;
   createdAnchors: Array<{ href: string; download: string; clicked: boolean }>;
   objectUrls: string[];
   revokedUrls: string[];
@@ -61,6 +62,7 @@ export function installBrowserEnv(initialUrl = "http://localhost:5173/"): Browse
   const env: Record<string, string | undefined> = {};
   const historyCalls: BrowserEnvHandle["historyCalls"] = [];
   const scrollCalls: unknown[] = [];
+  let reloadCalls = 0;
   const createdAnchors: BrowserEnvHandle["createdAnchors"] = [];
   const objectUrls: string[] = [];
   const revokedUrls: string[] = [];
@@ -70,7 +72,11 @@ export function installBrowserEnv(initialUrl = "http://localhost:5173/"): Browse
     protocol: "http:",
     pathname: "/",
     search: "",
+    hash: "",
     href: initialUrl,
+    reload() {
+      reloadCalls += 1;
+    },
   };
 
   const setUrl = (raw: string) => {
@@ -78,6 +84,7 @@ export function installBrowserEnv(initialUrl = "http://localhost:5173/"): Browse
     locationObj.protocol = parsed.protocol;
     locationObj.pathname = parsed.pathname;
     locationObj.search = parsed.search;
+    locationObj.hash = parsed.hash;
     locationObj.href = parsed.href;
   };
   setUrl(initialUrl);
@@ -164,6 +171,9 @@ export function installBrowserEnv(initialUrl = "http://localhost:5173/"): Browse
     env,
     historyCalls,
     scrollCalls,
+    get reloadCalls() {
+      return reloadCalls;
+    },
     createdAnchors,
     objectUrls,
     revokedUrls,

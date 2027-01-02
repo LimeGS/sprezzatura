@@ -34,10 +34,10 @@ import {
 } from "../src/screens/meshExtractorHelpers";
 import {
   extractLatestNativeProgress,
-  formatSpan,
   isNativeTerminal,
   nativeStatusTone,
 } from "../src/components/nativeMonitorHelpers";
+import { formatDuration } from "../src/lib/formatDuration";
 import {
   axisRange,
   bandRoi,
@@ -74,7 +74,6 @@ import {
 } from "../src/screens/screenHelpers";
 import {
   computeSinceSweepSeconds,
-  duration,
   mergeRunMonitoring,
   metricLabel,
   preparationLabel,
@@ -807,16 +806,21 @@ test("screenHelpers polling predicates gate runs, imports, resources, and experi
   );
 });
 
+/* -------------------------------------------------------- formatDuration.ts */
+
+test("formatDuration formats null, non-finite, negative, second, minute, and hour spans", () => {
+  assert.equal(formatDuration(null), "Unavailable");
+  assert.equal(formatDuration(undefined), "Unavailable");
+  assert.equal(formatDuration(Number.NaN), "Unavailable");
+  assert.equal(formatDuration(-5), "0s");
+  assert.equal(formatDuration(45.8), "45s");
+  assert.equal(formatDuration(125), "2m 5s");
+  assert.equal(formatDuration(3665), "1h 1m");
+});
+
 /* -------------------------------------------------------- monitorHelpers.ts */
 
-test("monitorHelpers formats durations/labels and merges/retains field monitoring history", () => {
-  assert.equal(duration(null), "Unavailable");
-  assert.equal(duration(Number.NaN), "Unavailable");
-  assert.equal(duration(-5), "0s");
-  assert.equal(duration(45.8), "45s");
-  assert.equal(duration(125), "2m 5s");
-  assert.equal(duration(3665), "1h 1m");
-
+test("monitorHelpers formats labels and merges/retains field monitoring history", () => {
   assert.equal(metricLabel("blocks_in_sweep"), "Blocks in current sweep");
   assert.equal(metricLabel("custom_metric_name"), "custom metric name");
 
@@ -1012,11 +1016,6 @@ test("nativeMonitorHelpers extracts progress, ETA, tones, terminal flags, and sp
   assert.equal(nativeStatusTone("CANCELLED"), "warn");
   assert.equal(nativeStatusTone("FAILED"), "bad");
   assert.equal(nativeStatusTone("UNKNOWN"), "neutral");
-
-  assert.equal(formatSpan(null), "Unavailable");
-  assert.equal(formatSpan(42.9), "42s");
-  assert.equal(formatSpan(125), "2m 5s");
-  assert.equal(formatSpan(3665), "1h 1m");
 });
 
 /* ------------------------------------------- buildNativeExtractionSubmission */

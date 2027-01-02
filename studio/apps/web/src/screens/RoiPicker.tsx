@@ -36,11 +36,55 @@ import { COVERAGE_COLORS, createScroll3DController, type Scroll3DController } fr
 
 export { boundedRoi, emptyRoi };
 
+const VIEWPORT_HEIGHT_CLASS = "h-[clamp(420px,65vh,760px)]";
+
 interface PlaneRect {
   a0: number;
   a1: number;
   b0: number;
   b1: number;
+}
+
+function SliceScrubber({
+  axis,
+  value,
+  max,
+  step,
+  onChange,
+  onCenter,
+}: {
+  axis: "Z" | "Y" | "X";
+  value: number;
+  max: number;
+  step: number;
+  onChange: (next: number) => void;
+  onCenter: () => void;
+}) {
+  const safeMax = Math.max(0, max);
+  const clamped = clamp(value, 0, safeMax);
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="font-mono text-xs tabular-nums whitespace-nowrap text-foreground">
+        Slice {axis}: {clamped} / {safeMax}
+      </span>
+      <input
+        type="range"
+        min={0}
+        max={safeMax}
+        step={step}
+        value={clamped}
+        aria-label={`View slice ${axis}`}
+        className="min-w-[80px] flex-1 accent-amber-300"
+        onChange={(event) => onChange(Number(event.target.value))}
+      />
+      <span className="font-mono text-[11px] tabular-nums whitespace-nowrap text-muted-foreground">
+        step {step} vox
+      </span>
+      <Button size="sm" onClick={onCenter}>
+        Center on ROI
+      </Button>
+    </div>
+  );
 }
 
 function PreviewLoader({
@@ -53,7 +97,7 @@ function PreviewLoader({
   return (
     <div
       role="status"
-      className="flex h-[clamp(420px,65vh,760px)] flex-col items-center justify-center gap-4 rounded border border-white/[0.06] bg-black/40"
+      className={`flex ${VIEWPORT_HEIGHT_CLASS} flex-col items-center justify-center gap-4 rounded border border-white/[0.06] bg-black/40`}
     >
       <span
         aria-hidden="true"
@@ -307,6 +351,7 @@ function Scroll3D({
       wrapper,
       viewRef,
       onReady: () => setReady(true),
+      onInteract: () => setSpinning(false),
     });
     controllerRef.current = controller;
     return () => {
@@ -349,7 +394,7 @@ function Scroll3D({
     <div className="space-y-3">
       <div
         ref={wrapRef}
-        className="relative h-[clamp(420px,65vh,760px)] overflow-hidden rounded border border-white/[0.06] bg-black/40"
+        className={`relative ${VIEWPORT_HEIGHT_CLASS} overflow-hidden rounded border border-white/[0.06] bg-black/40`}
         aria-busy={!ready}
       >
         <canvas
@@ -472,6 +517,8 @@ export function RoiPicker({
   const [slice, setSlice] = useState<Slice | null>(null);
   const [sliceError, setSliceError] = useState<string | null>(null);
   const [viewZ, setViewZ] = useState(0);
+  const [viewY, setViewY] = useState(0);
+  const [viewX, setViewX] = useState(0);
   const [selectedView, setView] = useState<"3d" | "xy" | "xz" | "yz">("3d");
   const view = previewOnly ? "3d" : selectedView;
   const [attempt, setAttempt] = useState(0);
@@ -548,9 +595,24 @@ export function RoiPicker({
   }, [scan, preview, previewOnly]);
 
   const boxCentreZ = box ? Math.round((box.z0 + box.z1) / 2) : null;
+  const boxCentreY = box ? Math.round((box.y0 + box.y1) / 2) : null;
+  const boxCentreX = box ? Math.round((box.x0 + box.x1) / 2) : null;
+
+  const centerZ = shape ? clamp(boxCentreZ ?? Math.floor(shape[0] / 2), 0, Math.max(0, shape[0] - 1)) : 0;
+  const centerY = shape ? clamp(boxCentreY ?? Math.floor(shape[1] / 2), 0, Math.max(0, shape[1] - 1)) : 0;
+  const centerX = shape ? clamp(boxCentreX ?? Math.floor(shape[2] / 2), 0, Math.max(0, shape[2] - 1)) : 0;
+
   useEffect(() => {
-    if (boxCentreZ !== null) setViewZ(boxCentreZ);
-  }, [preview, boxCentreZ]);
+    if (shape) setViewZ(centerZ);
+  }, [preview, centerZ, shape]);
+
+  useEffect(() => {
+    if (shape) setViewY(centerY);
+  }, [preview, centerY, shape]);
+
+  useEffect(() => {
+    if (shape) setViewX(centerX);
+  }, [preview, centerX, shape]);
 
   const previewZ = preview ? clamp(Math.floor(viewZ / preview.ratio[0]), 0, preview.level.shape[0] - 1) : 0;
   useEffect(() => {
@@ -573,39 +635,27 @@ export function RoiPicker({
     };
   }, [preview, previewZ, previewOnly]);
 
-  const planeY = preview
-    ? clamp(
-        Math.round(box ? (box.y0 + box.y1) / 2 / preview.ratio[1] : preview.level.shape[1] / 2),
-        0,
-        preview.level.shape[1] - 1,
-      )
-    : 0;
-  const planeX = preview
-    ? clamp(
-        Math.round(box ? (box.x0 + box.x1) / 2 / preview.ratio[2] : preview.level.shape[2] / 2),
-        0,
-        preview.level.shape[2] - 1,
-      )
-    : 0;
+  const previewY = preview ? clamp(Math.floor(viewY / preview.ratio[1]), 0, preview.level.shape[1] - 1) : 0;
+  const previewX = preview ? clamp(Math.floor(viewX / preview.ratio[2]), 0, preview.level.shape[2] - 1) : 0;
 
   const xzImage = useMemo(() => {
     if (!stack?.slices.length) return null;
     const width = stack.slices[0].width;
     const rows = stack.zs.length;
     const data = new Uint8Array(width * rows);
-    const y = clamp(planeY, 0, stack.slices[0].height - 1);
+    const y = clamp(previewY, 0, stack.slices[0].height - 1);
     stack.slices.forEach((item, index) => {
       data.set(item.data.subarray(y * width, (y + 1) * width), index * width);
     });
     return { width, height: rows, data };
-  }, [stack, planeY]);
+  }, [stack, previewY]);
 
   const yzImage = useMemo(() => {
     if (!stack?.slices.length) return null;
     const width = stack.slices[0].height;
     const rows = stack.zs.length;
     const data = new Uint8Array(width * rows);
-    const x = clamp(planeX, 0, stack.slices[0].width - 1);
+    const x = clamp(previewX, 0, stack.slices[0].width - 1);
     stack.slices.forEach((item, index) => {
       const target = index * width;
       for (let y = 0; y < width; y += 1) {
@@ -613,7 +663,7 @@ export function RoiPicker({
       }
     });
     return { width, height: rows, data };
-  }, [stack, planeX]);
+  }, [stack, previewX]);
 
   const zRow = (nativeZ: number) => {
     if (!stack || stack.zs.length < 2) return 0;
@@ -723,7 +773,8 @@ export function RoiPicker({
           <h3 className="text-base font-semibold">Volume preview</h3>
           {scan && preview ? (
             <span className="text-xs text-muted-foreground">
-              Preview level {preview.level.path} · {preview.level.shape.join(" × ")} · native {scan.voxel_um} µm/vox
+              Preview level {preview.level.path} · {preview.level.shape.join(" × ")} (Z × Y × X) · native{" "}
+              {scan.voxel_um} µm/vox
             </span>
           ) : null}
         </div>
@@ -755,7 +806,7 @@ export function RoiPicker({
           <div
             role="status"
             aria-label="Empty 3D preview"
-            className="flex h-[clamp(420px,65vh,760px)] flex-col items-center justify-center gap-2 rounded border border-white/[0.06] bg-black/40 px-4 text-center"
+            className={`flex ${VIEWPORT_HEIGHT_CLASS} flex-col items-center justify-center gap-2 rounded border border-white/[0.06] bg-black/40 px-4 text-center`}
           >
             <p className="text-sm text-stone-200">No CT preview selected</p>
             <p className="text-xs text-muted-foreground">Select a public CT to display its 3D preview.</p>
@@ -765,7 +816,7 @@ export function RoiPicker({
         {scan && previewError ? (
           <InlineNotice
             tone="error"
-            className="flex flex-wrap items-center gap-2 text-xs text-rose-300"
+            className={`flex ${VIEWPORT_HEIGHT_CLASS} flex-col items-center justify-center gap-3 rounded border border-white/[0.06] bg-black/40 px-4 text-center text-xs text-rose-300`}
             actions={
               <Button size="sm" variant="ghost" onClick={() => setAttempt((value) => value + 1)}>
                 Retry
@@ -783,23 +834,21 @@ export function RoiPicker({
         {scan && preview && shape ? (
           <>
             {view === "xy" ? (
-              <div className="space-y-1">
+              <div className="space-y-3">
                 <PlaneView
                   image={slice}
                   rect={rectPreview(box)}
                   label={`XY · X → · Y ↓ · Z ${viewZ}`}
-                  heightClass="h-80 sm:h-[340px]"
+                  heightClass={VIEWPORT_HEIGHT_CLASS}
                   onRect={commitXY}
                 />
-                <input
-                  type="range"
-                  min={0}
+                <SliceScrubber
+                  axis="Z"
+                  value={viewZ}
                   max={shape[0] - 1}
                   step={Math.max(1, Math.round(preview.ratio[0]))}
-                  value={viewZ}
-                  aria-label="View slice Z"
-                  className="w-full accent-amber-300"
-                  onChange={(event) => setViewZ(Number(event.target.value))}
+                  onChange={setViewZ}
+                  onCenter={() => setViewZ(centerZ)}
                 />
                 <p className="text-[11px] text-text-subtle">
                   Browse Z, then drag a box on the slice. Z steps are {Math.max(1, Math.round(preview.ratio[0]))} native
@@ -814,7 +863,7 @@ export function RoiPicker({
             ) : stackError ? (
               <InlineNotice
                 tone="error"
-                className="flex h-[clamp(420px,65vh,760px)] flex-col items-center justify-center gap-3 rounded border border-white/[0.06] bg-black/40 px-4 text-center text-xs text-rose-300"
+                className={`flex ${VIEWPORT_HEIGHT_CLASS} flex-col items-center justify-center gap-3 rounded border border-white/[0.06] bg-black/40 px-4 text-center text-xs text-rose-300`}
                 actions={
                   <Button size="sm" onClick={() => setAttempt((value) => value + 1)}>
                     Retry
@@ -834,30 +883,35 @@ export function RoiPicker({
                 showSelectedRegionLegend={!previewOnly}
               />
             ) : (
-              <>
+              <div className="space-y-3">
                 <PlaneView
                   key={view}
                   image={view === "xz" ? xzImage : yzImage}
                   rect={view === "xz" ? rectXZ : rectYZ}
-                  label={
-                    view === "xz"
-                      ? `XZ · X → · Z ↓ · Y ${Math.round(planeY * preview.ratio[1])}`
-                      : `YZ · Y → · Z ↓ · X ${Math.round(planeX * preview.ratio[2])}`
-                  }
-                  heightClass="h-80 sm:h-[340px]"
+                  label={view === "xz" ? `XZ · X → · Z ↓ · Y ${viewY}` : `YZ · Y → · Z ↓ · X ${viewX}`}
+                  heightClass={VIEWPORT_HEIGHT_CLASS}
                   onRect={view === "xz" ? commitXZ : commitYZ}
                 />
+                <SliceScrubber
+                  axis={view === "xz" ? "Y" : "X"}
+                  value={view === "xz" ? viewY : viewX}
+                  max={view === "xz" ? shape[1] - 1 : shape[2] - 1}
+                  step={Math.max(1, Math.round(preview.ratio[view === "xz" ? 1 : 2]))}
+                  onChange={view === "xz" ? setViewY : setViewX}
+                  onCenter={() => (view === "xz" ? setViewY(centerY) : setViewX(centerX))}
+                />
                 <p className="text-[11px] text-text-subtle">
-                  Side views use the coarse stack; Z snaps to{" "}
-                  {Math.max(1, Math.round((stack.zs[1] - stack.zs[0]) * preview.ratio[0]))} native voxels. Numeric
-                  fields stay exact.
+                  Browse {view === "xz" ? "Y" : "X"}, then drag a box on the slice. Side views use the coarse stack; Z
+                  snaps to{" "}
+                  {Math.max(1, Math.round((stack.zs.length >= 2 ? stack.zs[1] - stack.zs[0] : 1) * preview.ratio[0]))}{" "}
+                  native voxels. Numeric fields stay exact.
                 </p>
-              </>
+              </div>
             )}
 
             {!previewOnly && rawBox && !box ? (
               <InlineNotice as="p" tone="error" className="text-xs text-amber-200/80">
-                ROI must fit inside 0…{shape[0]} × 0…{shape[1]} × 0…{shape[2]} and start below its end.
+                ROI must fit inside 0…{shape[0]} × 0…{shape[1]} × 0…{shape[2]} (Z × Y × X) and start below its end.
               </InlineNotice>
             ) : null}
           </>
@@ -908,10 +962,20 @@ export function RoiPicker({
           ) : null}
           {numeric}
           {scan && sizes ? (
-            <div className="space-y-1 border-t border-border pt-3 text-sm text-stone-300">
+            <div className="space-y-2 border-t border-border pt-3 text-sm text-stone-300">
               <h4 className="text-xs font-semibold text-foreground">Selected region</h4>
-              <p>{sizes.join(" × ")} vox</p>
-              <p>{sizes.map((size) => ((size * scan.voxel_um) / 1000).toFixed(2)).join(" × ")} mm</p>
+              <dl className="space-y-2 rounded border border-border bg-black/20 p-2.5 text-xs">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                  <dt className="whitespace-nowrap text-muted-foreground">Size (Z × Y × X)</dt>
+                  <dd className="whitespace-nowrap font-mono tabular-nums text-foreground">{sizes.join(" × ")} vox</dd>
+                </div>
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                  <dt className="whitespace-nowrap text-muted-foreground">Physical (Z × Y × X)</dt>
+                  <dd className="whitespace-nowrap font-mono tabular-nums text-amber-200">
+                    {sizes.map((size) => ((size * scan.voxel_um) / 1000).toFixed(2)).join(" × ")} mm
+                  </dd>
+                </div>
+              </dl>
             </div>
           ) : null}
         </section>

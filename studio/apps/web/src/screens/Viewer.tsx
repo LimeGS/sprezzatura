@@ -576,7 +576,7 @@ export function ModelView({
       ) : model.modes["3d"].available ? (
         <div
           data-mesh-stage="true"
-          className="relative flex h-[60vh] min-h-80 w-full items-center justify-center overflow-hidden rounded-xl border border-border/80 bg-[#070709] p-6"
+          className="relative flex h-[60vh] min-h-80 w-full items-center justify-center overflow-hidden rounded-xl border border-border/80 bg-[#0c1524] p-6"
         >
           {loadError ? (
             <div className="w-full max-w-md">

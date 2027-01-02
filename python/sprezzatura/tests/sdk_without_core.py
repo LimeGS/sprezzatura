@@ -2,7 +2,6 @@
 
 import fcntl
 import hashlib
-import io
 import json
 import os
 import subprocess
@@ -19,12 +18,10 @@ import numpy as np
 from sprezzatura import (
     EngineError,
     PreparedRun,
-    _constraint_spill,
     checkpoint,
     commands,
     global_residual,
     migration,
-    prepared,
 )
 from sprezzatura.restrict import StencilConstraints, UnreliableGauge, prepare_nodes
 
@@ -74,21 +71,13 @@ class Standalone(unittest.TestCase):
             )
 
     def test_prepared_and_global(self):
-        def artifact(path):
-            return {"path": path, "sha256": pin(path)}
-
-        def save(name, values):
-            path = self.root / (name + ".npy")
-            np.save(path, values)
-            return artifact(path)
-
-        target = np.zeros((*self.shape, 3), dtype=">f8", order="F")
+        target = np.zeros((*self.shape, 3), dtype=np.float32)
         target[..., 0] = 1
+        weights = np.ones(self.shape, dtype=np.float32)
         mask = np.ones(self.shape, bool)
         mask.flat[0] = False
         pins = np.full(self.shape, np.nan)
         pins.flat[0] = 0
-        path = self.root / "rows.npz"
         slots = {
             "nodes": [[0, 4], [5, 9]],
             "coefficients": [[1, -1], [1, -1]],
@@ -97,56 +86,29 @@ class Standalone(unittest.TestCase):
             "targets": -4,
             "groups": [91, 91],
         }
-        np.savez_compressed(path, **slots)
-        config = {
-            "grid": {"shape_zyx": self.shape},
-            "solver": {"device": "cpu", "dtype": "float64"},
-            "execution": {},
-            "constraints": artifact(path),
-            "fixed": save("fixed", pins),
-            "observations": {
-                "target": save("target", target),
-                "weights": save("weights", np.ones(self.shape)),
-                "observed": save("observed", mask),
-            },
-        }
-        encodings = []
-        with (
-            patch.object(_constraint_spill, "_SLOTS", 2),
-            patch.object(prepared, "_CROP_NODES", 3),
-        ):
-            for spill in (False, True):
-                stream = io.BytesIO()
-                inputs = prepared._load(config, spill)
-                self.assertFalse(inputs[3].constant_gauge(float))
-                observed = prepared._write(stream, inputs, [1, 1, 1], spill)
-                np.testing.assert_array_equal(observed, mask)
-                encodings.append(stream.getvalue())
-        self.assertEqual(*encodings)
-        for lo, hi in (
-            ((-1, 0, 0), (1, 1, 1)),
-            ((0, 0, 0), (3, 3, 4)),
-            ((1, 0, 0), (1, 1, 1)),
-            ((0, 0), (1, 1, 1)),
-            ((0.0, 0, 0), (1, 1, 1)),
-            ((False, 0, 0), (1, 1, 1)),
-            ((0, 0, 0), (True, 1, 1)),
-        ):
-            with self.subTest(lo=lo, hi=hi), self.assertRaises(ValueError):
-                inputs[2](lo, hi)
         field = np.broadcast_to(np.arange(5.0), self.shape).copy()
 
-        def read(lo, hi):
-            return field[tuple(map(slice, lo, hi))]
+        def crop(data):
+            return lambda lo, hi: data[
+                tuple(slice(int(a), int(b)) for a, b in zip(lo, hi, strict=True))
+            ]
+
+        def observe(lo, hi):
+            return (
+                crop(target)(lo, hi),
+                crop(weights)(lo, hi),
+                crop(mask)(lo, hi),
+                {},
+            )
 
         def verify(observations):
             return global_residual.verify(
                 self.shape,
                 2,
                 np.ones(3),
-                read,
+                crop(field),
                 observations,
-                inputs[2],
+                crop(pins),
                 StencilConstraints(**slots).restrict,
                 1e-10,
                 None,
@@ -154,16 +116,13 @@ class Standalone(unittest.TestCase):
                 [],
             )
 
-        report = verify(inputs[1])
+        report = verify(observe)
         self.assertTrue(report["global_converged"])
         self.assertEqual(report["observed_nodes"], 29)
         field.flat[-1] += 0.5
-        self.assertFalse(verify(inputs[1])["global_converged"])
+        self.assertFalse(verify(observe)["global_converged"])
         with self.assertRaisesRegex(ValueError, "receipts"):
-            verify(lambda lo, hi: (*inputs[1](lo, hi)[:3], {"source": "bad"}))
-        config["observations"]["target"]["sha256"] = "0" * 64
-        with self.assertRaisesRegex(ValueError, "hash"):
-            prepared._load(config, False)
+            verify(lambda lo, hi: (*observe(lo, hi)[:3], {"source": "bad"}))
 
     def test_edge_rows_numpy_python_parity(self):
         from sprezzatura import FieldProblem, problem
@@ -236,154 +195,37 @@ class Standalone(unittest.TestCase):
                 list(problem.edge_rows((1, 1, 2), g_bad, (1.0, 1.0), sp_bad))
 
     def test_grid_budget_before_observations(self):
-        config = {
-            "grid": {"shape_zyx": [32, 32, 64]},
-            "solver": {"device": "cpu", "dtype": "float64"},
-            "execution": {},
-            "observations": {
-                name: {"path": str(self.root / (name + ".npy")), "sha256": "0" * 64}
-                for name in ("target", "weights", "observed")
-            },
-        }
-        with self.assertRaisesRegex(ValueError, "191488 > 131072"):
-            prepared._load(config, False)
-        self.assertFalse(self.root.joinpath("target.npy").exists())
-
-    def test_spill_constraint_limits(self):
-        shape = (1, 1, 8)
-        arrays = {
-            "nodes": np.array(
-                [[4, 7, 1, 7], [0, 2, 4, 5], [6, 6, 6, 6], [6, 6, 6, 6]],
-                dtype=np.int64,
-            ),
-            "coefficients": np.array(
-                [[4, 1, 1, 2], [1, 2, 4, 5], [0, 1, 0, 0], [0, 0, 0, 1]],
-                dtype=np.float64,
-            ),
-            "shape_zyx": shape,
-            "targets": np.array([2.0, -1.0, 1.0, 1.0]),
-            "weights": np.ones(4),
-            "groups": np.array([5, 5, 2, 2], dtype=np.int64),
-        }
-        rows = _constraint_spill.SpillConstraints(arrays, shape, 1024)
-        expected = [(5, "0.5 3 5 1 1 7 3 0 -1 2 -2 5 -5")]
-        self.assertEqual(list(prepared._stencils(rows, 2)), expected)
-        with patch.object(prepared, "_MAX_STENCIL_TERMS", 5):
-            self.assertEqual(list(prepared._stencils(rows, 2, spill=True)), expected)
-        with (
-            patch.object(prepared, "_MAX_STENCIL_TERMS", 4),
-            self.assertRaisesRegex(ValueError, "unsupported constraint width"),
-        ):
-            list(prepared._stencils(rows, 2, spill=True))
-        with self.assertRaisesRegex(ValueError, "row budget"):
-            list(prepared._stencils(rows, 1, spill=True))
-
-        size = 2049
-        many = {
-            "nodes": (np.arange(size) % 8)[:, None].astype(np.int64),
-            "coefficients": np.ones((size, 1)),
-            "shape_zyx": (2, 2, 2),
-            "targets": np.zeros(size),
-            "weights": np.ones(size),
-            "groups": np.zeros(size, dtype=np.int64),
-        }
-        with (
-            patch.object(prepared, "combinations", side_effect=AssertionError),
-            self.assertRaisesRegex(ValueError, "2098176 > 2097152"),
-        ):
-            _constraint_spill.SpillConstraints(many, (2, 2, 2), 2097152)
-
-    def test_spilled_stencils_match_resident_rows(self):
-        rng = np.random.default_rng(823)
-        shape = (3, 4, 6)
-        n = 49
-        slots = rng.integers(0, np.prod(shape), size=(n, 6))
-        coeff = rng.integers(-4, 5, size=(n, 6)) / 4
-        slots[0, 1] = slots[0, 0]
-        coeff[0, :2] = [0.25, 0.75]
-        labels = rng.integers(-1, 5, n)
-        labels[labels == 4] = 2**62
-        weights = rng.uniform(0.2, 1.2, n)
-        weights[::7] = 0
-        coeff[8] = 0
-        labels[7:9] = 2
-        arrays = {
-            "nodes": np.asfortranarray(slots, dtype=">u8"),
-            "coefficients": np.asfortranarray(coeff, dtype=">f8"),
-            "weights": weights,
-            "targets": rng.normal(size=n),
-            "groups": labels,
-            "shape_zyx": shape,
-        }
-        with patch.object(_constraint_spill, "_SLOTS", 12):
-            paged = _constraint_spill.SpillConstraints(arrays, shape, 1024)
-        self.assertEqual(
-            list(prepared._stencils(paged, 1024)),
-            list(prepared._stencils(paged, 1024, spill=True)),
+        root = self.root / "budget"
+        root.mkdir()
+        observations = {}
+        for name in ("target", "weights", "observed"):
+            path = root / f"{name}.npy"
+            path.write_bytes(b"not-an-npy")
+            observations[name] = {"path": path.name, "sha256": pin(path)}
+        recipe = root / "recipe.json"
+        recipe.write_text(
+            json.dumps(
+                {
+                    "schema": "sprezzatura-native-v1",
+                    "frame": "synthetic/budget",
+                    "sheet_step": 1.0,
+                    "calibration": "analytic",
+                    "grid": {
+                        "shape_zyx": [32, 32, 64],
+                        "origin_xyz": [0, 0, 0],
+                        "spacing_xyz": [1, 1, 1],
+                    },
+                    "observations": observations,
+                    "solver": {"mode": "session", "spill_rows": False},
+                }
+            )
         )
-
-    def test_spill_verifier_windows_match_original_normals(self):
-        from sprezzatura import _constraint_spill as spill
-
-        rng = np.random.default_rng(823)
-        shape = (3, 4, 6)
-        n = 49
-        slots = rng.integers(0, np.prod(shape), size=(n, 6))
-        coeff = rng.integers(-4, 5, size=(n, 6)) / 4
-        slots[0, 1] = slots[0, 0]
-        coeff[0, :2] = [0.25, 0.75]
-        labels = rng.integers(-1, 5, n)
-        labels[labels == 4] = 2**62
-        weights = rng.uniform(0.2, 1.2, n)
-        weights[::7] = 0
-        coeff[8] = 0
-        labels[7:9] = 2
-        arrays = {
-            "nodes": np.asfortranarray(slots, dtype=">u8"),
-            "coefficients": np.asfortranarray(coeff, dtype=">f8"),
-            "weights": weights,
-            "targets": rng.normal(size=n),
-            "groups": labels,
-            "shape_zyx": shape,
-        }
-        with patch.object(spill, "_SLOTS", 12):
-            paged = spill.SpillConstraints(arrays, shape, 1024)
-        self.assertEqual(paged.step, 2)
-        field = rng.normal(size=shape)
-        pins = np.full(shape, np.nan)
-        pins.flat[::11] = field.flat[::11]
-        anchors = [
-            (int(i), float(pins.flat[i])) for i in np.flatnonzero(np.isfinite(pins))
-        ]
-        normal = paged.verifier(field, anchors, 2)
-        dense = np.zeros((n, int(np.prod(shape))), dtype=np.float64)
-        for row in range(n):
-            seen = {}
-            for slot in range(6):
-                if coeff[row, slot]:
-                    node = int(slots[row, slot])
-                    seen[node] = seen.get(node, 0.0) + float(coeff[row, slot])
-            for node, value in seen.items():
-                dense[row, node] += value
-        targets = np.asarray(arrays["targets"], dtype=np.float64)
-        labels = np.asarray(labels, dtype=np.int64)
-        residual = dense @ field.ravel() - targets
-        for group in np.unique(labels[labels >= 0]):
-            member = labels == group
-            mass = weights[member].sum()
-            if mass:
-                residual[member] -= (weights[member] @ residual[member]) / mass
-        full = dense.T @ (weights * residual)
-        for core in ((0, 0, 0), (0, 0, 2), (0, 2, 4), (2, 2, 4)):
-            core = np.asarray(core, dtype=np.int64)
-            end = np.minimum(core + 2, shape)
-            lo = np.maximum(core - 1, 0)
-            hi = np.minimum(end + 1, shape)
-            window = normal(core, end, lo, hi, False)
-            expected = full.reshape(shape)[
-                tuple(slice(int(a), int(b)) for a, b in zip(core, end, strict=True))
-            ]
-            np.testing.assert_allclose(window, expected, rtol=0, atol=1e-12)
+        workspace = root / "run"
+        with self.assertRaisesRegex(
+            EngineError, "prepared session grid exceeds selected storage profile"
+        ):
+            PreparedRun(recipe, workspace).execute("build", 1)
+        self.assertFalse(workspace.exists())
 
     def test_archive(self):
         src = self.root / "run"
@@ -704,6 +546,37 @@ class Standalone(unittest.TestCase):
         self.assertEqual(report["observed_nodes"], 71)
         self.assertEqual(report["fixed_storage_max_error"], 0.0)
         self.assertLess(report["relative_residual"], 1e-10)
+
+        # Also exercise resident and spilled sprezzatura-native-v1 sessions explicitly.
+        for spill in (False, True):
+            mode_config = {
+                "schema": "sprezzatura-native-v1",
+                "frame": "synthetic/world",
+                "sheet_step": 1.0,
+                "calibration": "analytic",
+                "grid": config["grid"],
+                "observations": config["observations"],
+                "fixed": config["fixed"],
+                "constraints": config["constraints"],
+                "solver": {"mode": "session", "rtol": 1e-12, "spill_rows": spill},
+            }
+            mode_recipe = root / f"recipe-spill-{int(spill)}.json"
+            mode_recipe.write_text(json.dumps(mode_config))
+            mode_ws = root / f"run-spill-{int(spill)}"
+            mode_session = PreparedRun(mode_recipe, mode_ws)
+            self.assertEqual(mode_session.execute("build", 1)["status"], "PAUSED")
+            mode_resumed = mode_session.execute("resume", 128)
+            self.assertEqual(mode_resumed["status"], "COMPLETE")
+            self.assertTrue(mode_resumed["result"]["converged"])
+            self.assertEqual(mode_resumed["result"]["max_anchor_error"], 0)
+            verified = mode_session.execute("verify", chunk=3)
+            self.assertEqual(verified["status"], "COMPLETE")
+            self.assertTrue(verified["streamed"]["global_converged"])
+            self.assertEqual(verified["streamed"]["observed_nodes"], 71)
+            self.assertEqual(verified["streamed"]["max_anchor_error"], 0)
+            mode_field = np.load(mode_ws / "field/data/field.npy", allow_pickle=False)
+            np.testing.assert_allclose(mode_field[mask], x[mask], rtol=0, atol=1e-10)
+            np.testing.assert_array_equal(mode_field[fixed_mask], pins[fixed_mask])
 
     def test_prepared_verification_holds_shared_workspace_lease(self):
         root = self.root / "lease"

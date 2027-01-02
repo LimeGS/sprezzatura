@@ -161,11 +161,6 @@ class SchwarzPlan(SolvePlan):
 
 
 @dataclass(frozen=True)
-class _SchwarzSummary(_ReportSummary, SchwarzPlan):
-    """Scalar receipt for the scientific adapter's separately streamed field."""
-
-
-@dataclass(frozen=True)
 class SchwarzReport(VerificationReport, SchwarzPlan):
     """The iteration cursor counts committed full sweeps."""
 

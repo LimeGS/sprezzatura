@@ -666,6 +666,32 @@ void test_rejections() {
     rejects([&]{ (void)wf::Problem::load_paged_file(path.c_str(), false); }, "invalid count");
     check(wf::Problem::load_file(path.c_str(), true).nodes() == 65537,
           "admissible spill problem failed");
+    std::filesystem::remove(path);
+
+    // Output width limit (65,536) is checked after cancelling shared columns in a contrast.
+    auto make_cancelling = [](std::size_t shared) {
+        constexpr std::size_t width = 36000;
+        Constraints rows;
+        rows.nodes = {{2, width}, std::vector<double>(2 * width)};
+        rows.coefficients = {{2, width}, std::vector<double>(2 * width, 1.0)};
+        rows.groups = {{2}, {0.0, 0.0}};
+        rows.weights = {{2}, {1.0, 1.0}};
+        rows.targets = {{2}, {0.0, 0.0}};
+        const std::size_t second_base = width - shared;
+        for (std::size_t i = 0; i < width; ++i) {
+            rows.nodes.data[i] = static_cast<double>(i);
+            rows.nodes.data[width + i] = static_cast<double>(second_base + i);
+        }
+        return rows;
+    };
+    auto wide_ok = make_cancelling(6000);   // 60,000 surviving nonzero terms
+    auto wide_bad = make_cancelling(3000);  // 66,000 surviving nonzero terms
+    auto wide_grid = line(70000);
+    prepare_rows(path, wide_grid, {}, wide_ok, true);
+    check(std::filesystem::exists(path), "post-cancellation contrast within width limit failed");
+    std::filesystem::remove(path);
+    rejects([&]{ prepare_rows(path, wide_grid, {}, wide_bad, true); }, "prepared stencil too wide");
+    check(!std::filesystem::exists(path), "oversized contrast was published");
 }
 }  // namespace
 

@@ -2,6 +2,8 @@
 #include "wf/stream_verify.hpp"
 #include "wf/scroll.hpp"
 
+#include <zlib.h>
+
 #include <algorithm>
 #include <cerrno>
 #include <cmath>
@@ -458,6 +460,135 @@ void merged_scroll(bool compatible) {
 }
 }
 
+void write_npz(const Path& out_path, const std::vector<std::pair<std::string, Path>>& npy_entries) {
+    struct CentralEntry {
+        std::string name;
+        std::uint32_t crc;
+        std::uint32_t size;
+        std::uint32_t offset;
+    };
+    std::ofstream out(out_path, std::ios::binary | std::ios::trunc);
+    out.exceptions(std::ios::badbit | std::ios::failbit);
+    auto u16 = [&](std::uint16_t v) {
+        char b[2]{static_cast<char>(v & 0xff), static_cast<char>((v >> 8) & 0xff)};
+        out.write(b, 2);
+    };
+    auto u32 = [&](std::uint32_t v) {
+        char b[4]{static_cast<char>(v & 0xff), static_cast<char>((v >> 8) & 0xff),
+                  static_cast<char>((v >> 16) & 0xff), static_cast<char>((v >> 24) & 0xff)};
+        out.write(b, 4);
+    };
+    std::vector<CentralEntry> cd;
+    for (const auto& [name, npy_path] : npy_entries) {
+        std::ifstream in(npy_path, std::ios::binary);
+        check(bool(in), "write_npz: cannot read member");
+        std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        const auto off = static_cast<std::uint32_t>(out.tellp());
+        const auto sz = static_cast<std::uint32_t>(bytes.size());
+        const auto crc = static_cast<std::uint32_t>(
+            crc32(0L, reinterpret_cast<const Bytef*>(bytes.data()), sz));
+        u32(0x04034b50u); u16(20); u16(0); u16(0); u16(0); u16(0);
+        u32(crc); u32(sz); u32(sz);
+        u16(static_cast<std::uint16_t>(name.size())); u16(0);
+        out.write(name.data(), static_cast<std::streamsize>(name.size()));
+        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        cd.push_back({name, crc, sz, off});
+    }
+    const auto cd_off = static_cast<std::uint32_t>(out.tellp());
+    for (const auto& e : cd) {
+        u32(0x02014b50u); u16(20); u16(20); u16(0); u16(0); u16(0); u16(0);
+        u32(e.crc); u32(e.size); u32(e.size);
+        u16(static_cast<std::uint16_t>(e.name.size())); u16(0); u16(0); u16(0); u16(0);
+        u32(0); u32(e.offset);
+        out.write(e.name.data(), static_cast<std::streamsize>(e.name.size()));
+    }
+    const auto cd_sz = static_cast<std::uint32_t>(out.tellp()) - cd_off;
+    u32(0x06054b50u); u16(0); u16(0);
+    u16(static_cast<std::uint16_t>(cd.size()));
+    u16(static_cast<std::uint16_t>(cd.size()));
+    u32(cd_sz); u32(cd_off); u16(0);
+}
+
+void test_coalesced_constraints() {
+    Scratch dir;
+    const auto prep = dir.root / "prepare/data", saved = dir.root / "field/data";
+    fs::create_directories(prep);
+    fs::create_directories(saved);
+    Recipe r;
+    r.shape = {3, 4, 6};
+    r.geometry.spacing = {2, 3, 5};
+    r.solver.rtol = 1e-10;
+    constexpr std::size_t n = 72;
+    Array ones{{3, 4, 6}, std::vector<double>(n, 1.0)};
+    Array mask = ones;
+    mask.data[0] = 0.0;
+    Array target{{3, 4, 6, 3}, std::vector<double>(3 * n, 0.0)};
+    for (std::size_t i = 0; i < n; ++i)
+        target.data[3 * i] = 0.125 + static_cast<double>(i % 6) / 32.0;
+    Constraints c;
+    c.fixed = Array{{3, 4, 6}, std::vector<double>(n, std::numeric_limits<double>::quiet_NaN())};
+    c.fixed.data.front() = 1.125;
+    c.fixed.data.back() = 1.125 + 5.0 * 0.25 + 25.0 / 32.0;
+    // Plain row, repeated node slots that coalesce (0.25 + 0.75 = 1.0), ignored zero-weight row,
+    // and sparse group label well above node count (exact in IEEE-754 binary64).
+    c.nodes = {{5, 2}, {0, 71, 1, 1, 31, 31, 64, 64, 2, 5}};
+    c.coefficients = {{5, 2}, {1, -1, 0.25, 0.75, 1, 0, 1, 0, 1, -1}};
+    c.weights = {{5}, {3, 2, 5, 7, 0}};
+    c.targets = {{5}, {-2.03125, 0.28125, 0.28125, 1.5, 99.0}};
+    c.groups = {{5}, {-1, 1000000007, 1000000007, 1000000007, 1000000007}};
+    Array shape_arr{{3}, {3, 4, 6}};
+    const auto npz_dir = dir.root / "npz";
+    fs::create_directories(npz_dir);
+    write(npz_dir / "nodes.npy", c.nodes, "<i8");
+    write(npz_dir / "coefficients.npy", c.coefficients, "<f8");
+    write(npz_dir / "weights.npy", c.weights, "<f8");
+    write(npz_dir / "targets.npy", c.targets, "<f8");
+    write(npz_dir / "groups.npy", c.groups, "<i8");
+    write(npz_dir / "shape_zyx.npy", shape_arr, "<i8");
+    r.constraints.path = dir.root / "stencils.npz";
+    write_npz(r.constraints.path, {
+        {"nodes.npy", npz_dir / "nodes.npy"},
+        {"coefficients.npy", npz_dir / "coefficients.npy"},
+        {"weights.npy", npz_dir / "weights.npy"},
+        {"targets.npy", npz_dir / "targets.npy"},
+        {"groups.npy", npz_dir / "groups.npy"},
+        {"shape_zyx.npy", npz_dir / "shape_zyx.npy"},
+    });
+    r.fixed.path = dir.root / "fixed.npy";
+    write(r.fixed.path, c.fixed);
+    Observations obs{target, ones, mask};
+    write(prep / "target.npy", obs.target);
+    write(prep / "weights.npy", obs.weights);
+    write(prep / "observed.npy", obs.mask, "|b1");
+    write(saved / "observed.npy", obs.mask, "|b1");
+    const auto solution = solve(obs, r.geometry, r.solver, c);
+    check(solution.converged, "coalesced constraints solve failed");
+    const auto resident = verify_field(obs, r.geometry, solution.field, r.solver, c);
+    check(resident.converged, "coalesced constraints resident verify failed");
+    write(saved / "field.npy", solution.field);
+    check(!fs::exists(prep / "problem.rows"), "unexpected expanded problem.rows");
+    for (bool spill : {false, true}) {
+        auto cfg = r;
+        cfg.resources.spill_rows = spill;
+        for (std::size_t chunk : {1, 2, 4}) {
+            const auto report = parse_json(verify_streamed(cfg, dir.root, chunk));
+            check(report.at("global_converged").boolean(), "coalesced streamed check did not converge");
+            check(report.at("observed_nodes").size_value() == 71, "coalesced observed count mismatch");
+            check(report.at("max_anchor_error").number() == 0, "coalesced anchor drift");
+            check(std::abs(report.at("residual").number() - resident.residual) < 1e-11,
+                  "coalesced streamed residual differs from resident");
+            check(std::abs(report.at("rhs_norm").number() - resident.rhs_norm) < 1e-11,
+                  "coalesced streamed RHS differs from resident");
+            if (spill)
+                check(report.at("paged_windows").size_value() == report.at("windows").size_value(),
+                      "spilled coalesced verification skipped paged windows");
+            else
+                check(!report.at("paged_windows").size_value(),
+                      "resident coalesced verification unexpectedly paged");
+        }
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc == 3 && std::string_view(argv[1]) == "--session-capacity") {
@@ -467,6 +598,7 @@ int main(int argc, char** argv) {
         }
         check(argc == 1,"usage: workflow_stream_verify_test [--session-capacity CLI]");
         test();
+        test_coalesced_constraints();
         merged_scroll(true);
         merged_scroll(false);
     } catch (const std::exception& e) {

@@ -148,3 +148,90 @@ test("hidden tab and offscreen viewport pause rAF and ROI edits reuse buffers wi
   });
   expect(editCounts).toEqual({ createImageData: 0, float32LargeAllocs: 0, pointerDownAdd: 0 });
 });
+
+test("dragging 3D canvas pauses rotation permanently until resumed", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await installReferenceApi(page, "full");
+  await page.goto("/simple");
+  await page.getByLabel(/^CT source/).selectOption("p:PHerc0175A:20250521115057");
+  const canvas = page.getByLabel("Scroll 3D preview", { exact: true });
+  await expect(canvas).toHaveAttribute("data-ready", "true");
+  await expect(page.getByRole("button", { name: "Pause rotation", exact: true })).toBeVisible();
+
+  const bounds = (await canvas.boundingBox())!;
+  await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + bounds.width / 2 + 80, bounds.y + bounds.height / 2 + 25, { steps: 5 });
+  await page.mouse.up();
+
+  await expect(page.getByRole("button", { name: "Resume rotation", exact: true })).toBeVisible();
+  const afterDrag = await canvas.evaluate((node) => (node as HTMLCanvasElement).toDataURL());
+  await page.waitForTimeout(200);
+  expect(await canvas.evaluate((node) => (node as HTMLCanvasElement).toDataURL())).toBe(afterDrag);
+});
+
+for (const width of [1280, 1440]) {
+  test(`viewport height stays identical across 3D, XY, XZ, and YZ tabs at ${width}px with slice scrubbers and Z × Y × X labels`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await installReferenceApi(page, "full");
+    await page.goto("/simple");
+    await page.getByLabel(/^CT source/).selectOption("p:PHerc0175A:20250521115057");
+    await page.getByRole("radio", { name: "Specific section" }).click();
+
+    const previewRegion = page.getByRole("region", { name: "Volume preview", exact: true });
+    await expect(previewRegion).toContainText("(Z × Y × X)");
+
+    const roiRegion = page.getByRole("region", { name: "Region of interest", exact: true });
+    await expect(roiRegion).toContainText("Size (Z × Y × X)");
+    await expect(roiRegion).toContainText("Physical (Z × Y × X)");
+
+    const canvas3d = page.getByLabel("Scroll 3D preview", { exact: true });
+    await expect(canvas3d).toHaveAttribute("data-ready", "true");
+    const height3d = Math.round((await canvas3d.boundingBox())!.height);
+
+    // XY tab: same height + Z slider + Center on ROI
+    await previewRegion.getByRole("radio", { name: "XY", exact: true }).click();
+    const canvasXY = page.getByLabel("ROI XY slice", { exact: true });
+    await expect(canvasXY).toHaveAttribute("data-ready", "true");
+    expect(Math.round((await canvasXY.boundingBox())!.height)).toBe(height3d);
+    await expect(page.getByLabel("View slice Z", { exact: true })).toBeVisible();
+    await expect(previewRegion.getByRole("button", { name: "Center on ROI", exact: true })).toBeVisible();
+
+    // XZ tab: same height + Y slider dynamically re-slices xzImage + Center on ROI resets
+    await previewRegion.getByRole("radio", { name: "XZ", exact: true }).click();
+    const canvasXZ = page.getByLabel("ROI XZ slice", { exact: true });
+    await expect(canvasXZ).toHaveAttribute("data-ready", "true");
+    expect(Math.round((await canvasXZ.boundingBox())!.height)).toBe(height3d);
+    const ySlider = page.getByLabel("View slice Y", { exact: true });
+    await expect(ySlider).toBeVisible();
+    const initialY = await ySlider.inputValue();
+    const xzBefore = await canvasXZ.evaluate((node) => (node as HTMLCanvasElement).toDataURL());
+    await ySlider.fill("0");
+    await expect(previewRegion).toContainText("Slice Y: 0 /");
+    await expect.poll(() => canvasXZ.evaluate((node) => (node as HTMLCanvasElement).toDataURL())).not.toBe(xzBefore);
+    await previewRegion.getByRole("button", { name: "Center on ROI", exact: true }).click();
+    await expect(ySlider).toHaveValue(initialY);
+
+    // YZ tab: same height + X slider dynamically re-slices yzImage + Center on ROI resets
+    await previewRegion.getByRole("radio", { name: "YZ", exact: true }).click();
+    const canvasYZ = page.getByLabel("ROI YZ slice", { exact: true });
+    await expect(canvasYZ).toHaveAttribute("data-ready", "true");
+    expect(Math.round((await canvasYZ.boundingBox())!.height)).toBe(height3d);
+    const xSlider = page.getByLabel("View slice X", { exact: true });
+    await expect(xSlider).toBeVisible();
+    const initialX = await xSlider.inputValue();
+    const yzBefore = await canvasYZ.evaluate((node) => (node as HTMLCanvasElement).toDataURL());
+    await xSlider.fill("0");
+    await expect(previewRegion).toContainText("Slice X: 0 /");
+    await expect.poll(() => canvasYZ.evaluate((node) => (node as HTMLCanvasElement).toDataURL())).not.toBe(yzBefore);
+    await previewRegion.getByRole("button", { name: "Center on ROI", exact: true }).click();
+    await expect(xSlider).toHaveValue(initialX);
+
+    // Out-of-bounds warning includes (Z × Y × X)
+    const zEndInput = page.getByLabel("Z end", { exact: true });
+    await zEndInput.fill("9999999");
+    await expect(previewRegion).toContainText("(Z × Y × X) and start below its end.");
+  });
+}

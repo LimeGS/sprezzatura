@@ -54,11 +54,13 @@ export function createScroll3DController({
   wrapper,
   viewRef,
   onReady,
+  onInteract,
 }: {
   canvas: HTMLCanvasElement;
   wrapper: HTMLElement;
   viewRef: { current: Scroll3DView };
   onReady: () => void;
+  onInteract?: () => void;
 }): Scroll3DController {
   const context = canvas.getContext("2d");
 
@@ -68,6 +70,7 @@ export function createScroll3DController({
   let frame = 0;
   let previousTime = 0;
   let dragging: [number, number] | null = null;
+  let dragNotified = false;
   let inViewport = true;
   let dirty = true;
   let hasDrawn = false;
@@ -272,19 +275,29 @@ export function createScroll3DController({
 
   const down = (event: PointerEvent) => {
     dragging = [event.clientX, event.clientY];
+    dragNotified = false;
     canvas.setPointerCapture(event.pointerId);
     canvas.style.cursor = "grabbing";
   };
   const move = (event: PointerEvent) => {
     if (!dragging) return;
+    const dx = event.clientX - dragging[0];
+    const dy = event.clientY - dragging[1];
+    if (dx === 0 && dy === 0) return;
     const view = viewRef.current;
-    view.yaw += (event.clientX - dragging[0]) * 0.008;
-    view.pitch = clamp(view.pitch + (event.clientY - dragging[1]) * 0.006, -1.2, 1.2);
+    view.yaw += dx * 0.008;
+    view.pitch = clamp(view.pitch + dy * 0.006, -1.2, 1.2);
     dragging = [event.clientX, event.clientY];
+    dirty = true;
+    if (!dragNotified) {
+      dragNotified = true;
+      onInteract?.();
+    }
     schedule();
   };
   const up = () => {
     dragging = null;
+    dragNotified = false;
     canvas.style.cursor = "grab";
   };
   const wheel = (event: WheelEvent) => {

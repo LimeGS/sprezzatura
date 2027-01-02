@@ -200,6 +200,14 @@ void job(const std::string& workflow_name, const std::string& name, const Json& 
     }
     require(config.at("runs-on") == "ubuntu-latest", "expected ubuntu-latest runner");
     require(setup.at("uses") == ubuntu_deps, "missing ubuntu-deps action");
+    const auto setup_with = setup.value("with", Json::object());
+    const auto cache_dep_path = setup_with.value("cache-dependency-path", std::string{});
+    static const std::regex pip_install(R"(\bpip\s+install\b)");
+    if (std::regex_search(commands, pip_install)) {
+        require(!cache_dep_path.empty(), "missing ubuntu-deps cache-dependency-path");
+    } else {
+        require(cache_dep_path.empty(), "unexpected ubuntu-deps cache-dependency-path");
+    }
     if (name == "docs" || name == "site") {
         check_node_cache(list, "tools/docs-ui/package-lock.json");
         includes(commands, {"python -m pip install --require-hashes -r docs/requirements.txt",
@@ -292,6 +300,8 @@ void job(const std::string& workflow_name, const std::string& name, const Json& 
                (workflow_name == "migration" && name == "studio-web")) {
         includes(predicate, {"github.event_name == 'schedule'", "inputs.target == 'linux'"});
         if (name == "pilot") {
+            includes(cache_dep_path, {"tools/ci/locks/ci-lint.txt", "tools/ci/locks/ci-build.txt",
+                                      "tools/ci/locks/ci-numpy.txt"});
             has_cache(list, "CCACHE_DIR", "ccache-pilot");
             includes(commands, {"-DCMAKE_CXX_COMPILER_LAUNCHER=ccache", "bash tools/ci/run_coverage.sh",
                                 "--min-line-coverage 10",
@@ -452,28 +462,52 @@ int main(int argc, char** argv) try {
     steps(action);
     includes(action.at(0).at("run"), {"bash tools/ci/ci_runner.sh --docker"});
     context = ubuntu_deps;
+    const auto& deps_inputs = docs.at("ubuntu-deps").at("inputs");
+    require(deps_inputs.at("cache-dependency-path").at("default") == "",
+            "ubuntu-deps cache-dependency-path default must be empty");
     const auto& deps_action = docs.at("ubuntu-deps").at("runs").at("steps");
     static const std::regex pinned(R"(^actions/[-\w/]+@[a-f0-9]{40}$)");
     std::string deps_commands;
     bool has_python_cache = false;
+    bool has_apt_step = false;
     for (const auto& step : deps_action) {
         if (step.contains("uses")) {
             const auto u = step.at("uses").get<std::string>();
             require(std::regex_match(u, pinned), "unpinned action: " + u);
             if (u.starts_with("actions/setup-python@")) {
                 const auto with = step.value("with", Json::object());
-                require(with.value("cache", "") == "pip", "ubuntu-deps pip cache");
-                require(!with.value("cache-dependency-path", "").empty(), "ubuntu-deps pip cache dependency path");
+                const auto cache_expr = with.value("cache", std::string{});
+                require(cache_expr.find("inputs.cache-dependency-path") != std::string::npos &&
+                        cache_expr.find("'pip'") != std::string::npos,
+                        "ubuntu-deps pip cache");
+                require(with.value("cache-dependency-path", "") == "${{ inputs.cache-dependency-path }}",
+                        "ubuntu-deps pip cache dependency path");
                 has_python_cache = true;
             }
         }
         if (step.contains("run")) {
             static const std::regex expression(R"(\$\{\{.*?\}\})");
             const auto cmd = step.at("run").get<std::string>();
+            if (cmd.find("apt-get") != std::string::npos) {
+                const auto step_if = step.value("if", std::string{});
+                require(step_if.find("inputs.apt == 'true'") != std::string::npos &&
+                        step_if.find("inputs.browser == 'true'") != std::string::npos &&
+                        step_if.find("||") != std::string::npos,
+                        "ubuntu-deps browser apt condition");
+                const auto step_env = step.value("env", Json::object());
+                require(step_env.value("INSTALL_APT", "") == "${{ inputs.apt }}",
+                        "ubuntu-deps INSTALL_APT env");
+                require(step_env.value("INSTALL_BROWSER", "") == "${{ inputs.browser }}",
+                        "ubuntu-deps INSTALL_BROWSER env");
+                includes(cmd, {"packages=()", "if [[ \"$INSTALL_APT\" == true ]]; then",
+                               "if [[ \"$INSTALL_BROWSER\" == true ]]; then"});
+                has_apt_step = true;
+            }
             std::cout << std::regex_replace(cmd, expression, "placeholder") << '\0';
             deps_commands += cmd + '\n';
         }
     }
+    require(has_apt_step, "missing ubuntu-deps apt step");
     require(has_python_cache, "missing ubuntu-deps pip cache");
     includes(deps_commands, {"ccache", "PIP_CACHE_DIR=", "UV_CACHE_DIR=",
                              "npm_config_cache=", "CCACHE_DIR=", "PLAYWRIGHT_BROWSERS_PATH="});

@@ -116,8 +116,10 @@ check-local:
 	@ruff format --check --extend-exclude '**/vendor/**,**/surface_render.py' tools tests benchmarks python/sprezzatura deploy/native studio/tools studio/tests/standalone
 	@$(MAKE) -C studio lint
 	@$(MAKE) -C studio env-docs-check PY="$(if $(wildcard studio/.venv/bin/python),.venv/bin/python,$(PYTHON))"
-	@cd studio/apps/web && npm run typecheck && npm run test:unit
+	@if [ -x studio/.venv/bin/python ]; then $(MAKE) -C studio client-check; else echo "Skipping studio client-check (studio/.venv/bin/python not found; run 'cd studio && uv sync --frozen --extra test --extra dev')"; fi
+	@cd studio/apps/web && npm run typecheck && npm run test:unit && npm run build
 	@$(MAKE) docs-portal-test PYTHON="$(PYTHON)"
+	@bash tests/integration/ci_workflows.sh
 affected:
 	@PYTHON="$(PYTHON)" bash tools/repo/check.sh affected --base "$(or $(BASE),HEAD)"
 sources-check:

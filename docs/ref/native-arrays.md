@@ -10,10 +10,17 @@ Use `array_shape` before requesting a half-open `load_crop`. Coordinates
 follow the stored axis order, including any channels. A crop uses only the
 necessary NPY runs or intersecting Zarr chunks.
 
-For repeated CT reads, use a
-single-consumer `ArrayReader` with an immutable source. `crop` accepts three-axis
-`Shape` bounds or `std::span` bounds over each stored axis, including channels.
-It keeps one decoded Zarr chunk between calls. References from `shape()` and
+For repeated CT reads, use an `ArrayReader` with an immutable source. `crop()`
+accepts three-axis `Shape` bounds or `std::span` bounds over each stored axis,
+including channels. Concurrent `crop()` and `bytes()` calls share the decoded
+Zarr chunk cache safely. The reader keeps a byte-budgeted LRU cache of decoded
+Zarr chunks between calls. By default, the budget holds one decoded Z-layer
+clamped between 64 MiB and `min(512 MiB, usable memory / 8)`. Set
+`WF_ZARR_CACHE_MIB` to a positive decimal mebibyte value to override the
+budget; invalid or non-positive values fall back to the adaptive budget. When
+`RLIMIT_AS` is at most 512 MiB or unreadable, the budget is capped at 8 MiB
+even with an explicit override. The cache retains at least one decoded chunk
+even when a single chunk exceeds the byte budget. References from `shape()` and
 `chunks()` expire with the reader. For NPY, `chunks()` returns an empty vector.
 
 The calling workflow owns input hashes

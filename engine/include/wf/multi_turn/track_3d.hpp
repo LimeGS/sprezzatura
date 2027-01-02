@@ -1,6 +1,7 @@
 #pragma once
 // Two independent continuations through the registered CT. Never edit the
 // audited TIFXYZ or use a cut, a patch label or an inferred mask as evidence.
+#include "wf/multi_turn/raster_topology.hpp"
 #include "wf/multi_turn/turn_maps.hpp"
 #include "wf/grid.hpp"
 #include "wf/pipeline.hpp"
@@ -611,55 +612,23 @@ inline void retain_supported(Array& code, const std::vector<Ray>& rays) {
 // actual delivered triangles can share H/V support; 1-pixel filaments cannot bridge families.
 inline Index retain_supported_faces(Array& code, const std::vector<Ray>& rays) {
     const Index rows = code.shape[0], cols = code.shape[1], n = rows * cols;
-    std::vector<Index> parent(n);
-    std::vector<bool> in_face(n, false);
-    for (Index i = 0; i < n; ++i) parent[i] = i;
-    auto find_r = [&](Index x) {
-        while (parent[x] != x) {
-            parent[x] = parent[parent[x]];
-            x = parent[x];
-        }
-        return x;
-    };
-    auto unite = [&](Index a, Index b) {
-        a = find_r(a);
-        b = find_r(b);
-        if (a != b) parent[b] = a;
-    };
-    auto add_tri = [&](Index i, Index j, Index k) {
-        if (code.data[i] != 1 || code.data[j] != 1 || code.data[k] != 1) return;
-        in_face[i] = in_face[j] = in_face[k] = true;
-        unite(i, j);
-        unite(j, k);
-    };
-    for (Index r = 0; r + 1 < rows; ++r) {
-        for (Index c = 0; c + 1 < cols; ++c) {
-            const Index a = r * cols + c, b = a + 1, d = a + cols, e = d + 1;
-            if (code.data[a] == 1 && code.data[e] == 1) {
-                add_tri(b, a, e);
-                add_tri(d, a, e);
-            } else {
-                add_tri(a, b, d);
-                add_tri(e, b, d);
-            }
-        }
-    }
+    auto comp = raster_topology::build_triangle_components(rows, cols, [&](Index i) { return code.data[i] == 1; });
     std::unordered_map<Index, int> comp_fam;
     std::unordered_map<Index, Index> comp_cnt;
     for (Index i = 0; i < n; ++i) {
         if (code.data[i] != 1) continue;
-        if (!in_face[i]) {
+        if (!comp.in_face[i]) {
             code.data[i] = 7;
             continue;
         }
-        const Index r = find_r(i);
+        const Index r = comp.find(i);
         comp_fam[r] |= rays[i].anchors;
         ++comp_cnt[r];
     }
     Index removed = 0;
     for (Index i = 0; i < n; ++i) {
         if (code.data[i] != 1) continue;
-        const Index r = find_r(i);
+        const Index r = comp.find(i);
         if (comp_fam[r] != 3 || comp_cnt[r] < 3) {
             code.data[i] = 7;
             ++removed;
@@ -1086,7 +1055,7 @@ struct DistortionStats {
 };
 
 inline DistortionStats save_distortion(const Array& flat, const Array& image, double pitch) {
-    const auto cols = image.shape[1], n = image.data.size();
+    const auto rows = image.shape[0], cols = image.shape[1], n = image.data.size();
     auto at = [](const Array& a, Index i) -> Vec {
         return {a.data[i * 3], a.data[i * 3 + 1], a.data[i * 3 + 2]};
     };
@@ -1109,7 +1078,6 @@ inline DistortionStats save_distortion(const Array& flat, const Array& image, do
         if (a != b) parent[std::max(a, b)] = std::min(a, b);
     };
     auto triangle = [&](Index i, Index j, Index k) {
-        if (!std::isfinite(image.data[i]) || !std::isfinite(image.data[j]) || !std::isfinite(image.data[k])) return;
         const auto a = difference(at(flat, j), at(flat, i)), b = difference(at(flat, k), at(flat, i));
         const double aa = dot(a, a), bb = dot(b, b), delta = std::hypot(aa - bb, 2 * dot(a, b));
         const double worst = std::max(std::sqrt((aa + bb + delta) / 2) / pitch, pitch / std::sqrt((aa + bb - delta) / 2)) - 1;
@@ -1122,17 +1090,8 @@ inline DistortionStats save_distortion(const Array& flat, const Array& image, do
         unite(i, j);
         unite(j, k);
     };
-    for (Index i = 0; i + cols + 1 < n; ++i)
-        if (i % cols + 1 < cols) {
-            const Index b = i + 1, c = i + cols + 1, d = i + cols;
-            if (std::isfinite(image.data[i]) && std::isfinite(image.data[c])) {
-                triangle(b, i, c);
-                triangle(d, i, c);
-            } else {
-                triangle(i, b, d);
-                triangle(c, b, d);
-            }
-        }
+    raster_topology::for_each_raster_triangle(
+        rows, cols, [&](Index i) { return std::isfinite(image.data[i]); }, triangle);
     save_array("track_flat_distortion.npy", distortion, "<f4");
     turn_maps::heat("track_flat_distortion.png", distortion, .02, .1);
     DistortionStats st;

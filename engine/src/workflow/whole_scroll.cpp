@@ -7,6 +7,7 @@
 #include "wf/sheet_extract.hpp"
 #include "wf/surface_audit.hpp"
 #include "wf/winding_stream.hpp"
+#include "checkpoint_pins.hpp"
 #include "subprocess_exec.hpp"
 #include "transactions.hpp"
 #include "winding_pages.hpp"
@@ -40,11 +41,6 @@ using List = Json::List;
 
 void require(bool ok, const std::string& message) {
     if (!ok) throw std::runtime_error("whole-scroll: " + message);
-}
-
-bool valid_sha256(std::string_view text) {
-    return text.size() == 64 &&
-           text.find_first_not_of("0123456789abcdef") == std::string_view::npos;
 }
 
 bool valid_devices_csv(std::string_view csv) {
@@ -183,12 +179,12 @@ std::string resolve_checkpoint_sha256(const std::string& opt_pin, const std::str
     std::string pin = opt_pin;
     if (pin.empty()) pin = run_pin;
     if (pin.empty()) {
-        if (const char* env = std::getenv("SPREZZATURA_NN_CHECKPOINT_SHA256"); env && *env) {
+        if (const char* env = std::getenv(kCheckpointSha256Env); env && *env) {
             pin = env;
         }
     }
     require(!pin.empty(),
-            "checkpoint-sha256 (or SPREZZATURA_NN_CHECKPOINT_SHA256) is required with --plan");
+            std::string("checkpoint-sha256 (or ") + kCheckpointSha256Env + ") is required with --plan");
     require(valid_sha256(pin), "invalid 64-hex checkpoint SHA-256: " + pin);
     return pin;
 }

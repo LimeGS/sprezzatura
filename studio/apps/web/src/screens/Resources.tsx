@@ -106,19 +106,6 @@ const KINDS = [
 ];
 const KIND_LABELS = ASSET_KIND_LABELS;
 
-export const UPLOAD_PROGRESS_ANNOUNCE_MS = 1500;
-
-export function shouldAnnounceUploadProgress(
-  nextMessage: string,
-  now: number,
-  lastAnnouncedAt: number,
-  minIntervalMs = UPLOAD_PROGRESS_ANNOUNCE_MS,
-): boolean {
-  if (!nextMessage.startsWith("Uploading ")) return true;
-  if (lastAnnouncedAt === 0) return true;
-  return now - lastAnnouncedAt >= minIntervalMs;
-}
-
 export function ResourcesScreen() {
   const { project, role } = useProject();
   const confirm = useConfirm();
@@ -578,7 +565,7 @@ export function ResourcesScreen() {
               clearUploadState();
               setFile(event.target.files?.[0] ?? null);
             }}
-            className="block w-full cursor-pointer rounded-md border border-white/10 bg-black/30 px-3 py-2 text-xs text-stone-400 file:mr-3 file:rounded file:border-0 file:bg-white/10 file:px-2 file:py-1 file:text-xs file:text-stone-200 disabled:cursor-not-allowed disabled:opacity-60"
+            className="block w-full cursor-pointer rounded-md border border-input bg-ink-900 px-3 py-2 text-xs text-stone-400 focus-visible:border-ring file:mr-3 file:rounded file:border-0 file:bg-white/10 file:px-2 file:py-1 file:text-xs file:text-stone-200 disabled:cursor-not-allowed disabled:opacity-60"
           />
         </Field>
       ) : null}

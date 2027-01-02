@@ -71,10 +71,6 @@ SAME_OUTPUT_RESUME_OVERRIDES = {"extra_surface_seconds"}
 RESUME_SET = re.compile(r"^\s*[A-Za-z_][A-Za-z0-9_-]*\s*=")
 
 
-def _utcnow() -> datetime:
-    return datetime.now(UTC)
-
-
 def _now() -> datetime:
     return datetime.now(UTC)
 

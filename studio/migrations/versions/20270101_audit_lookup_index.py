@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-revision = "20270101_audit_event_lookup_index"
+revision = "20270101_audit_lookup_index"
 down_revision = "20261231_drop_unused_tables"
 branch_labels = None
 depends_on = None

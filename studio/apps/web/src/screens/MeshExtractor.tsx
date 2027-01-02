@@ -40,7 +40,6 @@ import {
 
 const W_PAGE_SIZE = 200;
 const MESH_SOURCES_STALE_MS = 30_000;
-const MESH_SOURCES_GC_MS = 5 * 60_000;
 
 type MeshSourcesPage = { sources: MeshSource[]; next_cursor: string | null };
 
@@ -128,7 +127,6 @@ export function MeshExtractorScreen() {
       }),
     getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
     staleTime: MESH_SOURCES_STALE_MS,
-    gcTime: MESH_SOURCES_GC_MS,
   });
 
   const allSources = useMemo(() => {

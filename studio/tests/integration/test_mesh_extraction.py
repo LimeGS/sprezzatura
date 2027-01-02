@@ -635,6 +635,11 @@ def test_mesh_sources_engine_keyset_pagination_scan_count_and_fallback(
         base64.urlsafe_b64encode(b"50").decode(),
         base64.urlsafe_b64encode(b"{}").decode(),
         base64.urlsafe_b64encode(b'{"p":"unknown","k":"abc"}').decode(),
+        base64.urlsafe_b64encode(b'{"p":"asset","k":"abc\\u0000def"}').decode(),
+        base64.urlsafe_b64encode(b'{"p":"engine","k":"0","prod":"a\\u0000.npy"}').decode(),
+        base64.urlsafe_b64encode(('{"p":"asset","k":"' + "a" * 300 + '"}').encode()).decode(),
+        base64.urlsafe_b64encode(('{"p":"engine","k":"0","prod":"' + "a" * 300 + '"}').encode()).decode(),
+        "A" * 2048,
     ):
         calls_per_page.append([])
         resp = client.get(

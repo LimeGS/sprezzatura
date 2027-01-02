@@ -356,7 +356,7 @@ def _encode_source_cursor(phase: str, key: str, product: str | None = None) -> s
 
 
 def _decode_source_cursor(cursor: str | None) -> tuple[str, str | None, str | None]:
-    if not cursor or not isinstance(cursor, str):
+    if not cursor or not isinstance(cursor, str) or len(cursor) > 1024:
         return "asset", None, None
     try:
         padded = cursor + "=" * (-len(cursor) % 4)
@@ -368,9 +368,11 @@ def _decode_source_cursor(cursor: str | None) -> tuple[str, str | None, str | No
     phase = payload.get("p")
     key = payload.get("k")
     product = payload.get("prod")
-    if phase not in {"asset", "engine"} or not isinstance(key, str):
+    if phase not in {"asset", "engine"} or not isinstance(key, str) or "\x00" in key or len(key) > 256:
         return "asset", None, None
-    if product is not None and (phase != "engine" or not isinstance(product, str) or not product):
+    if product is not None and (
+        phase != "engine" or not isinstance(product, str) or not product or "\x00" in product or len(product) > 256
+    ):
         return "asset", None, None
     return phase, key, product
 

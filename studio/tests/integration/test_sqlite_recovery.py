@@ -22,7 +22,7 @@ from studio_api.settings import settings
 ROOT = Path(__file__).resolve().parents[2]
 BASE = "1e95682f688d"
 PREVIOUS_HEAD = "20261111_import_roots"
-HEAD = "20270101_audit_event_lookup_index"
+HEAD = "20270101_audit_lookup_index"
 DROPPED_TABLES = ("bundle_members", "annotations", "credential_refs")
 PAYLOAD = b'{"stage":"fixture","verified":true}\n'
 
@@ -188,3 +188,18 @@ def test_drop_unused_tables_migration_roundtrip_and_zero_drift(tmp_path):
         check=True,
     )
     assert set(DROPPED_TABLES).isdisjoint(table_names(fresh_db))
+
+
+def test_alembic_revisions_fit_postgres_version_column():
+    import re
+
+    versions_dir = ROOT / "migrations" / "versions"
+    revisions = []
+    for path in sorted(versions_dir.glob("*.py")):
+        match = re.search(r'^revision\s*=\s*"([^"]+)"', path.read_text(), re.MULTILINE)
+        assert match, f"missing revision in {path}"
+        rev = match.group(1)
+        assert len(rev) <= 32, f"Alembic revision {rev!r} exceeds PostgreSQL VARCHAR(32) limit ({len(rev)} chars)"
+        revisions.append(rev)
+    assert HEAD in revisions
+    assert len(HEAD) <= 32

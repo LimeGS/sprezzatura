@@ -10,6 +10,15 @@ import '../../docs/assets/portal.css'
 const header = document.querySelector('header')
 const { base, section } = header.dataset
 hydrateRoot(header, <Header base={base} section={section} />)
+const skipLink = document.querySelector('a.skip')
+if (skipLink) {
+  skipLink.addEventListener('click', () => {
+    const href = skipLink.getAttribute('href') || ''
+    if (!href.startsWith('#')) return
+    const target = document.getElementById(href.slice(1))
+    if (target) target.focus({ preventScroll: true })
+  })
+}
 const sidebar = document.querySelector('.sidebar')
 sidebar.querySelector('.mobilehead button').onclick = () =>
   window.dispatchEvent(new CustomEvent('docs:close-nav'))

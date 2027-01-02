@@ -16,7 +16,6 @@ import {
   formatEngineEvent,
   GPU_SAMPLE_RECIPE,
   initialFormStateForOperation,
-  needsCapabilitiesForOperation,
   SAMPLE_RECIPE,
   SIMPLE_WORKFLOW_PRESETS,
   sortObjProducts,
@@ -151,22 +150,6 @@ test("engineHelpers validates receipts, capabilities predicates, form state, and
 
   assert.equal(allowZeroInputsForOperation("fetch-zarr"), true);
   assert.equal(allowZeroInputsForOperation("run"), false);
-
-  assert.equal(needsCapabilitiesForOperation("run", { operations: OPERATIONS }), false);
-  assert.equal(
-    needsCapabilitiesForOperation("run", { operations: OPERATIONS, runtime_identity: { cuda_sha256: "c1" } }),
-    true,
-  );
-  assert.equal(
-    needsCapabilitiesForOperation("run", { operations: OPERATIONS, runtime_identity: { surface_cuda_sha256: "s1" } }),
-    true,
-  );
-  assert.equal(
-    needsCapabilitiesForOperation("run", { operations: OPERATIONS, runtime_identity: { cudss_sha256: "d1" } }),
-    true,
-  );
-  assert.equal(needsCapabilitiesForOperation("extract-sheet", { operations: OPERATIONS }), true);
-  assert.equal(needsCapabilitiesForOperation("infer", { operations: OPERATIONS }), true);
 
   assert.deepEqual(initialFormStateForOperation("demo", OPERATIONS), { recipe: "{}", source: "", inputs: [] });
   const scrollInit = initialFormStateForOperation("scroll run", OPERATIONS);

@@ -104,19 +104,6 @@ const ASSET_TABS = [
   ["other", "Other"],
 ];
 
-export const UPLOAD_PROGRESS_ANNOUNCE_MS = 1500;
-
-export function shouldAnnounceUploadProgress(
-  nextMessage: string,
-  now: number,
-  lastAnnouncedAt: number,
-  minIntervalMs = UPLOAD_PROGRESS_ANNOUNCE_MS,
-): boolean {
-  if (!nextMessage.startsWith("Uploading ")) return true;
-  if (lastAnnouncedAt === 0) return true;
-  return now - lastAnnouncedAt >= minIntervalMs;
-}
-
 export function ResourcesScreen() {
   const { project, role } = useProject();
   const confirm = useConfirm();

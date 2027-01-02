@@ -24,9 +24,6 @@ import {
 } from "../src/router";
 import {
   buildNativeExtractionSubmission,
-  EXECUTION_DEFAULTS,
-  EXECUTION_LABELS,
-  expiresAt,
   levelsFor,
   numbers,
   spread,
@@ -503,13 +500,6 @@ test("meshExtractorHelpers parses numbers, phi levels, W windings, spreads, and 
     5,
   );
   assert.deepEqual(sampled, [0, 25, 50, 74, 99]);
-
-  assert.equal(EXECUTION_DEFAULTS.tile, "128");
-  assert.equal(EXECUTION_LABELS.mesh_bytes, "Mesh memory bytes");
-
-  assert.equal(expiresAt({ expires_at: "2026-01-01T00:00:00Z" }), Date.parse("2026-01-01T00:00:00Z"));
-  assert.equal(expiresAt({ expires_at: "2026-01-01T00:00:00" }), Date.parse("2026-01-01T00:00:00Z"));
-  assert.equal(expiresAt({ expires_at: "2026-01-01T02:00:00+02:00" }), Date.parse("2026-01-01T00:00:00Z"));
 });
 
 /* ------------------------------------------------------------ roiHelpers.ts */

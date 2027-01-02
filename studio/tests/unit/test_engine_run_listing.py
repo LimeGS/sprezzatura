@@ -301,7 +301,8 @@ def test_list_engine_runs_bounds_orphaned_audit_event_scan(client, headers, proj
                     action="engine.submit",
                     object_type="engine_run",
                     object_id=f"{idx:032x}",
-                    details={},
+                    detail={},
+                    correlation_id=f"orphan-{idx}",
                     created_at=base + timedelta(minutes=idx),
                 )
             )

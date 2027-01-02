@@ -828,16 +828,17 @@ test("EngineScreen renders form view (capabilities, inline options, CUDA sample)
         queryFn: () => Promise.reject(new Error("run err")),
       })
       .catch(() => {});
-    assert.ok(
-      renderWithQuery(
-        <ProjectProvider>
-          <EngineScreen />
-        </ProjectProvider>,
-        errRunQc,
-      ).includes("run err"),
+    const errRunHtml = renderWithQuery(
+      <ProjectProvider>
+        <EngineScreen />
+      </ProjectProvider>,
+      errRunQc,
     );
+    assert.ok(errRunHtml.includes("run err"));
+    assert.equal(errRunHtml.match(/role="alert"/g)?.length, 1);
+    assert.equal(errRunHtml.match(/>Retry</g)?.length, 1);
 
-    // Run detail view: RUNNING with plugins, result, manifest_sha256 (resume/verify/chunk/stop)
+    // Run detail view: RUNNING shows Request stop and hides Resume, Verify, and continuation options
     env.setUrl("http://localhost:5173/engine?run=run-42");
     qc.setQueryData<EngineRun>(["engine", "proj-1", "run-42"], {
       run_id: "run-42",
@@ -868,10 +869,61 @@ test("EngineScreen renders form view (capabilities, inline options, CUDA sample)
     assert.ok(runningHtml.includes("cuDSS plugin SHA-256 · cudss-sha"));
     assert.ok(runningHtml.includes("Verified result JSON"));
     assert.ok(runningHtml.includes("Request stop"));
-    assert.ok(runningHtml.includes("Continue or verify run"));
-    assert.ok(runningHtml.includes("Verification chunk"));
-    assert.ok(runningHtml.includes("Resume"));
-    assert.ok(runningHtml.includes("Verify"));
+    assert.ok(!runningHtml.includes("Continue or verify run"));
+    assert.ok(!runningHtml.includes("Resume and verify options"));
+    assert.ok(!runningHtml.includes(">Resume<"));
+    assert.ok(!runningHtml.includes(">Verify<"));
+
+    // PAUSED resumable run renders exactly one Resume, one Verify, and one collapsible options disclosure
+    qc.setQueryData<EngineRun>(["engine", "proj-1", "run-42"], {
+      run_id: "run-42",
+      attempt_id: "att-1",
+      operation: "run",
+      command: "sprezzatura run",
+      status: "PAUSED",
+      manifest_sha256: "man-sha",
+      products: { "mesh.obj": "sha-1" },
+      binary_sha256: "bin-sha",
+    });
+    const pausedHtml = renderWithQuery(
+      <ProjectProvider>
+        <EngineScreen />
+      </ProjectProvider>,
+      qc,
+    );
+    assert.ok(!pausedHtml.includes("Request stop"));
+    assert.ok(!pausedHtml.includes("Continue or verify run"));
+    assert.equal(pausedHtml.match(/>Resume</g)?.length, 1);
+    assert.equal(pausedHtml.match(/>Verify</g)?.length, 1);
+    assert.equal(pausedHtml.match(/Resume and verify options/g)?.length, 1);
+    assert.ok(pausedHtml.includes("Stop after stage"));
+    assert.ok(pausedHtml.includes("Absolute iteration or sweep budget (optional)"));
+    assert.ok(pausedHtml.includes("Latest sweep fields to keep (blank keeps all)"));
+    assert.ok(pausedHtml.includes("Verification chunk (optional)"));
+
+    // Viewer role hides all lifecycle buttons and continuation option inputs on /engine?run=<id>
+    const viewerQc = makeQueryClient();
+    viewerQc.setQueryData(["projects", "dev"], { projects: [{ ...PROJECT, role: "viewer" }] });
+    viewerQc.setQueryData(["engine-runtime"], { operations: OPERATIONS, native_operations: OPERATIONS });
+    viewerQc.setQueryData<EngineRun>(["engine", "proj-1", "run-42"], {
+      run_id: "run-42",
+      attempt_id: "att-1",
+      operation: "run",
+      command: "sprezzatura run",
+      status: "PAUSED",
+      manifest_sha256: "man-sha",
+      binary_sha256: "bin-sha",
+    });
+    const viewerPausedHtml = renderWithQuery(
+      <ProjectProvider>
+        <EngineScreen />
+      </ProjectProvider>,
+      viewerQc,
+    );
+    assert.ok(!viewerPausedHtml.includes(">Resume<"));
+    assert.ok(!viewerPausedHtml.includes(">Verify<"));
+    assert.ok(!viewerPausedHtml.includes("Request stop"));
+    assert.ok(!viewerPausedHtml.includes("Resume and verify options"));
 
     // FAILED run with diagnostic
     qc.setQueryData<EngineRun>(["engine", "proj-1", "run-42"], {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, apiBlob, ApiError } from "../api/client";
 import { listResources } from "../api/resources";
@@ -35,7 +35,9 @@ interface ArrayInfo {
 export function ExplorerScreen() {
   const { project } = useProject();
   const location = useLocation();
-  const requested = new URLSearchParams(location.split("?")[1] ?? "").get("artifact");
+  const params = new URLSearchParams(location.split("?")[1] ?? "");
+  const requested = params.get("artifact");
+  const requestedResource = params.get("resource");
 
   const artifacts = useQuery({
     queryKey: ["artifacts", project.id],
@@ -51,7 +53,10 @@ export function ExplorerScreen() {
   });
 
   const [source, setSource] = useState<string>(() => (requested ? `artifact:${requested}` : ""));
-  const [resourceId, setResourceId] = useState("");
+  const [resourceId, setResourceId] = useState<string>(() =>
+    !requested && requestedResource ? requestedResource : "",
+  );
+  const appliedResourceParamRef = useRef<string | null>(null);
   const [plane, setPlane] = useState<Plane>("xy");
   const [level, setLevel] = useState("0");
   const [index, setIndex] = useState(0);
@@ -83,6 +88,35 @@ export function ExplorerScreen() {
       }),
     enabled: Boolean(resourceId),
   });
+
+  useEffect(() => {
+    if (requested) {
+      appliedResourceParamRef.current = null;
+      return;
+    }
+    if (!requestedResource) {
+      appliedResourceParamRef.current = null;
+      return;
+    }
+    if (appliedResourceParamRef.current === `${project.id}:${requestedResource}`) return;
+    if (resourceId !== requestedResource) {
+      setResourceId(requestedResource);
+      setSource("");
+      setVmin("");
+      setVmax("");
+      resetIndex();
+      return;
+    }
+    const latestRevisionId =
+      revisionResource.data?.id === requestedResource
+        ? (revisionResource.data.latest_revision?.id ?? revisionResource.data.revisions?.at(-1)?.id)
+        : resources.data?.resources.find((item) => item.id === requestedResource)?.latest_revision_id;
+    if (latestRevisionId) {
+      appliedResourceParamRef.current = `${project.id}:${requestedResource}`;
+      setSource(`revision:${latestRevisionId}`);
+      resetIndex();
+    }
+  }, [project.id, requested, requestedResource, resourceId, revisionResource.data, resources.data]);
 
   const [kind, id] = source.split(":") as [string, string];
   const isArtifact = kind === "artifact" && Boolean(id);

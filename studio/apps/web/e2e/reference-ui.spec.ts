@@ -87,7 +87,7 @@ test("assets: category tabs and collapsed import panels", async ({ page }) => {
   await installReferenceApi(page, "assets");
   await page.goto("/resources");
   await expect(page.getByRole("columnheader", { name: "Revision", exact: true })).toBeVisible();
-  await expect(page.getByRole("table", { name: "Assets" }).getByRole("row")).toHaveCount(2);
+  await expect(page.getByRole("table", { name: "Assets" }).getByRole("row")).toHaveCount(7);
   await expect(page.getByRole("button", { name: "Import assets", exact: true })).toHaveAttribute(
     "aria-expanded",
     "false",
@@ -96,7 +96,7 @@ test("assets: category tabs and collapsed import panels", async ({ page }) => {
     "aria-expanded",
     "false",
   );
-  await page.getByRole("tab", { name: "Lasagna", exact: true }).click();
+  await page.getByRole("tab", { name: /^Lasagna\s+1$/ }).click();
   await expect(page.getByRole("table", { name: "Assets" }).getByRole("row")).toHaveCount(2);
   await expect(page.getByRole("button", { name: "Lasagna · PHerc0483B", exact: true })).toBeVisible();
 });

@@ -1141,7 +1141,7 @@ export function StudioViewToggle({
       type="single"
       value={view}
       aria-label="Studio view"
-      className={`rounded-md border border-border p-0.5 ${className}`}
+      className={`rounded-md border border-input p-0.5 ${className}`}
       onValueChange={(mode) => {
         if (mode !== "simple" && mode !== "expert") return;
         setStudioView(mode);
@@ -1340,7 +1340,7 @@ export function Shell({ children }: { children: ReactNode }) {
             <ChevronRight className="hidden size-3 text-muted-foreground sm:block" aria-hidden="true" />
             {projectState ? (
               <>
-                <div className="inline-flex items-center overflow-hidden rounded-md border border-border bg-card">
+                <div className="inline-flex items-center overflow-hidden rounded-md border border-input bg-card">
                   <div className="relative flex items-center">
                     <select
                       aria-label="Active project"
@@ -1359,7 +1359,7 @@ export function Shell({ children }: { children: ReactNode }) {
                       aria-hidden="true"
                     />
                   </div>
-                  <span className="h-3.5 w-px bg-border" aria-hidden="true" />
+                  <span className="h-3.5 w-px bg-input" aria-hidden="true" />
                   <Sheet open={newProjectOpen} onOpenChange={setNewProjectOpen}>
                     <SheetTrigger asChild>
                       <button

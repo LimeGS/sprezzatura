@@ -788,7 +788,7 @@ export function RoiPicker({
               if (mode === "3d" || mode === "xy" || mode === "xz" || mode === "yz") setView(mode);
             }}
             aria-label="Preview view"
-            className="rounded-md border border-border p-0.5"
+            className="rounded-md border border-input p-0.5"
           >
             {(["3d", "xy", "xz", "yz"] as const).map((mode) => (
               <ToggleGroupItem

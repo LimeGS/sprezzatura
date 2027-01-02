@@ -334,7 +334,12 @@ void job(const std::string& workflow_name, const std::string& name, const Json& 
             has_cache(list, "CCACHE_DIR", "ccache-pilot");
             includes(commands, {"-DCMAKE_CXX_COMPILER_LAUNCHER=ccache", "bash tools/ci/run_coverage.sh",
                                 "--min-line-coverage 10",
-                                "make bench-workflow-check BUILD=\"$RUNNER_TEMP/cpu\""});
+                                "make bench-workflow-check BUILD=\"$RUNNER_TEMP/cpu\"",
+                                "-f deploy/Dockerfile", "--build-context engine_src=..",
+                                "--target worker", "--target control", "--target preview",
+                                "--network none", "10001", "sprezzatura doctor",
+                                "STUDIO_ENGINE_SHA256", "studio_api.main", "studio_scheduler.main",
+                                "studio_preview.main"});
             excludes(commands, {"WF_SANITIZE"});
         } else if (name == "native-sanitizers") {
             has_cache(list, "CCACHE_DIR", "ccache-native-sanitizers");

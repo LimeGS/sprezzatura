@@ -44,7 +44,7 @@ const plan: Plan = {
 };
 
 for (const workflow of [
-  { name: "Simple", path: "/simple", heading: "WF Builder", preflight: "Run preflight" },
+  { name: "Simple", path: "/simple", heading: "Workflow builder", preflight: "Run preflight" },
   {
     name: "Expert",
     path: "/plan?recipe=ct.demo.classical",

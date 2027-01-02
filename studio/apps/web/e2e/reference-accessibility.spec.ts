@@ -6,9 +6,9 @@ test("shell: desktop header, workspace navigation and persistent mode", async ({
   await installReferenceApi(page, "full");
   await page.goto("/simple");
   await expect(page.getByRole("banner")).toContainText("Studio");
-  await expect(page.getByRole("banner")).toContainText("WF Builder");
+  await expect(page.getByRole("banner")).toContainText("Workflow builder");
   await expect(page.getByRole("navigation", { name: "Workspace" }).getByRole("link")).toHaveText([
-    "WF Builder",
+    "Workflow builder",
     "Runs",
     "Mesh extractor",
     "Mesh flattener",
@@ -82,7 +82,77 @@ test("assets: viewer can inspect but cannot import, rename, archive or verify", 
 });
 
 test("expert: shared controls remain semantic and pages fit desktop and tablet", async ({ page }) => {
+  await installReferenceApi(page, "full");
   await page.addInitScript(() => localStorage.setItem("studio.view", "expert"));
+  await page.route("**/v1/**", async (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname.endsWith("/recipes"))
+      return route.fulfill({
+        json: {
+          recipes: [
+            {
+              id: "ct.demo.classical",
+              operation_id: "ct.demo",
+              title: "Offline demo",
+              category: "demo",
+              runtime_requirements: {},
+              defaults: {},
+              notes: [],
+              run_references: {},
+              parameters: { type: "object", properties: {}, required: [] },
+            },
+          ],
+        },
+      });
+    if (pathname.endsWith("/operations"))
+      return route.fulfill({
+        json: {
+          operations: [
+            {
+              operation_id: "ct.demo",
+              cli_path: ["ct", "demo"],
+              classification: "user",
+              description: "Offline demo",
+              parameters: {},
+            },
+          ],
+          native_operations: [],
+          contract_digest: "0000000000000000",
+        },
+      });
+    if (pathname.endsWith("/experiments")) return route.fulfill({ json: { experiments: [] } });
+    if (pathname.endsWith("/members")) return route.fulfill({ json: { members: [] } });
+    if (pathname.endsWith("/audit")) return route.fulfill({ json: { events: [], next_cursor: null } });
+    if (pathname.endsWith("/presets")) return route.fulfill({ json: { presets: [] } });
+    if (pathname.endsWith("/models")) return route.fulfill({ json: { models: [] } });
+    if (pathname.endsWith("/engine/runs")) return route.fulfill({ json: { runs: [], next_cursor: null } });
+    if (pathname.endsWith("/admin/runtimes")) return route.fulfill({ json: { runtimes: [] } });
+    if (pathname.endsWith("/admin/workers")) return route.fulfill({ json: { workers: [] } });
+    if (pathname.endsWith("/admin/model-tools")) return route.fulfill({ json: { model_tools: [] } });
+    if (pathname.endsWith("/bookmarks")) return route.fulfill({ json: { bookmarks: [] } });
+    if (pathname.endsWith("/storage/roots"))
+      return route.fulfill({
+        json: {
+          roots: [],
+          usage: { total_bytes: 0, pinned_bytes: 0, reserved_bytes: 0, reclaimable_bytes: 0, free_bytes: 1_000_000 },
+        },
+      });
+    if (pathname.endsWith("/storage/pins")) return route.fulfill({ json: { pins: [] } });
+    if (pathname.endsWith("/storage/reservations")) return route.fulfill({ json: { reservations: [] } });
+    if (pathname.endsWith("/archives")) return route.fulfill({ json: { archives: [] } });
+    if (pathname.endsWith("/restores")) return route.fulfill({ json: { restores: [] } });
+    if (pathname.endsWith("/capabilities"))
+      return route.fulfill({
+        json: {
+          contract_digest: "0000000000000000",
+          cli: { commit: null, dirty: false },
+          core: { pinned_revision: null, matches_pinned_revision: true },
+          accelerators: { cpu: { available: true }, cuda: { available: false }, mps: { available: false } },
+          engine: { cudss_authorized: false, surface_cuda_authorized: false, surface_cuda_probe_matches: false },
+        },
+      });
+    return route.fallback();
+  });
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   for (const width of [1586, 1024]) {
@@ -195,15 +265,15 @@ test("semantics: Field bindings, multi-control fieldsets, and TableHead scope='c
   // Switch to Import assets -> Upload a file
   const importTab = page.getByRole("button", { name: "Import assets", exact: true });
   if ((await importTab.count()) > 0) await importTab.click();
-  await page.getByLabel("Mode", { exact: true }).selectOption("upload");
+  await page.getByLabel("Source", { exact: true }).selectOption("upload");
   const fileInput = page.getByLabel("File", { exact: true });
   await expect(fileInput).toHaveAttribute("type", "file");
   const fileDescribedBy = await fileInput.getAttribute("aria-describedby");
   expect(fileDescribedBy).toBeTruthy();
-  await expect(page.locator(`[id="${fileDescribedBy}"]`)).toContainText("chunked at 8 MiB");
+  await expect(page.locator(`[id="${fileDescribedBy}"]`)).toContainText("resumable parts");
 
   // Switch to Remote URL mode -> verify fieldset, legend, Source URL binding, and no nested <label>
-  await page.getByLabel("Mode", { exact: true }).selectOption("remote");
+  await page.getByLabel("Source", { exact: true }).selectOption("remote");
   const remoteGroup = page.getByRole("group", { name: "Remote source" });
   await expect(remoteGroup).toBeVisible();
   const sourceUrl = remoteGroup.getByLabel("Source URL", { exact: true });
@@ -296,12 +366,9 @@ test("shell a11y: skip link, dynamic titles, sidebar disclosure ARIA, focus tran
   await expect(page.locator("aside#studio-sidebar")).toBeVisible();
 
   // Navigating to a different pathname updates document.title and moves focus to <main>
-  await page
-    .getByRole("navigation", { name: "Workspace" })
-    .getByRole("link", { name: "Resources", exact: true })
-    .click();
+  await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Assets", exact: true }).click();
   await expect(page).toHaveURL(/\/resources$/);
-  await expect(page).toHaveTitle("Resources - Winding Field Studio");
+  await expect(page).toHaveTitle("Assets - Winding Field Studio");
   await expect(page.locator("main#main-content")).toBeFocused();
 
   // Browser Back moves focus to <main> and restores document.title

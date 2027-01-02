@@ -254,7 +254,7 @@ test.describe("Focus visibility and sticky header scroll offsets", () => {
     await installStudioApis(page, "expert");
 
     for (const { path, tableLabel, rowControlSelector } of [
-      { path: "/resources", tableLabel: "Resources", rowControlSelector: "tbody button" },
+      { path: "/resources", tableLabel: "Assets", rowControlSelector: "tbody button" },
       { path: "/admin?tab=audit", tableLabel: "Audit events", rowControlSelector: "tbody button" },
     ]) {
       await page.goto(path);

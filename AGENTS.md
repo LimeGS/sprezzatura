@@ -39,7 +39,7 @@ Report missing review or evidence as pending. Recheck fixes before handoff.
 Use Python 3.12 at the root. Follow the [build and isolation instructions](README.md).
 
 - Run `make install-hooks` to install local `.pre-commit-config.yaml` Git hooks.
-- Run `make check-local` for local Python Ruff, Studio lint, env docs, Studio web, and portal parity.
+- Run `make check-local` for local Python Ruff, Studio lint, env docs, conditional `client-check` (when `studio/.venv` exists), Studio web typecheck/unit tests/build, portal checks, and CI workflow validation.
 - Run `make check-fast` for specifications, source integrity and unit checks.
 - Run `make verify-pilot` for native tests and the rational oracle.
 - Run `ruff check tools tests benchmarks python/sprezzatura deploy/native studio/tools studio/tests/standalone` and `ruff format --check tools tests benchmarks python/sprezzatura deploy/native studio/tools studio/tests/standalone` (plus `cd studio && ruff check . && ruff format --check .`) with `ruff==0.17.6` for Python lint and formatting checks.

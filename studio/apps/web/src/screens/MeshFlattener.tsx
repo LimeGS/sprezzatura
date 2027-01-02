@@ -33,10 +33,14 @@ export function MeshFlattenerScreen() {
   const { project, role } = useProject();
   const canOperate = role === "operator" || role === "admin";
   const linkedRun = useSearchParam("run");
-  const [sourceKind, setSourceKind] = useState<"engine" | "asset">("engine");
+  const linkedResource = useSearchParam("resource");
+  const [sourceKind, setSourceKind] = useState<"engine" | "asset">(() =>
+    linkedResource && !linkedRun ? "asset" : "engine",
+  );
   const [runId, setRunId] = useState(linkedRun ?? "");
   const [product, setProduct] = useState("");
   const [meshRevisionId, setMeshRevisionId] = useState("");
+  const appliedResourceParamRef = useRef<string | null>(null);
   const [ctRevisionId, setCtRevisionId] = useState("");
   const [flattening, setFlattening] = useState<NativeFlatteningMode>("slim");
   const [pitchUm, setPitchUm] = useState("19.2");
@@ -48,6 +52,7 @@ export function MeshFlattenerScreen() {
   useEffect(() => {
     if (prevProjectId.current === project.id) return;
     prevProjectId.current = project.id;
+    appliedResourceParamRef.current = null;
     resetRetryKey();
     setSourceKind("engine");
     setRunId("");
@@ -95,6 +100,19 @@ export function MeshFlattenerScreen() {
   });
   const meshAssets = filterAvailableResources(resources.data?.resources, "mesh");
   const ctAssets = filterAvailableResources(resources.data?.resources, "ct");
+
+  useEffect(() => {
+    if (!linkedResource || linkedRun || prevProjectId.current !== project.id) return;
+    const key = `${project.id}:${linkedResource}`;
+    if (appliedResourceParamRef.current === key) return;
+    setSourceKind("asset");
+    const match = meshAssets.find((item) => item.id === linkedResource || item.latest_revision_id === linkedResource);
+    if (match?.latest_revision_id) {
+      appliedResourceParamRef.current = key;
+      setMeshRevisionId(match.latest_revision_id);
+      setError(null);
+    }
+  }, [linkedResource, linkedRun, project.id, meshAssets]);
 
   const { query: capabilities, cudssOk, surfCudaOk } = useEngineCapabilities();
 

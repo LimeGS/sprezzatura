@@ -44,7 +44,9 @@ interface ArrayInfo {
 export function ExplorerScreen() {
   const { project } = useProject();
   const location = useLocation();
-  const requested = new URLSearchParams(location.split("?")[1] ?? "").get("artifact");
+  const params = new URLSearchParams(location.split("?")[1] ?? "");
+  const requested = params.get("artifact");
+  const requestedResource = params.get("resource");
 
   const artifacts = useQuery({
     queryKey: ["artifacts", project.id],
@@ -61,6 +63,8 @@ export function ExplorerScreen() {
 
   const [source, setSource] = useState<string>(() => (requested ? `artifact:${requested}` : ""));
   const [resourceId, setResourceId] = useState("");
+  const appliedResourceParamRef = useRef<string | null>(null);
+  const [missingLinkedResource, setMissingLinkedResource] = useState<string | null>(null);
   const [plane, setPlane] = useState<Plane>("xy");
   const [level, setLevel] = useState("0");
   const [index, setIndex] = useState(0);
@@ -105,6 +109,74 @@ export function ExplorerScreen() {
       resetIndex();
     }
   }, [resourceId, revisionResource.data]);
+
+  useEffect(() => {
+    if (requested || !requestedResource) {
+      appliedResourceParamRef.current = null;
+      setMissingLinkedResource(null);
+      return;
+    }
+    const requestKey = `${project.id}:${requestedResource}`;
+    if (appliedResourceParamRef.current === requestKey) return;
+    if (resources.error) {
+      appliedResourceParamRef.current = requestKey;
+      setResourceId("");
+      setSource("");
+      setMissingLinkedResource(`Linked asset ${requestedResource} could not be loaded.`);
+      return;
+    }
+    if (!resources.data) return;
+    const matched = resources.data.resources.find((item) => item.id === requestedResource);
+    if (!matched) {
+      appliedResourceParamRef.current = requestKey;
+      setResourceId("");
+      setSource("");
+      setMissingLinkedResource(`Linked asset ${requestedResource} was not found in this project.`);
+      return;
+    }
+    const latestId = latestRevisionIdForResource(matched);
+    if (latestId) {
+      appliedResourceParamRef.current = requestKey;
+      setMissingLinkedResource(null);
+      setResourceId(requestedResource);
+      setSource(`revision:${latestId}`);
+      resetIndex();
+      return;
+    }
+    if (resourceId !== requestedResource) {
+      setResourceId(requestedResource);
+      setSource("");
+      setVmin("");
+      setVmax("");
+      resetIndex();
+      return;
+    }
+    if (revisionResource.error) {
+      appliedResourceParamRef.current = requestKey;
+      setMissingLinkedResource(`Linked asset ${requestedResource} could not be loaded.`);
+      return;
+    }
+    if (revisionResource.data?.id === requestedResource) {
+      appliedResourceParamRef.current = requestKey;
+      const fallbackId = latestRevisionIdForResource(revisionResource.data, revisionResource.data.revisions);
+      if (fallbackId) {
+        setMissingLinkedResource(null);
+        setSource(`revision:${fallbackId}`);
+        resetIndex();
+      } else {
+        setMissingLinkedResource(`Linked asset ${requestedResource} has no revisions available.`);
+      }
+    }
+  }, [
+    project.id,
+    requested,
+    requestedResource,
+    resourceId,
+    revisionResource.data,
+    revisionResource.error,
+    resources.data,
+    resources.error,
+  ]);
 
   const [kind, id] = source.split(":") as [string, string];
   const isArtifact = kind === "artifact" && Boolean(id);
@@ -283,6 +355,7 @@ export function ExplorerScreen() {
                   onChange={(event) => {
                     const value = event.target.value;
                     pendingAutoSelectResourceRef.current = null;
+                    setMissingLinkedResource(null);
                     setSource(value ? `artifact:${value}` : "");
                     setResourceId("");
                     setVmin("");
@@ -310,6 +383,7 @@ export function ExplorerScreen() {
                     const selected = resourceOptions.find((item) => item.id === nextResourceId);
                     const latestId = latestRevisionIdForResource(selected);
                     pendingAutoSelectResourceRef.current = nextResourceId && !latestId ? nextResourceId : null;
+                    setMissingLinkedResource(null);
                     setResourceId(nextResourceId);
                     setSource(latestId ? `revision:${latestId}` : "");
                     setVmin("");
@@ -328,6 +402,7 @@ export function ExplorerScreen() {
               {resources.error ? (
                 <ErrorNotice error={resources.error} onRetry={() => void resources.refetch()} />
               ) : null}
+              {missingLinkedResource ? <InlineNotice tone="warning">{missingLinkedResource}</InlineNotice> : null}
 
               {resourceId ? (
                 <>
@@ -336,6 +411,7 @@ export function ExplorerScreen() {
                       value={isRevision ? id : ""}
                       onChange={(event) => {
                         pendingAutoSelectResourceRef.current = null;
+                        setMissingLinkedResource(null);
                         setSource(event.target.value ? `revision:${event.target.value}` : "");
                         resetIndex();
                       }}

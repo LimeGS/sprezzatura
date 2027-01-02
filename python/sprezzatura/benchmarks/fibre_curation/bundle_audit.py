@@ -2,23 +2,19 @@
 
 from __future__ import annotations
 
-import argparse
-import json
-from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import audit
 import controls
-import dataset
+import harness
 import identity_audit
 import multiscale
 import numpy as np
 import scale_audit as ms
 import segment_audit as previous
-import tifffile
 import wsm
 from bundles import STATIONS, Bank, Evidence, Samples, follow
-from detector import KEEP, REVIEW, UNKNOWN
+from detector import KEEP, UNKNOWN
 
 
 def paths(
@@ -140,9 +136,7 @@ def evaluate(
         "cube": prior.stem,
         "in_box_um": float(weights.sum()),
         "previous_keep_um": length(before == KEEP),
-        "keep_um": length(status == KEEP),
-        "review_um": length(status == REVIEW),
-        "unknown_um": length(status == UNKNOWN),
+        **harness.length_partition(weights, status),
         "assessed_um": length(ev.assessed()),
         "withdrawn_um": length(removed),
         "strict_um": length(ev.strict_conflict > 0),
@@ -151,13 +145,7 @@ def evaluate(
         "local_assessed_um": length(ev.local_assessed > 0),
         "local_withdrawn_um": length(ev.local_conflict > 0),
     }
-    if not np.isclose(
-        sum(metrics[k + "_um"] for k in ("keep", "unknown", "review")),
-        weights.sum(),
-        rtol=1e-10,
-    ):
-        raise ValueError("invalid length partition")
-    np.savez_compressed(
+    harness.write_archive(
         out / prior.name,
         local_zyx=points,
         offsets=offsets,
@@ -165,11 +153,11 @@ def evaluate(
         step_um=steps,
         previous=before,
         status=status,
+        source=source,
         removed=removed,
         assessed=ev.assessed(),
         strict=ev.strict_conflict > 0,
         **vars(ev),
-        **source,
     )
     print(
         prior.stem, "withdrawn mm", round(metrics["withdrawn_um"] / 1000, 3), flush=True
@@ -178,32 +166,20 @@ def evaluate(
 
 
 def comparison(pairs: list[dict], kind: str) -> dict:
-    result = {}
-    for label in ("matched", "all_same_tile"):
-        group = [
-            p
-            for p in pairs
-            if p["original"]["tile"] == p[kind]["tile"]
-            and (label == "all_same_tile" or ms.matched(p, kind))
-        ]
-        record = {"n": len(group)}
-        for k in ("original", kind):
-            sample = [p[k] for p in group]
-            record[k] = {
-                "previous": sum(r["seg_keep"] for r in sample),
-                "keep": sum(r["bundle_keep"] for r in sample),
-                "withdrawn": sum(r["seg_keep"] - r["bundle_keep"] for r in sample),
-                "assessed": sum(r["bundle_assessed"] for r in sample),
-                "two_trees": sum(r["bundle_neighbours"] >= 2 for r in sample),
-                "strict_withdrawn": sum(
-                    r["seg_keep"] - r["strict_keep"] for r in sample
-                ),
-                "wide_withdrawn": sum(r["bundle_wide_conflict"] for r in sample),
-                "local_assessed": sum(r["bundle_local_assessed"] for r in sample),
-                "local_withdrawn": sum(r["bundle_local_conflict"] for r in sample),
-            }
-        result[label] = record
-    return result
+    def summarize(sample: list[dict]) -> dict:
+        return {
+            "previous": sum(r["seg_keep"] for r in sample),
+            "keep": sum(r["bundle_keep"] for r in sample),
+            "withdrawn": sum(r["seg_keep"] - r["bundle_keep"] for r in sample),
+            "assessed": sum(r["bundle_assessed"] for r in sample),
+            "two_trees": sum(r["bundle_neighbours"] >= 2 for r in sample),
+            "strict_withdrawn": sum(r["seg_keep"] - r["strict_keep"] for r in sample),
+            "wide_withdrawn": sum(r["bundle_wide_conflict"] for r in sample),
+            "local_assessed": sum(r["bundle_local_assessed"] for r in sample),
+            "local_withdrawn": sum(r["bundle_local_conflict"] for r in sample),
+        }
+
+    return harness.compare_cohorts(pairs, kind, summarize)
 
 
 def report(metrics: list[dict], trials: list[dict], out: Path) -> None:
@@ -215,53 +191,30 @@ def report(metrics: list[dict], trials: list[dict], out: Path) -> None:
         and p["gradual"]["identity_keep"]
         and p["gradual"]["seg_keep"]
     ]
-    totals = {k: sum(m[k] for m in metrics) for k in metrics[0] if k != "cube"}
-    result = dict(
-        cubes=len(metrics),
-        wsm=wsm.PIN,
-        physical_false_positive_rate=None,
-        totals=totals,
-        prior_cases=len(prior),
-        **{k: comparison(pairs, k) for k in ("switched", "gradual", "extended")},
-    )
-    audit.write_csv(out / "controls.csv", trials)
-    audit.write_csv(out / "cubes.csv", metrics)
-    audit.write_csv(out / "prior_cases.csv", prior, list(trials[0]))
-    (out / "summary.json").write_text(
-        json.dumps(result, indent=2, allow_nan=False) + "\n"
-    )
+    harness.write_report(metrics, trials, pairs, prior, comparison, out)
 
 
 def cube(job: tuple[Path, Path, str, Path, Path]) -> tuple:
-    ct, nml, digest, fields, out = job
-    reference = out / "segments"
-    baseline = previous.cube((ct, nml, digest, fields, reference, {2.5: reference}))
-    trials = [dict(row) for row in baseline[1][2.5][1]]
-    metrics = evaluate(
-        tifffile.memmap(ct, mode="r"),
-        digest,
-        fields,
-        reference / (ct.stem + ".npz"),
-        trials,
-        out,
+    return harness.chain_cube(
+        job,
+        "segments",
+        previous.cube,
+        evaluate,
+        upstream_args=lambda reference: ({2.5: reference},),
+        get_trials=lambda baseline: baseline[1][2.5][1],
     )
-    return baseline, metrics, trials
 
 
 def main() -> None:
-    cli = argparse.ArgumentParser(description=__doc__)
-    for name in ("data", "fields", "out"):
-        cli.add_argument("--" + name, type=Path, required=True)
-    cli.add_argument("--workers", type=int, default=1, choices=range(1, 5))
-    args = cli.parse_args()
-    args.out.mkdir(exist_ok=False, parents=True)
+    args = harness.parser(__doc__).parse_args()
+    base, metrics, trials = zip(
+        *harness.run_cubes(
+            cube,
+            args,
+            subdirs=[Path("segments/identity/multiscale/reference/recovery/baseline")],
+        )
+    )
     reference = args.out / "segments"
-    (
-        reference / "identity" / "multiscale" / "reference" / "recovery" / "baseline"
-    ).mkdir(parents=True)
-    jobs = [(c, n, h, args.fields, args.out) for c, n, h in dataset.cases(args.data)]
-    with ProcessPoolExecutor(max_workers=args.workers) as pool:
-        base, metrics, trials = zip(*pool.map(cube, jobs))
     previous.reports(list(base), reference, {2.5: reference})
     report(list(metrics), [t for group in trials for t in group], args.out)
 

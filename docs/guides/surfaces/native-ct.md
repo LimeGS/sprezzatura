@@ -12,7 +12,8 @@ Build the sampler in a trusted directory. Run these commands from the
 source root. For the differential test, install the [SDK wheel](../../ref/sdk.md)
 from this checkout and NumPy in a Python 3.12 environment. The test checks
 the import paths and SHA-256 digests of `sampling.py` and `_volume.py`
-against the installed wheel and the checkout. It uses a loopback HTTP server.
+against the installed wheel and the checkout. It uses a loopback HTTP server
+with `WF_TEST_ALLOW_LOOPBACK_HTTP=1`.
 
 ```sh
 cmake -S . -B build/ct -DWF_CT=ON -DWF_WORKFLOW=ON -DCMAKE_BUILD_TYPE=Release
@@ -138,7 +139,14 @@ the SDK sampling module.
 Use `--zarr /path/to/scan --cache /path/to/cache --level 0` in place of
 `--ct ct.npy`. Keep the same grid, CT metadata, frame, scale and outputs.
 Omit `--ct-support` for this mode. The SDK caches encoded chunks from
-public HTTP, HTTPS and S3 sources in a private directory.
+allowlisted HTTPS and S3 sources in a private directory.
+
+Remote Zarr URLs must target `s3://vesuvius-challenge-open-data/`,
+`https://vesuvius-challenge-open-data.s3.amazonaws.com/`, or
+`https://huggingface.co/datasets/<owner>/<repo>/resolve/<rev>/<path>`.
+The SDK rejects plain HTTP except for `http://127.0.0.1:<port>` loopback
+tests when `WF_TEST_ALLOW_LOOPBACK_HTTP=1` is set. URLs cannot contain
+credentials, query strings, fragments, whitespace, or control characters.
 
 Use `--offline`
 to require cached metadata and data. Keep credentials out of URLs and

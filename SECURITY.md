@@ -21,3 +21,10 @@ Sprezzatura is research software. Read the [deployment warning](README.md) befor
 - **Data.** Scan data, labels and model weights never belong in Git. See the [data terms](components/core/DATA.md).
 
 There is no bug bounty and no response-time guarantee.
+
+## Verify a release
+
+Verify downloaded GitHub Release assets before installation or execution.
+Run `sha256sum --check --strict SHA256SUMS` to verify asset digests.
+Run `gh attestation verify <asset> --repo LimeGS/sprezzatura` to verify SLSA build provenance.
+See the [release guide](https://limegs.github.io/sprezzatura/guides/operations/releases/) for full verification steps and failure handling.

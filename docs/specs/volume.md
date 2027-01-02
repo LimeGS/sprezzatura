@@ -16,7 +16,7 @@ Use a trusted private local POSIX filesystem for workspaces. Keep paths, inputs 
 
 **Inputs** Use [numeric NPY, flat NPZ members or Zarr v2](../ref/native-arrays.md). Crop bounds use stored axis order, including channels. The default output dtype is `<f8`.
 
-**Preconditions** Give each `ArrayReader` one consumer and an immutable source. Keep the reader alive while using shape and chunk references.
+**Preconditions** Give each `ArrayReader` an immutable source. Keep the reader alive while using shape and chunk references.
 
 **Postconditions** The caller owns binary64 values and the result shape. Whole arrays and crops allow up to eight axes and the resident value limit.
 
@@ -24,7 +24,7 @@ Use a trusted private local POSIX filesystem for workspaces. Keep paths, inputs 
 
 **Failures** Malformed data, absent requested chunks, invalid crops and inexact integer conversions raise exceptions. A missing chunk never supplies a fill value.
 
-**Effects** The reader caches at most one decoded Zarr chunk between calls. The writer synchronizes the file before linking it into the destination directory.
+**Effects** Concurrent `crop()` and `bytes()` calls share a thread-safe, byte-budgeted LRU cache of decoded Zarr chunks between calls. The default budget sizes to one decoded Z-layer clamped between 64 MiB and min(512 MiB, usable memory / 8). A positive decimal `WF_ZARR_CACHE_MIB` value overrides the budget, while invalid or non-positive values fall back to the adaptive budget. When `RLIMIT_AS` is at most 512 MiB or unreadable, the budget is capped at 8 MiB. The cache retains at least one decoded chunk even when a single chunk exceeds the budget. The writer synchronizes the file before linking it into the destination directory.
 
 **Implementation** `engine/src/workflow/arrays.cpp`, `engine/src/workflow/arrays_zarr.cpp`, `engine/include/wf/arrays.hpp`
 

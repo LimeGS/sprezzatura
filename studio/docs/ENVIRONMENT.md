@@ -2,7 +2,7 @@
 
 # Studio environment variables
 
-This reference lists every active `STUDIO_*` environment variable read by Studio services and packages.
+This reference lists every active `STUDIO_*` environment variable read by Studio services, packages, Compose, host scripts, and the native worker.
 Regenerate this document with `python3 studio/tools/generate_env_reference.py` after configuration changes.
 For native engine and CLI variables (`SPREZZATURA_*`, `WF_*`), see [Runtime environment variables](https://limegs.github.io/sprezzatura/ref/environment/).
 
@@ -100,7 +100,7 @@ The worker also reads shared `STUDIO_ENV`, `STUDIO_DATA_ROOT`, `STUDIO_WORKER_TO
 | `STUDIO_WORKER_CONTAINER_IMAGE` | `str` | unset (required for container jobs) | Pinned CLI image for job containers. `STUDIO_ENV=production` requires an `@sha256:` digest. |
 | `STUDIO_WORKER_CONTAINER_MOUNTS` | `str` | `""` (empty) | Extra same-path bind mounts as `path[:ro\|rw]` entries. |
 | `STUDIO_WORKER_CONTAINER_USER` | `str` | `1000:1000` | `uid:gid` passed to `docker run --user`. |
-| `STUDIO_WORKER_CONTAINER_NETWORK` | `str` | `none` for native jobs, `host` for non-native jobs | Value for `docker run --network`. Native jobs always force `none`, and non-native jobs fall back to `host` when unset. |
+| `STUDIO_WORKER_CONTAINER_NETWORK` | `str` | `none` | Value for `docker run --network`. Both native and non-native jobs default to `none` when unset; only non-native jobs allow an override. |
 | `STUDIO_WORKER_CONTAINER_MEMORY` | `str` | unset (no limit) | Optional Docker `--memory` limit per job container (for example `21g`). |
 | `STUDIO_WORKER_CONTAINER_MEMORY_SWAP` | `str` | unset (no limit) | Optional Docker `--memory-swap` limit per job container (for example `64g`). |
 | `STUDIO_WORKER_CONTAINER_GPUS` | `str` | unset (`--gpus` omitted) | Value for `docker run --gpus` on non-native jobs (for example `all`). Omitted unless explicitly set, and ignored in native mode. |
@@ -125,6 +125,17 @@ Defined in `studio/packages/adapters/studio_adapters/native_mesh.py` and `studio
 | --- | --- | --- | --- |
 | `STUDIO_MESH_ENGINE` | `Path` | `/usr/local/bin/sprezzatura-mesh` | Absolute path to the installed C++ `sprezzatura-mesh` executable. |
 | `STUDIO_CONTRACT_PATH` | `Path` | `studio/deploy/candidate/cli-contract.snapshot.json` | Path to the frozen CLI contract snapshot. |
+
+## Deployment, host scripts, and native worker
+
+Defined in `studio/docker-compose.yml`, `studio/tools/install.sh`, `studio/tools/local_stack.sh`, and `apps/native/worker.cpp`.
+
+| Variable | Type | Default | Description |
+| --- | --- | --- | --- |
+| `STUDIO_HOST_DATA_ROOT` | `Path` | `/srv/winding-field-studio/data` | Host directory bind-mounted into Compose containers as `STUDIO_DATA_ROOT`. |
+| `STUDIO_WEB_PORT` | `int` | `8080` | Loopback host TCP port published for the Compose `web` service. |
+| `STUDIO_ENGINE_BIN` | `Path` | `<repo>/build/studio/sprezzatura` | Absolute path to the native `sprezzatura` engine executable used by host installation and local stack scripts. |
+| `STUDIO_ENGINE_CHECKPOINTS` | `JSON array` | unset | JSON array of lowercase 64-hex SHA-256 strings listing approved inference checkpoints for the native worker. An empty list does not enable inference. |
 
 ## Internal runtime variables
 

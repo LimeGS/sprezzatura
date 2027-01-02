@@ -426,3 +426,87 @@ test('copy buttons announce status via shared live region and expose updated lab
   await expect(announcer).toHaveText('Code copied')
   await expect(copyCode).toHaveAccessibleName('Copied code')
 })
+
+test('inline article links show persistent offset underlines and thicken on hover and keyboard focus', async ({
+  page,
+}) => {
+  const readLinkStyle = (locator) =>
+    locator.evaluate((el) => {
+      const style = getComputedStyle(el)
+      return {
+        line: style.textDecorationLine,
+        thickness: style.textDecorationThickness,
+        offset: style.textUnderlineOffset,
+        outlineWidth: style.outlineWidth,
+        outlineStyle: style.outlineStyle,
+        focusVisible: el.matches(':focus-visible'),
+      }
+    })
+
+  await page.goto('developers/first-workflow/')
+  const inlineLink = page.locator('article p a').first()
+  await expect(inlineLink).toBeVisible()
+
+  for (const theme of ['dark', 'light']) {
+    if (theme === 'light') {
+      await page.getByRole('button', { name: 'Light mode' }).click()
+    }
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+
+    // Move pointer away and blur to measure rest state cleanly.
+    await page.mouse.move(0, 0)
+    await page.evaluate(() => document.activeElement?.blur())
+
+    const rest = await readLinkStyle(inlineLink)
+    expect(rest.line).toBe('underline')
+    expect(rest.thickness).toBe('1px')
+    expect(rest.offset).toBe('3px')
+
+    // Hover increases underline thickness to 2px.
+    await inlineLink.hover()
+    const hovered = await readLinkStyle(inlineLink)
+    expect(hovered.line).toBe('underline')
+    expect(hovered.thickness).toBe('2px')
+    await page.mouse.move(0, 0)
+
+    // Keyboard focus triggers :focus-visible with both 2px underline and 3px outline.
+    await page.keyboard.press('Tab')
+    await inlineLink.focus()
+    const focused = await readLinkStyle(inlineLink)
+    expect(focused.focusVisible).toBe(true)
+    expect(focused.line).toBe('underline')
+    expect(focused.thickness).toBe('2px')
+    expect(focused.outlineStyle).toBe('solid')
+    expect(focused.outlineWidth).toBe('3px')
+    await page.evaluate(() => document.activeElement?.blur())
+
+    // Heading anchors and chrome navigation links remain un-underlined.
+    const headerlink = page.locator('article a.headerlink').first()
+    await expect(headerlink).toHaveCount(1)
+    expect((await readLinkStyle(headerlink)).line).toBe('none')
+    expect((await readLinkStyle(page.locator('header nav a').first())).line).toBe('none')
+    expect((await readLinkStyle(page.locator('.sidebar nav a').first())).line).toBe('none')
+    expect((await readLinkStyle(page.locator('aside nav a').first())).line).toBe('none')
+    expect((await readLinkStyle(page.locator('footer a').first())).line).toBe('none')
+  }
+
+  // Non-prose button and card links inside article (.start-links, .reader-paths) stay un-underlined.
+  await page.goto('./')
+  for (const selector of ['article .start-links a', 'article .reader-paths a']) {
+    const link = page.locator(selector).first()
+    await expect(link).toBeVisible()
+    expect((await readLinkStyle(link)).line).toBe('none')
+  }
+
+  // Explorer .links action buttons (.primary and secondary) inside article stay un-underlined.
+  if (!privateSite) {
+    await page.goto('pipeline/flattening/')
+    await page.getByRole('tab', { name: 'Real CT', exact: true }).click()
+    const primaryLink = page.locator('article .links a.primary').first()
+    const secondaryLink = page.locator('article .links a:not(.primary)').first()
+    await expect(primaryLink).toBeVisible()
+    await expect(secondaryLink).toBeVisible()
+    expect((await readLinkStyle(primaryLink)).line).toBe('none')
+    expect((await readLinkStyle(secondaryLink)).line).toBe('none')
+  }
+})

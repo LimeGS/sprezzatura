@@ -338,6 +338,8 @@ export function PageHeader({
   );
 }
 
+export const INSET_FOCUS_RING = "focus-ring-inset";
+
 export function Disclosure({
   summary,
   children,
@@ -369,9 +371,9 @@ export function Disclosure({
         : "";
   const triggerStyles =
     variant === "card"
-      ? "min-h-12 px-5 py-3 text-sm font-semibold hover:bg-white/[0.03]"
+      ? `min-h-12 rounded-xl px-5 py-3 text-sm font-semibold hover:bg-white/[0.03] data-[state=open]:rounded-b-none ${INSET_FOCUS_RING}`
       : variant === "bordered"
-        ? "min-h-10 px-4 py-2.5 text-sm font-medium text-stone-200 hover:bg-white/[0.03]"
+        ? `min-h-10 rounded-lg px-4 py-2.5 text-sm font-medium text-stone-200 hover:bg-white/[0.03] data-[state=open]:rounded-b-none ${INSET_FOCUS_RING}`
         : "min-h-8 py-1 text-xs text-muted-foreground hover:text-stone-200";
   const contentStyles =
     variant === "card" ? "border-t border-border p-5" : variant === "bordered" ? "border-t border-border p-4" : "pt-2";
@@ -1378,7 +1380,7 @@ export function Shell({ children }: { children: ReactNode }) {
                       aria-label="Active project"
                       value={projectState.project.id}
                       onChange={(event) => projectState.selectProject(event.target.value)}
-                      className="h-7 max-w-44 cursor-pointer appearance-none truncate bg-transparent py-1 pr-7 pl-2.5 text-xs font-medium text-stone-200 transition-colors hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-amber-300"
+                      className={`h-7 max-w-44 cursor-pointer appearance-none truncate rounded-l-md bg-transparent py-1 pr-7 pl-2.5 text-xs font-medium text-stone-200 transition-colors hover:bg-white/5 ${INSET_FOCUS_RING}`}
                     >
                       {projectState.projects.map((item) => (
                         <option key={item.id} value={item.id} className="bg-card text-stone-100">
@@ -1398,7 +1400,7 @@ export function Shell({ children }: { children: ReactNode }) {
                         type="button"
                         aria-label="New project"
                         title="Create new project"
-                        className="inline-flex h-7 items-center gap-1 px-2 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-white/5 hover:text-white focus-visible:outline-2 focus-visible:outline-amber-300"
+                        className={`inline-flex h-7 items-center gap-1 rounded-r-md px-2 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-white/5 hover:text-white ${INSET_FOCUS_RING}`}
                       >
                         <Plus className="size-3" aria-hidden="true" />
                         <span>New</span>

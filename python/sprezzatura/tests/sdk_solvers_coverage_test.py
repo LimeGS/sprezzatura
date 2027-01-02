@@ -837,14 +837,15 @@ class GridAndConsensusTests(unittest.TestCase):
             out3 = make_out(3)
             res = op_np.residual(x_np, center_weights=cw_np, out=out3)
             self.assertIs(res, out3)
-            self.assertEqual(
-                tuple(res), op_ref.residual(x_np, center_weights=cw_np)
-            )
+            self.assertEqual(tuple(res), op_ref.residual(x_np, center_weights=cw_np))
 
         # Restrict with NumPy arrays and array.array
         loc_np = op_np.restrict(np.array([0, 1], dtype=np.uint64), x_np)
         self.assertEqual(loc_np.shape, (3, 2))
-        self.assertEqual(loc_np.apply(np.array([0.0, 1.0])), op_ref.restrict([0, 1], x_np).apply([0.0, 1.0]))
+        self.assertEqual(
+            loc_np.apply(np.array([0.0, 1.0])),
+            op_ref.restrict([0, 1], x_np).apply([0.0, 1.0]),
+        )
 
         # Pure-Python fallback (when NumPy is unavailable)
         with patch.object(consensus, "_numpy", return_value=None):
@@ -895,23 +896,58 @@ class GridAndConsensusTests(unittest.TestCase):
             op.apply(np.array([1 + 0j, 2 + 0j, 3 + 0j, 4 + 0j]))
         with self.assertRaises(TypeError):
             consensus.ConsensusOperator(
-                4, np.array([True, False, True, False]), indices, data, weights, targets, groups, library=SOLVER_LIB
+                4,
+                np.array([True, False, True, False]),
+                indices,
+                data,
+                weights,
+                targets,
+                groups,
+                library=SOLVER_LIB,
             )
         with self.assertRaises(TypeError):
             consensus.ConsensusOperator(
-                4, indptr, np.array([0.0, 1.0, 1.0, 2.0, 2.0, 3.0]), data, weights, targets, groups, library=SOLVER_LIB
+                4,
+                indptr,
+                np.array([0.0, 1.0, 1.0, 2.0, 2.0, 3.0]),
+                data,
+                weights,
+                targets,
+                groups,
+                library=SOLVER_LIB,
             )
         with self.assertRaises(TypeError):
             consensus.ConsensusOperator(
-                4, indptr, indices, data, weights, targets, np.array([True, False, True]), library=SOLVER_LIB
+                4,
+                indptr,
+                indices,
+                data,
+                weights,
+                targets,
+                np.array([True, False, True]),
+                library=SOLVER_LIB,
             )
         with self.assertRaises(TypeError):
             consensus.ConsensusOperator(
-                4, indptr, indices, array("u", "abcdef"), weights, targets, groups, library=SOLVER_LIB
+                4,
+                indptr,
+                indices,
+                array("u", "abcdef"),
+                weights,
+                targets,
+                groups,
+                library=SOLVER_LIB,
             )
         with self.assertRaises(TypeError):
             consensus.ConsensusOperator(
-                4, indptr, array("d", [0.0, 1.0, 1.0, 2.0, 2.0, 3.0]), data, weights, targets, groups, library=SOLVER_LIB
+                4,
+                indptr,
+                array("d", [0.0, 1.0, 1.0, 2.0, 2.0, 3.0]),
+                data,
+                weights,
+                targets,
+                groups,
+                library=SOLVER_LIB,
             )
 
         # Precision-losing integers in float64
@@ -925,34 +961,74 @@ class GridAndConsensusTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 op.apply(bad_int)
         # Exact power-of-two large integer is accepted
-        self.assertEqual(
-            len(op.apply(np.array([0, 1, 2, 1 << 54], dtype=np.int64))), 3
-        )
+        self.assertEqual(len(op.apply(np.array([0, 1, 2, 1 << 54], dtype=np.int64))), 3)
 
         # Out-of-range indices and groups (negative and > sys.maxsize)
         with self.assertRaises(ValueError):
             consensus.ConsensusOperator(
-                4, indptr, np.array([0, -1, 1, 2, 2, 3], dtype=np.int64), data, weights, targets, groups, library=SOLVER_LIB
+                4,
+                indptr,
+                np.array([0, -1, 1, 2, 2, 3], dtype=np.int64),
+                data,
+                weights,
+                targets,
+                groups,
+                library=SOLVER_LIB,
             )
         with self.assertRaises(ValueError):
             consensus.ConsensusOperator(
-                4, indptr, np.array([0, 1, 1, 2, 2, sys.maxsize + 1], dtype=np.uint64), data, weights, targets, groups, library=SOLVER_LIB
+                4,
+                indptr,
+                np.array([0, 1, 1, 2, 2, sys.maxsize + 1], dtype=np.uint64),
+                data,
+                weights,
+                targets,
+                groups,
+                library=SOLVER_LIB,
             )
         with self.assertRaises(ValueError):
             consensus.ConsensusOperator(
-                4, indptr, array("Q", [0, 1, 1, 2, 2, sys.maxsize + 1]), data, weights, targets, groups, library=SOLVER_LIB
+                4,
+                indptr,
+                array("Q", [0, 1, 1, 2, 2, sys.maxsize + 1]),
+                data,
+                weights,
+                targets,
+                groups,
+                library=SOLVER_LIB,
             )
         with self.assertRaises(ValueError):
             consensus.ConsensusOperator(
-                4, indptr, indices, data, weights, targets, np.array([-2, 0, 0], dtype=np.int64), library=SOLVER_LIB
+                4,
+                indptr,
+                indices,
+                data,
+                weights,
+                targets,
+                np.array([-2, 0, 0], dtype=np.int64),
+                library=SOLVER_LIB,
             )
         with self.assertRaises(ValueError):
             consensus.ConsensusOperator(
-                4, indptr, indices, data, weights, targets, np.array([0, 0, sys.maxsize + 1], dtype=np.uint64), library=SOLVER_LIB
+                4,
+                indptr,
+                indices,
+                data,
+                weights,
+                targets,
+                np.array([0, 0, sys.maxsize + 1], dtype=np.uint64),
+                library=SOLVER_LIB,
             )
         with self.assertRaises(ValueError):
             consensus.ConsensusOperator(
-                4, indptr, indices, data, weights, targets, np.array([0, 0], dtype=np.int64), library=SOLVER_LIB
+                4,
+                indptr,
+                indices,
+                data,
+                weights,
+                targets,
+                np.array([0, 0], dtype=np.int64),
+                library=SOLVER_LIB,
             )
 
         # 2D input array rejected

@@ -579,7 +579,17 @@ studio-preview = "studio_preview.main:run"
         (root / rel).write_text(f"# {rel}\n")
     (root / "migrations/env.py").write_text("# migration\n")
 
-    contract_files = ("__init__", "coverage", "digests", "files", "freeze", "snapshot", "preview_identity", "zarr2", "backup")
+    contract_files = (
+        "__init__",
+        "coverage",
+        "digests",
+        "files",
+        "freeze",
+        "snapshot",
+        "preview_identity",
+        "zarr2",
+        "backup",
+    )
     contracts_dir = root / "packages/contracts/studio_contracts"
     contracts_dir.mkdir(parents=True)
     for name in contract_files:

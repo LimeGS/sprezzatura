@@ -213,7 +213,6 @@ def process(session, job, config, *, correlation_id):
         scheme="managed",
         is_managed=True,
         verification_scope="FULL_FILE_SHA256",
-        members=[],
     )
     _finish(session, job, resource, revision, correlation_id)
     return resource

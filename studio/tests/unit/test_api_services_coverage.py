@@ -1171,8 +1171,9 @@ def test_resources_uploads_policies_detection_and_tree_helpers(client, project_i
     assert err.value.code == "PAYLOAD_TOO_LARGE"
 
     dst_tree = tmp_path / "copied_tree"
-    sha, copied, entries = resources_service._copy_tree_safe(size_dir, dst_tree, max_bytes=100)
-    assert copied == 6 and len(entries) == 1
+    sha, copied = resources_service._copy_tree_safe(size_dir, dst_tree, max_bytes=100)
+    assert copied == 6 and (dst_tree / "x.bin").read_bytes() == b"123456"
+    assert sha == resources_service.tree_identity([{"path": "x.bin", "sha256": hashlib.sha256(b"123456").hexdigest()}])
     with pytest.raises(ApiError) as err:
         resources_service._copy_tree_safe(size_dir, dst_tree, max_bytes=100)
     assert err.value.code == "TARGET_EXISTS"

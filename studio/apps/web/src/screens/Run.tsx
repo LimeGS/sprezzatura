@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, apiBlob, downloadBlob, openRunEvents, type StreamEvent } from "../api/client";
 import type { Artifact, Attempt, Logs, Run, RunState, RunMonitoring } from "../api/types";
@@ -94,6 +94,48 @@ const DESTRUCTIVE = new Set(["force_kill", "mark_terminated", "cancel"]);
 // Shown beside the title; the rest of the allowed actions go under "More actions".
 const PRIMARY_ACTIONS = new Set(["stop", "resume", "retry"]);
 
+/**
+ * Merge incoming run events into an already sorted, deduplicated event list.
+ * Fast-paths strictly monotonic bursts in O(k) without rebuilding a Map or sorting.
+ */
+export function mergeEvents(previous: StreamEvent[], incoming: StreamEvent[]): StreamEvent[] {
+  if (!incoming.length) return previous;
+  let strictlyMonotonic = true;
+  let prevId = previous.length > 0 ? previous[previous.length - 1].id : -Infinity;
+  for (let i = 0; i < incoming.length; i += 1) {
+    const id = incoming[i].id;
+    if (typeof id !== "number" || !Number.isFinite(id) || id <= prevId) {
+      strictlyMonotonic = false;
+      break;
+    }
+    prevId = id;
+  }
+  if (strictlyMonotonic) {
+    return previous.length === 0 ? [...incoming] : [...previous, ...incoming];
+  }
+  const map = new Map<number, StreamEvent>();
+  for (let i = 0; i < previous.length; i += 1) map.set(previous[i].id, previous[i]);
+  for (let i = 0; i < incoming.length; i += 1) map.set(incoming[i].id, incoming[i]);
+  return Array.from(map.values()).sort((a, b) => a.id - b.id);
+}
+
+function maxEventId(items: StreamEvent[] | undefined): number {
+  if (!items?.length) return 0;
+  let max = 0;
+  for (let i = 0; i < items.length; i += 1) {
+    const id = items[i].id;
+    if (typeof id === "number" && Number.isFinite(id) && id > max) max = id;
+  }
+  return max;
+}
+
+function EventPayload({ payload }: { payload: Record<string, unknown> }) {
+  const formatted = useMemo(() => pretty(payload), [payload]);
+  return (
+    <pre className="overflow-auto whitespace-pre-wrap break-all font-mono text-xs text-stone-300">{formatted}</pre>
+  );
+}
+
 export function RunScreen({ runId }: { runId: string }) {
   const { project, role } = useProject();
   const confirm = useConfirm();
@@ -110,14 +152,16 @@ export function RunScreen({ runId }: { runId: string }) {
   const [resumeError, setResumeError] = useState<string | null>(null);
   const [following, setFollowing] = useState(true);
   const [searchOutput, setSearchOutput] = useState("");
-  const [streaming, setStreaming] = useState(true);
+  const [streamingOverride, setStreamingOverride] = useState<{ runKey: string; value: boolean } | null>(null);
   const [streamError, setStreamError] = useState<string | null>(null);
   const [terminal, setTerminal] = useState<string | null>(null);
-  const [liveEvents, setLiveEvents] = useState<StreamEvent[]>([]);
   const [actionError, setActionError] = useState<unknown>(null);
   const [activityTab, setActivityTab] = useState("logs");
   const [additionalSweeps, setAdditionalSweeps] = useState("4");
   const logRef = useRef<HTMLPreElement>(null);
+  const runKey = `${project.id}:${runId}`;
+  const lastEventIdRef = useRef<{ runKey: string; id: number }>({ runKey, id: 0 });
+  const prevRunActiveRef = useRef<{ runKey: string; active: boolean }>({ runKey, active: false });
   const monitoring = useQuery<RunMonitoring>({
     queryKey: ["run-monitoring", project.id, runId, attemptId],
     enabled: false,
@@ -146,7 +190,10 @@ export function RunScreen({ runId }: { runId: string }) {
     refetchInterval: (query) => (isTerminalRunState(query.state.data?.state ?? run.data?.state) ? false : 3_000),
   });
   const current = state.data ?? run.data;
+  const hasRunState = current !== undefined;
   const runActive = !isTerminalRunState(current?.state);
+  const activeStreamingOverride = streamingOverride?.runKey === runKey ? streamingOverride.value : null;
+  const streaming = activeStreamingOverride ?? (hasRunState ? runActive : false);
   const events = useQuery({
     queryKey: ["run-events", project.id, runId],
     queryFn: () =>
@@ -155,6 +202,7 @@ export function RunScreen({ runId }: { runId: string }) {
         query: { limit: 500 },
       }),
   });
+  const [liveEvents, setLiveEvents] = useState<StreamEvent[]>(() => mergeEvents([], events.data?.events ?? []));
   const logs = useQuery({
     queryKey: ["run-logs", project.id, runId, stream, attemptId],
     queryFn: () =>
@@ -183,10 +231,21 @@ export function RunScreen({ runId }: { runId: string }) {
     fibreStage.state !== "pending" &&
     (!fieldStage || fieldStage.state === "pending");
   // Shared input-reader messages lack stage identity; do not assign historical reads to fibres.
-  const displayLogs = (logs.data?.data ?? "").replace(
-    /^\[prepare\] Lasagna (grad_mag|nx|ny|cos):/gm,
-    "[Lasagna input] $1:",
+  const rawLogs = logs.data?.data ?? "";
+  const displayLogs = useMemo(
+    () => rawLogs.replace(/^\[prepare\] Lasagna (grad_mag|nx|ny|cos):/gm, "[Lasagna input] $1:"),
+    [rawLogs],
   );
+  const filteredLogs = useMemo(() => {
+    if (!searchOutput) return displayLogs;
+    const needle = searchOutput.toLowerCase();
+    return (
+      displayLogs
+        .split("\n")
+        .filter((line) => line.toLowerCase().includes(needle))
+        .join("\n") || "No matches in the captured tail."
+    );
+  }, [displayLogs, searchOutput]);
   const fieldNumerics = run.data?.latest_attempt?.observation?.progress?.field;
   const noReceipt = current?.state === "EXITED_NO_RECEIPT";
   useEffect(() => {
@@ -200,41 +259,16 @@ export function RunScreen({ runId }: { runId: string }) {
     }
   }, [runId, current?.execution_state, current?.state]);
 
-  const mergeEvents = (incoming: StreamEvent[]) => {
-    if (!incoming.length) return;
-    setLiveEvents((previous) => {
-      const map = new Map(previous.map((event) => [event.id, event]));
-      for (const event of incoming) map.set(event.id, event);
-      return [...map.values()].sort((a, b) => a.id - b.id);
-    });
-  };
-
-  useEffect(() => {
-    if (events.data?.events) mergeEvents(events.data.events);
-  }, [events.data]);
-
-  useEffect(() => {
-    if (!streaming) return;
-    setStreamError(null);
-    const close = openRunEvents(project.id, runId, {
-      onEvent: (event) => mergeEvents([event]),
-      onTerminal: (finalState) => {
-        setTerminal(finalState);
-        void client.invalidateQueries({ queryKey: ["run", project.id, runId] });
-        void client.invalidateQueries({ queryKey: ["run-state", project.id, runId] });
-        void client.invalidateQueries({ queryKey: ["run-logs", project.id, runId] });
-        void client.invalidateQueries({ queryKey: ["run-artifacts", project.id, runId] });
-      },
-      onError: (error) => setStreamError(error.message),
-    });
-    return close;
-  }, [project.id, runId, streaming, client]);
-
-  useEffect(() => {
-    const element = logRef.current;
-    if (!element || !following) return;
-    element.scrollTop = element.scrollHeight;
-  }, [logs.data?.data, stream, following, activityTab]);
+  const applyIncomingEvents = useCallback(
+    (incoming: StreamEvent[]) => {
+      if (!incoming.length) return;
+      const incomingMax = maxEventId(incoming);
+      const prevMax = lastEventIdRef.current.runKey === runKey ? lastEventIdRef.current.id : 0;
+      lastEventIdRef.current = { runKey, id: Math.max(prevMax, incomingMax) };
+      setLiveEvents((previous) => mergeEvents(previous, incoming));
+    },
+    [runKey],
+  );
 
   useEffect(() => {
     setAttemptId("");
@@ -242,8 +276,66 @@ export function RunScreen({ runId }: { runId: string }) {
     setFollowing(true);
     setLiveEvents([]);
     setTerminal(null);
+    setStreamingOverride(null);
+    setStreamError(null);
     setActivityTab("logs");
-  }, [project.id, runId]);
+    lastEventIdRef.current = { runKey, id: 0 };
+    prevRunActiveRef.current = { runKey, active: false };
+  }, [project.id, runId, runKey]);
+
+  useEffect(() => {
+    if (prevRunActiveRef.current.runKey !== runKey) {
+      prevRunActiveRef.current = { runKey, active: hasRunState && runActive };
+      return;
+    }
+    if (!hasRunState) return;
+    if (!prevRunActiveRef.current.active && runActive) {
+      setTerminal(null);
+      setStreamError(null);
+      setStreamingOverride(null);
+    }
+    prevRunActiveRef.current = { runKey, active: runActive };
+  }, [runKey, hasRunState, runActive]);
+
+  useEffect(() => {
+    if (events.data?.events?.length) applyIncomingEvents(events.data.events);
+  }, [events.data, applyIncomingEvents]);
+
+  useEffect(() => {
+    if (!streaming || !hasRunState || events.isPending) return;
+    setStreamError(null);
+    const initialMax = maxEventId(events.data?.events);
+    const currentCursor = lastEventIdRef.current.runKey === runKey ? lastEventIdRef.current.id : 0;
+    const after = Math.max(currentCursor, initialMax);
+    lastEventIdRef.current = { runKey, id: after };
+    const close = openRunEvents(
+      project.id,
+      runId,
+      {
+        onEvents: applyIncomingEvents,
+        onTerminal: (finalState) => {
+          setTerminal(finalState);
+          setStreamingOverride({ runKey, value: false });
+          void client.invalidateQueries({ queryKey: ["run", project.id, runId] });
+          void client.invalidateQueries({ queryKey: ["run-state", project.id, runId] });
+          void client.invalidateQueries({ queryKey: ["run-logs", project.id, runId] });
+          void client.invalidateQueries({ queryKey: ["run-artifacts", project.id, runId] });
+        },
+        onError: (error) => {
+          setStreamError(error.message);
+          setStreamingOverride({ runKey, value: false });
+        },
+      },
+      { after },
+    );
+    return close;
+  }, [project.id, runId, runKey, streaming, hasRunState, events.isPending, client, applyIncomingEvents]);
+
+  useEffect(() => {
+    const element = logRef.current;
+    if (!element || !following) return;
+    element.scrollTop = element.scrollHeight;
+  }, [logs.data?.data, stream, following, activityTab]);
 
   const act = useMutation({
     mutationFn: (request: string | { action: string; payload: Record<string, unknown> }) =>
@@ -257,6 +349,9 @@ export function RunScreen({ runId }: { runId: string }) {
       }),
     onSuccess: () => {
       setActionError(null);
+      setTerminal(null);
+      setStreamError(null);
+      setStreamingOverride(null);
       void client.invalidateQueries({ queryKey: ["run", project.id, runId] });
       void client.invalidateQueries({ queryKey: ["run-state", project.id, runId] });
       void client.invalidateQueries({ queryKey: ["run-events", project.id, runId] });
@@ -271,8 +366,7 @@ export function RunScreen({ runId }: { runId: string }) {
 
   const detail = run.data;
   const canOperate = role === "operator" || role === "admin";
-  const allEvents = [...(events.data?.events ?? []), ...liveEvents].sort((a, b) => a.id - b.id);
-  const uniqueEvents = allEvents.filter((event, index, array) => index === 0 || array[index - 1].id !== event.id);
+  const uniqueEvents = liveEvents;
   const latestAttempt =
     detail.latest_attempt ??
     detail.attempts.reduce<Attempt | null>(
@@ -548,7 +642,7 @@ export function RunScreen({ runId }: { runId: string }) {
                 value: "logs",
                 label: "Logs",
                 contentClassName: "flex-1 data-[state=active]:flex data-[state=active]:flex-col",
-                content: (
+                content: () => (
                   <>
                     <div className="mb-3 flex flex-wrap items-center gap-2">
                       <div className="w-32 shrink-0">
@@ -627,7 +721,7 @@ export function RunScreen({ runId }: { runId: string }) {
                         }
                       />
                     ) : null}
-                    {displayLogs !== (logs.data?.data ?? "") ? (
+                    {displayLogs !== rawLogs ? (
                       <p className="mb-2 text-xs text-muted-foreground">
                         Shared reader messages are labelled “Lasagna input”; their original [prepare] prefix does not
                         identify the calling stage. Download tail preserves raw logs.
@@ -641,10 +735,7 @@ export function RunScreen({ runId }: { runId: string }) {
                       className="min-h-52 flex-1 basis-0 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-black/40 p-4 font-mono text-xs leading-6 text-stone-300"
                     >
                       {searchOutput
-                        ? displayLogs
-                            .split("\n")
-                            .filter((line) => line.toLowerCase().includes(searchOutput.toLowerCase()))
-                            .join("\n") || "No matches in the captured tail."
+                        ? filteredLogs
                         : displayLogs ||
                           (logs.isPending || logs.error
                             ? ""
@@ -670,7 +761,7 @@ export function RunScreen({ runId }: { runId: string }) {
               {
                 value: "events",
                 label: `Events (${uniqueEvents.length})`,
-                content: (
+                content: () => (
                   <div className="space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       {terminal ? (
@@ -687,7 +778,7 @@ export function RunScreen({ runId }: { runId: string }) {
                         <Button
                           size="sm"
                           variant={streaming ? "subtle" : "ghost"}
-                          onClick={() => setStreaming((value) => !value)}
+                          onClick={() => setStreamingOverride({ runKey, value: !streaming })}
                         >
                           {streaming ? "Streaming" : "Reconnect"}
                         </Button>
@@ -708,10 +799,8 @@ export function RunScreen({ runId }: { runId: string }) {
                               </span>
                             </div>
                             {Object.keys(event.payload ?? {}).length ? (
-                              <Disclosure summary="Event details" variant="subtle" className="mt-2">
-                                <pre className="overflow-auto whitespace-pre-wrap break-all font-mono text-xs text-stone-300">
-                                  {pretty(event.payload)}
-                                </pre>
+                              <Disclosure summary="Event details" variant="subtle" forceMount={false} className="mt-2">
+                                <EventPayload payload={event.payload} />
                               </Disclosure>
                             ) : null}
                           </li>
@@ -726,79 +815,81 @@ export function RunScreen({ runId }: { runId: string }) {
               {
                 value: "attempts",
                 label: `Attempts (${detail.attempts.length})`,
-                content: detail.attempts.length ? (
-                  <div className="space-y-2">
-                    {detail.attempts.map((attempt) => (
-                      <details key={attempt.id} className="rounded-lg border border-border bg-black/20 px-4 py-3">
-                        <summary className="flex cursor-pointer flex-wrap items-center gap-2 text-sm">
-                          <span className="font-mono text-stone-300">#{attempt.attempt_no}</span>
-                          <Badge tone={stateTone(attempt.state)} title={attempt.state}>
-                            {displayState(attempt.state)}
-                          </Badge>
-                          <span className="text-muted-foreground">{attempt.action}</span>
-                          <span className="text-text-subtle">exit {attempt.exit_code ?? "—"}</span>
-                          <span className="ml-auto text-text-subtle">
-                            {attempt.worker_id?.slice(0, 8) ?? "no worker"}
-                          </span>
-                        </summary>
-                        <div className="mt-2 space-y-2 text-xs">
-                          {attempt.reason ? <p className="text-rose-200/80">{attempt.reason}</p> : null}
-                          {attempt.observation ? (
-                            <div className="flex flex-wrap gap-1">
-                              {["execution_state", "publication_state", "numerical_state", "physical_review"].map(
-                                (key) =>
-                                  attempt.observation?.[key] ? (
-                                    <Badge key={key} tone={stateTone(String(attempt.observation[key]))}>
-                                      {key.replace("_state", "")}: {String(attempt.observation[key])}
-                                    </Badge>
-                                  ) : null,
-                              )}
-                            </div>
-                          ) : null}
-                          {attempt.compiled ? (
-                            <pre className="max-h-48 overflow-auto rounded bg-black/40 p-2 font-mono text-[10px] text-teal-100/70">
-                              {attempt.compiled.argv.map((item) => JSON.stringify(item)).join(" ")}
-                            </pre>
-                          ) : null}
-                          <details>
-                            <summary className="cursor-pointer text-muted-foreground">Observation</summary>
-                            <pre className="mt-1 max-h-48 overflow-auto rounded bg-black/40 p-2 font-mono text-[10px] text-muted-foreground">
-                              {pretty(attempt.observation)}
-                            </pre>
-                          </details>
-                        </div>
-                      </details>
-                    ))}
-                  </div>
-                ) : (
-                  <Empty title="No attempts yet">A worker claim creates the first attempt.</Empty>
-                ),
+                content: () =>
+                  detail.attempts.length ? (
+                    <div className="space-y-2">
+                      {detail.attempts.map((attempt) => (
+                        <details key={attempt.id} className="rounded-lg border border-border bg-black/20 px-4 py-3">
+                          <summary className="flex cursor-pointer flex-wrap items-center gap-2 text-sm">
+                            <span className="font-mono text-stone-300">#{attempt.attempt_no}</span>
+                            <Badge tone={stateTone(attempt.state)} title={attempt.state}>
+                              {displayState(attempt.state)}
+                            </Badge>
+                            <span className="text-muted-foreground">{attempt.action}</span>
+                            <span className="text-text-subtle">exit {attempt.exit_code ?? "—"}</span>
+                            <span className="ml-auto text-text-subtle">
+                              {attempt.worker_id?.slice(0, 8) ?? "no worker"}
+                            </span>
+                          </summary>
+                          <div className="mt-2 space-y-2 text-xs">
+                            {attempt.reason ? <p className="text-rose-200/80">{attempt.reason}</p> : null}
+                            {attempt.observation ? (
+                              <div className="flex flex-wrap gap-1">
+                                {["execution_state", "publication_state", "numerical_state", "physical_review"].map(
+                                  (key) =>
+                                    attempt.observation?.[key] ? (
+                                      <Badge key={key} tone={stateTone(String(attempt.observation[key]))}>
+                                        {key.replace("_state", "")}: {String(attempt.observation[key])}
+                                      </Badge>
+                                    ) : null,
+                                )}
+                              </div>
+                            ) : null}
+                            {attempt.compiled ? (
+                              <pre className="max-h-48 overflow-auto rounded bg-black/40 p-2 font-mono text-[10px] text-teal-100/70">
+                                {attempt.compiled.argv.map((item) => JSON.stringify(item)).join(" ")}
+                              </pre>
+                            ) : null}
+                            <details>
+                              <summary className="cursor-pointer text-muted-foreground">Observation</summary>
+                              <pre className="mt-1 max-h-48 overflow-auto rounded bg-black/40 p-2 font-mono text-[10px] text-muted-foreground">
+                                {pretty(attempt.observation)}
+                              </pre>
+                            </details>
+                          </div>
+                        </details>
+                      ))}
+                    </div>
+                  ) : (
+                    <Empty title="No attempts yet">A worker claim creates the first attempt.</Empty>
+                  ),
               },
               {
                 value: "actions",
                 label: `Actions (${detail.actions.length})`,
-                content: detail.actions.length ? (
-                  <ul className="space-y-2 text-xs">
-                    {detail.actions.map((action) => (
-                      <li
-                        key={action.id}
-                        className="flex flex-wrap items-center gap-2 rounded-lg border border-border p-3"
-                      >
-                        <Badge tone="neutral">{action.action}</Badge>
-                        <span>{action.state}</span>
-                        <span className="text-muted-foreground">{action.created_by}</span>
-                        <span className="ml-auto text-muted-foreground">{formatDate(action.created_at)}</span>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="text-sm text-muted-foreground">No operator actions.</p>
-                ),
+                content: () =>
+                  detail.actions.length ? (
+                    <ul className="space-y-2 text-xs">
+                      {detail.actions.map((action) => (
+                        <li
+                          key={action.id}
+                          className="flex flex-wrap items-center gap-2 rounded-lg border border-border p-3"
+                        >
+                          <Badge tone="neutral">{action.action}</Badge>
+                          <span>{action.state}</span>
+                          <span className="text-muted-foreground">{action.created_by}</span>
+                          <span className="ml-auto text-muted-foreground">{formatDate(action.created_at)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="text-sm text-muted-foreground">No operator actions.</p>
+                  ),
               },
               {
                 value: "configuration",
                 label: "Configuration",
-                content: (
+                content: () => (
                   <>
                     <KeyValue
                       rows={[

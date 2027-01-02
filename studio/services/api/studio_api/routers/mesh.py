@@ -9,7 +9,7 @@ from ..auth import DbSession
 from ..schemas import BaseModel
 from ..services import flattening as flattening_service
 from ..services import mesh_extraction
-from .deps import OperatorProject, OptionalIdempotencyKey, ViewerProject, next_cursor, page_params
+from .deps import OperatorProject, OptionalIdempotencyKey, ViewerProject
 
 router = APIRouter(tags=["mesh"])
 
@@ -42,9 +42,8 @@ def list_mesh_sources(
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     cursor: str | None = None,
 ):
-    limit, offset = page_params(limit, cursor)
-    values, more = mesh_extraction.sources(session, context.project.id, limit, offset)
-    return {"sources": values, "next_cursor": next_cursor(offset + limit) if more else None}
+    values, next_page_cursor = mesh_extraction.sources(session, context.project.id, limit, cursor)
+    return {"sources": values, "next_cursor": next_page_cursor}
 
 
 @router.get("/projects/{project_id}/mesh-field-range")

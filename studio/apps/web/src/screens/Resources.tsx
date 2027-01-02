@@ -794,9 +794,7 @@ export function ResourcesScreen() {
 
   const selectedRow = selected ? registered.find((item) => item.id === selected) : undefined;
   const detailTarget = detail.data ?? selectedRow;
-  const handoffActions = detailTarget
-    ? resourceHandoffActions(detailTarget, { nativeEngine: isNativeEngine() })
-    : [];
+  const handoffActions = detailTarget ? resourceHandoffActions(detailTarget, { nativeEngine: isNativeEngine() }) : [];
   const detailDrawer = selected ? (
     <div
       ref={detailRef}

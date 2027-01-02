@@ -106,7 +106,9 @@ export function resolveActiveModel(
   return pickedModel
     ? models?.find((item) => item.id === pickedModel)
     : linkedPath && !pickedRun
-      ? models?.find((item) => item.path === linkedPath || item.name === linkedPath)
+      ? models?.find(
+          (item) => item.path === linkedPath || item.name === linkedPath || item.path.endsWith("/" + linkedPath),
+        )
       : models?.[0];
 }
 

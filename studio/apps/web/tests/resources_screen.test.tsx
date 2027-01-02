@@ -273,7 +273,13 @@ test("ResourcesScreen closes detail drawer on Escape and clears ?resource= on ar
   };
   const detail = {
     ...res,
-    latest_revision: { id: "rev-1", revision_no: 1, content_sha256: "a", bytes: 100, created_at: "2026-01-01T00:00:00Z" },
+    latest_revision: {
+      id: "rev-1",
+      revision_no: 1,
+      content_sha256: "a",
+      bytes: 100,
+      created_at: "2026-01-01T00:00:00Z",
+    },
     revisions: [{ id: "rev-1", revision_no: 1, content_sha256: "a", bytes: 100, created_at: "2026-01-01T00:00:00Z" }],
   };
   const env = installBrowserEnv("http://localhost:5173/resources?resource=res-mesh-1");
@@ -308,7 +314,9 @@ test("ResourcesScreen closes detail drawer on Escape and clears ?resource= on ar
       });
       const findRegion = () => {
         let found: { [k: string]: unknown } | null = null;
-        const walk = (n: { childNodes?: unknown[]; getAttribute?: (k: string) => string | null; [k: string]: unknown } | undefined) => {
+        const walk = (
+          n: { childNodes?: unknown[]; getAttribute?: (k: string) => string | null; [k: string]: unknown } | undefined,
+        ) => {
           if (!n || found) return;
           if (n.getAttribute?.("id") === "resource-detail") found = n;
           for (const c of n.childNodes ?? []) walk(c as typeof n);

@@ -1251,8 +1251,11 @@ test("canFlattenEngineRun and MeshExtractorScreen gate Flatten links on complete
       runs: [runningRun, failedRun, succeededRun],
       next_cursor: null,
     });
-    qc.setQueryData(["mesh-extractor-sources", "proj-1"], []);
-    qc.setQueryData(["mesh-extractor-resources", "proj-1"], { resources: [] });
+    qc.setQueryData(["mesh-sources", "proj-1"], {
+      pages: [{ sources: [], next_cursor: null }],
+      pageParams: [null],
+    });
+    qc.setQueryData(["mesh-extractor-ct", "proj-1"], { resources: [] });
 
     const html = renderWithQuery(
       <ProjectProvider>
@@ -1297,6 +1300,85 @@ test("MeshFlattenerScreen shows non-error status notice and disabled option when
     assert.ok(html.includes("extract-sheet · r-running · RUNNING"));
     assert.ok(html.includes("This page will refresh automatically once it finishes."));
   } finally {
+    env.restore();
+  }
+});
+
+test("resolveActiveModel matches nested path suffix and EngineProducts waits for scoped mesh catalog query", async () => {
+  const nested = makeModel({ id: "m-uv", name: "uv.obj", path: "flatten/data/uv.obj" });
+  assert.equal(resolveActiveModel([nested], "", "", "data/uv.obj")?.id, "m-uv");
+  assert.equal(resolveActiveModel([nested], "", "", "uv.obj")?.id, "m-uv");
+
+  const { EngineProducts } = await import("../src/screens/Engine");
+  const { act } = await import("react");
+  const env = installBrowserEnv("http://localhost:5173/engine?run=r-eng");
+  const seenUrls: string[] = [];
+  let releaseCatalog: ((res: Response) => void) | null = null;
+  const fetchStub = stubFetch((rawUrl) => {
+    const url = String(rawUrl);
+    seenUrls.push(url);
+    if (url.includes("/products")) {
+      return jsonResponse({
+        run_id: "r-eng",
+        attempt_id: "att-1",
+        products: [{ name: "uv.obj", format: "obj", stage: "flatten", bytes: 100, sha256: "a".repeat(64) }],
+        next_cursor: null,
+      });
+    }
+    if (url.includes("/mesh-models")) {
+      return new Promise<Response>((resolve) => {
+        releaseCatalog = resolve;
+      });
+    }
+    return jsonResponse({});
+  });
+  try {
+    const qc = makeQueryClient();
+    qc.setQueryData(["projects", "dev"], { projects: [PROJECT] });
+    const run: EngineRun = {
+      run_id: "r-eng",
+      attempt_id: "att-1",
+      operation: "flatten-mesh",
+      command: "flatten-mesh",
+      status: "SUCCEEDED",
+      products: { "uv.obj": "a".repeat(64) },
+    };
+    const mounted = await mountWithQuery(<EngineProducts project="proj-1" run={run} />, qc);
+    try {
+      const findSummary = () => {
+        const out: Array<{ tagName?: string; textContent?: string; childNodes?: unknown[]; [k: string]: unknown }> = [];
+        const walk = (n: (typeof out)[number] | undefined) => {
+          if (!n) return;
+          if (n.tagName === "BUTTON") out.push(n);
+          for (const c of n.childNodes ?? []) walk(c as (typeof out)[number]);
+        };
+        walk(mounted.container as unknown as (typeof out)[number]);
+        return out.find((b) => (b.textContent ?? "").includes("Mesh viewer (uv.obj)"));
+      };
+      const trigger = findSummary();
+      assert.ok(trigger, "expected Mesh viewer disclosure button");
+      const k = Object.keys(trigger).find((prop) => prop.startsWith("__reactProps$"))!;
+      await act(async () => {
+        (trigger[k] as { onClick: () => void }).onClick();
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      assert.ok(
+        seenUrls.some((u) => u.includes("/mesh-models") && u.includes("mesh=uv.obj") && u.includes("limit=10")),
+        `expected scoped mesh-models query, got ${JSON.stringify(seenUrls)}`,
+      );
+      assert.ok(
+        (mounted.container.textContent ?? "").includes("Loading mesh metadata"),
+        "expected EngineProducts to wait for catalog before mounting ModelView",
+      );
+      releaseCatalog?.(jsonResponse({ models: [nested], next_cursor: null }));
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 20));
+      });
+    } finally {
+      await mounted.unmount();
+    }
+  } finally {
+    fetchStub.restore();
     env.restore();
   }
 });

@@ -2,6 +2,7 @@
 
 import base64
 import json
+from datetime import UTC
 from pathlib import Path
 
 from sqlalchemy import select
@@ -710,3 +711,79 @@ def test_mesh_viewer_native_run_auth_and_read_only(client, headers, project_id, 
     )
     assert client.get(f"/v1/projects/{p2}/mesh-runs/{private_run_id}", headers=headers).status_code == 404
     assert client.get(f"/v1/projects/{p2}/runs/{private_run_id}/mesh-models", headers=headers).status_code == 404
+
+
+def test_mesh_runs_resilient_to_non_0700_engine_dir_and_sorts_utc_with_pagination(
+    client, headers, project_id, worker, monkeypatch
+):
+    from datetime import datetime, timedelta
+
+    from studio_api.models import Run
+    from studio_api.services import engine as engine_service
+    from studio_api.settings import settings
+
+    monkeypatch.setattr(engine_service, "queue", lambda: _StubEngineQueue())
+
+    legacy_run_id, _ = output(client, headers, project_id, worker)
+    older_native_id = "5" * 32
+    newer_native_id = "6" * 32
+    _seed_native_engine_run(
+        project_id,
+        older_native_id,
+        "extract-sheet",
+        "SUCCEEDED",
+        {"mesh/data/mesh.obj": b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n"},
+    )
+    _seed_native_engine_run(
+        project_id,
+        newer_native_id,
+        "extract-sheet",
+        "SUCCEEDED",
+        {"mesh/data/mesh.obj": b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n"},
+    )
+
+    base = datetime(2026, 6, 1, 12, 0, 0, tzinfo=UTC)
+    from studio_api.models import AuditEvent
+
+    with SessionLocal() as session:
+        legacy = session.get(Run, legacy_run_id)
+        legacy.created_at = (base + timedelta(minutes=1)).replace(tzinfo=None)  # naive UTC
+        old_ev = session.scalar(
+            select(AuditEvent).where(
+                AuditEvent.project_id == project_id,
+                AuditEvent.action == "engine.submit",
+                AuditEvent.object_id == older_native_id,
+            )
+        )
+        new_ev = session.scalar(
+            select(AuditEvent).where(
+                AuditEvent.project_id == project_id,
+                AuditEvent.action == "engine.submit",
+                AuditEvent.object_id == newer_native_id,
+            )
+        )
+        old_ev.created_at = base  # aware UTC
+        new_ev.created_at = base + timedelta(minutes=2)  # aware UTC
+        session.commit()
+
+    # UTC ordering: newer_native (12:02) > legacy (12:01) > older_native (12:00), and limit=2 paginates cleanly.
+    page1 = client.get(f"/v1/projects/{project_id}/mesh-runs?limit=2", headers=headers)
+    assert page1.status_code == 200
+    body1 = page1.json()
+    assert [r["id"] for r in body1["runs"]] == [newer_native_id, legacy_run_id]
+    assert body1["next_cursor"] is not None
+
+    page2 = client.get(f"/v1/projects/{project_id}/mesh-runs?limit=2&cursor={body1['next_cursor']}", headers=headers)
+    assert page2.status_code == 200
+    assert older_native_id in [r["id"] for r in page2.json()["runs"]]
+
+    # Non-0700 <data_root>/engine directory must not break legacy /mesh-runs with 503.
+    engine_root = settings().data_root / "engine"
+    engine_root.chmod(0o755)
+    try:
+        res = client.get(f"/v1/projects/{project_id}/mesh-runs", headers=headers)
+        assert res.status_code == 200
+        ids = [r["id"] for r in res.json()["runs"]]
+        assert legacy_run_id in ids
+    finally:
+        engine_root.chmod(0o700)

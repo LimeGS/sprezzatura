@@ -25,6 +25,8 @@ from .files import secure_join
 ENCODED = 256 << 20
 WORKING = 512 << 20
 MAX_DESCRIBE_BATCH = 100
+MAX_NATIVE_VERTICES = WORKING // 96
+MAX_NATIVE_TRIS = WORKING // 48
 
 
 def read(path: Path, expected: str | None = None, *, limit: int = ENCODED) -> bytes:
@@ -106,12 +108,16 @@ def admit_publication(paths: list[Path]) -> None:
                         raise ValueError("Too many array archive members")
                     expanded += sum(entry.file_size for entry in entries)
             elif path.suffix in {".png", ".tif", ".tiff"}:
-                with Image.open(stream) as image:
-                    if path.suffix == ".png" and image.format != "PNG":
-                        raise ValueError("Texture exceeds 4096×4096")
-                    if max(image.size) > 4096 or min(image.size) < 1:
-                        raise ValueError("Texture exceeds 4096×4096")
-                    pixels += image.width * image.height
+                try:
+                    with Image.open(stream) as image:
+                        expected_format = "PNG" if path.suffix == ".png" else "TIFF"
+                        if image.format != expected_format:
+                            raise ValueError(f"Texture must be {expected_format}")
+                        if max(image.size) > 4096 or min(image.size) < 1:
+                            raise ValueError("Texture exceeds 4096×4096")
+                        pixels += image.width * image.height
+                except Image.DecompressionBombError:
+                    raise ValueError("Texture exceeds the image budget") from None
         if encoded * 2 + expanded * 6 + pixels * 10 > WORKING:
             raise ValueError("Publication display working set exceeds 512MiB")
 
@@ -526,11 +532,81 @@ def original_notice(record: dict) -> str:
     return notice
 
 
+def _check_native_budget(encoded: int, v_count: int, vt_count: int, tri_count: int) -> None:
+    if (
+        v_count > MAX_NATIVE_VERTICES
+        or vt_count > MAX_NATIVE_VERTICES
+        or tri_count > MAX_NATIVE_TRIS
+        or encoded * 2 + max(v_count, vt_count) * 64 + tri_count * 48 > WORKING
+    ):
+        raise ValueError("Mesh exceeds the 512MiB display working set")
+
+
+def _inspect_native_obj(raw: bytes) -> tuple[int, bool]:
+    """O(1)-memory validation scan of a native C++ OBJ file returning (triangle_count, has_uv)."""
+    encoded = len(raw)
+    v_count = 0
+    vt_count = 0
+    tri_count = 0
+    uses_uv = False
+    saw_without_uv = False
+
+    for raw_line in raw.splitlines():
+        line = raw_line.split(b"#", 1)[0].strip()
+        if not line:
+            continue
+        parts = line.split()
+        tag = parts[0]
+        if tag == b"v":
+            if len(parts) != 4:
+                raise ValueError("Expected three finite OBJ coordinates")
+            x, y, z = float(parts[1]), float(parts[2]), float(parts[3])
+            if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
+                raise ValueError("Nonfinite OBJ coordinate")
+            v_count += 1
+            _check_native_budget(encoded, v_count, vt_count, tri_count)
+        elif tag == b"vt":
+            if len(parts) not in (3, 4):
+                raise ValueError("Invalid OBJ texture coordinate")
+            u, v = float(parts[1]), float(parts[2])
+            if not (math.isfinite(u) and math.isfinite(v)):
+                raise ValueError("Nonfinite OBJ texture coordinate")
+            vt_count += 1
+            _check_native_budget(encoded, v_count, vt_count, tri_count)
+        elif tag == b"f":
+            if len(parts) < 4:
+                raise ValueError("Face has fewer than three vertices")
+            for token in parts[1:]:
+                fields = token.split(b"/")
+                vi = int(fields[0])
+                v_idx = vi - 1 if vi > 0 else v_count + vi
+                if vi == 0 or v_idx < 0 or v_idx >= v_count:
+                    raise ValueError("OBJ face vertex index out of bounds")
+                if len(fields) > 1 and fields[1]:
+                    ti = int(fields[1])
+                    t_idx = ti - 1 if ti > 0 else vt_count + ti
+                    if ti == 0 or t_idx < 0 or t_idx >= vt_count:
+                        raise ValueError("OBJ face UV index out of bounds")
+                    uses_uv = True
+                else:
+                    saw_without_uv = True
+            tri_count += len(parts) - 3
+            _check_native_budget(encoded, v_count, vt_count, tri_count)
+
+    if not v_count or not tri_count:
+        raise ValueError("Mesh is empty: no faces to display")
+    if uses_uv and saw_without_uv:
+        raise ValueError("Inconsistent OBJ texture coordinates")
+    return tri_count, uses_uv
+
+
 def _parse_native_obj(raw: bytes) -> dict:
     """Bounded parse of a native C++ OBJ file (3D vertices, optional flattened UVs, triangular/polygon faces)."""
+    encoded = len(raw)
     vertices: list[tuple[float, float, float]] = []
     uvs: list[tuple[float, float]] = []
     raw_faces: list[list[tuple[int, int | None]]] = []
+    tri_count = 0
     uses_uv = False
     saw_without_uv = False
 
@@ -547,6 +623,7 @@ def _parse_native_obj(raw: bytes) -> dict:
             if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
                 raise ValueError("Nonfinite OBJ coordinate")
             vertices.append((x, y, z))
+            _check_native_budget(encoded, len(vertices), len(uvs), tri_count)
         elif tag == b"vt":
             if len(parts) not in (3, 4):
                 raise ValueError("Invalid OBJ texture coordinate")
@@ -554,6 +631,7 @@ def _parse_native_obj(raw: bytes) -> dict:
             if not (math.isfinite(u) and math.isfinite(v)):
                 raise ValueError("Nonfinite OBJ texture coordinate")
             uvs.append((u, v))
+            _check_native_budget(encoded, len(vertices), len(uvs), tri_count)
         elif tag == b"f":
             if len(parts) < 4:
                 raise ValueError("Face has fewer than three vertices")
@@ -576,6 +654,8 @@ def _parse_native_obj(raw: bytes) -> dict:
                     saw_without_uv = True
                 face_verts.append((v_idx, vt_idx))
             raw_faces.append(face_verts)
+            tri_count += len(face_verts) - 2
+            _check_native_budget(encoded, len(vertices), len(uvs), tri_count)
 
     if not vertices or not raw_faces:
         raise ValueError("Mesh is empty: no faces to display")
@@ -619,10 +699,13 @@ def _parse_native_obj(raw: bytes) -> dict:
                 seam_map[key] = idx
                 out_pos.append(vertices[v_idx])
                 out_uv.append(uvs[vt_idx])
+                if len(out_pos) > MAX_NATIVE_VERTICES or encoded * 2 + len(out_pos) * 64 + tri_count * 48 > WORKING:
+                    raise ValueError("Mesh exceeds the 512MiB display working set")
             mapped.append(idx)
         m0 = mapped[0]
         for i in range(1, len(mapped) - 1):
             tris.append((m0, mapped[i], mapped[i + 1]))
+    _check_native_budget(encoded, len(out_pos), len(out_uv), len(tris))
     return dict(
         positions=np.asarray(out_pos, dtype=np.float64),
         indices=np.asarray(tris, dtype=np.int64),
@@ -655,12 +738,20 @@ def _native_tifxyz_info(root: Path, path: Path, checksums: dict[str, str] | None
     offsets = meta.get("depth_offsets_um")
     ct_pixels = meta.get("ct_pixels")
     if isinstance(ct_pixels, list) and ct_pixels:
-        valid_layers = [idx for idx, count in enumerate(ct_pixels) if isinstance(count, int) and count > 0]
+        valid_layers = [
+            idx
+            for idx, count in enumerate(ct_pixels)
+            if isinstance(count, int) and not isinstance(count, bool) and count > 0
+        ]
         if not valid_layers:
             return None
     else:
         valid_layers = [0]
     if isinstance(offsets, list) and all(idx < len(offsets) for idx in valid_layers):
+        for idx in valid_layers:
+            value = offsets[idx]
+            if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(float(value)):
+                raise ValueError("Invalid depth offset in tifxyz metadata")
         layer_index = min(valid_layers, key=lambda idx: (abs(float(offsets[idx])), idx))
     else:
         layer_index = valid_layers[len(valid_layers) // 2]
@@ -675,9 +766,13 @@ def _native_tifxyz_info(root: Path, path: Path, checksums: dict[str, str] | None
     mask_rel = _native_rel(root, mask_path)
     if checksums is not None and (layer_rel not in checksums or mask_rel not in checksums):
         return None
-    verified_path = tifxyz / "VERIFIED.json"
-    verified_rel = _native_rel(root, verified_path)
-    if not verified_path.is_file() or (checksums is not None and verified_rel not in checksums):
+    verified_path: Path | None = None
+    try:
+        candidate = secure_join(root, _native_rel(root, tifxyz / "VERIFIED.json"), must_exist=True)
+        verified_rel = _native_rel(root, candidate)
+        if checksums is None or verified_rel in checksums:
+            verified_path = candidate
+    except (ScienceError, ValueError, OSError):
         verified_path = None
     return dict(
         tifxyz=tifxyz,
@@ -712,10 +807,14 @@ def load_native(
         uv = model["flat"]
         lo = uv.min(axis=0)
         span = uv.max(axis=0) - lo
-        step_x = float(span[0]) / (w - 1) if w > 1 and span[0] > 0 else 1.0
-        step_y = float(span[1]) / (h - 1) if h > 1 and span[1] > 0 else 1.0
-        cols = (uv[:, 0] - lo[0]) / step_x
-        rows = (uv[:, 1] - lo[1]) / step_y
+        pitch_candidates = []
+        if w > 1 and span[0] > 0:
+            pitch_candidates.append(float(span[0]) / (w - 1))
+        if h > 1 and span[1] > 0:
+            pitch_candidates.append(float(span[1]) / (h - 1))
+        pitch = max(pitch_candidates) if pitch_candidates else 1.0
+        cols = (uv[:, 0] - lo[0]) / pitch
+        rows = (uv[:, 1] - lo[1]) / pitch
         model["texcoords"] = (np.column_stack((cols, rows)) + 0.5) / np.array([w, h], dtype=np.float64)
     return model
 
@@ -734,13 +833,15 @@ def load_native_texture(root: Path, path: Path, checksums: dict[str, str] | None
     try:
         with Image.open(io.BytesIO(layer_raw)) as layer_img, Image.open(io.BytesIO(mask_raw)) as mask_img:
             if (
-                max(layer_img.size) > 4096
+                layer_img.format != "TIFF"
+                or mask_img.format != "TIFF"
+                or max(layer_img.size) > 4096
                 or min(layer_img.size) < 1
                 or max(mask_img.size) > 4096
                 or min(mask_img.size) < 1
                 or layer_img.size != mask_img.size
             ):
-                raise ValueError("CT mask/image dimensions differ or exceed 4096×4096")
+                raise ValueError("CT mask/image must be matching TIFFs within 4096×4096")
             values = np.asarray(layer_img, dtype=np.float32)
             mask = np.asarray(mask_img)
     except Image.DecompressionBombError:
@@ -794,6 +895,7 @@ def _describe_one(
         faces=None,
     )
     files = [path]
+    tifxyz_info: dict | None = None
     try:
         if native_checksums is not None:
             rel = _native_rel(root, path)
@@ -802,11 +904,15 @@ def _describe_one(
                 raise ValueError("Native mesh product is not committed")
             if path.stat().st_size > ENCODED:
                 raise ValueError("Encoded mesh exceeds 256MiB")
-            parsed = _parse_native_obj(read(path, expected=expected))
-            out["faces"] = len(parsed["indices"])
-            if "flat" in parsed:
+            tri_count, has_uv = _inspect_native_obj(read(path, expected=expected))
+            out["faces"] = tri_count
+            if has_uv:
                 out.update(format="packed", family="native", flat=True)
-                tifxyz_info = _native_tifxyz_info(root, path, checksums=native_checksums)
+                try:
+                    tifxyz_info = _native_tifxyz_info(root, path, checksums=native_checksums)
+                except (ScienceError, ValueError, OSError, json.JSONDecodeError) as exc:
+                    out["texture_error"] = str(exc)[:250]
+                    tifxyz_info = None
                 if tifxyz_info is not None:
                     files.append(tifxyz_info["meta_path"])
                     files.append(tifxyz_info["layer_path"])
@@ -854,12 +960,38 @@ def _describe_one(
     if out["textured"]:
         try:
             texture = secure_join(root, str(Path(out["texture_path"]).relative_to(root)), must_exist=True)
-            with Image.open(texture) as image:
-                if out["family"] != "native" and image.format != "PNG":
-                    raise ValueError("Texture exceeds the 4096×4096 display budget")
-                if max(image.size) > 4096 or min(image.size) < 1:
-                    raise ValueError("Texture exceeds the 4096×4096 display budget")
-                out["texture"] = dict(width=image.width, height=image.height)
+            if out["family"] == "native":
+                assert tifxyz_info is not None
+                layer_rel = _native_rel(root, texture)
+                mask_path: Path = tifxyz_info["mask_path"]
+                mask_rel = _native_rel(root, mask_path)
+                layer_raw = read(
+                    texture,
+                    expected=native_checksums[layer_rel] if native_checksums is not None else None,
+                    limit=80 << 20,
+                )
+                mask_raw = read(
+                    mask_path,
+                    expected=native_checksums[mask_rel] if native_checksums is not None else None,
+                    limit=80 << 20,
+                )
+                with Image.open(io.BytesIO(layer_raw)) as layer_img, Image.open(io.BytesIO(mask_raw)) as mask_img:
+                    if (
+                        layer_img.format != "TIFF"
+                        or mask_img.format != "TIFF"
+                        or max(layer_img.size) > 4096
+                        or min(layer_img.size) < 1
+                        or max(mask_img.size) > 4096
+                        or min(mask_img.size) < 1
+                        or layer_img.size != mask_img.size
+                    ):
+                        raise ValueError("CT mask/image must be matching TIFFs within 4096×4096")
+                    out["texture"] = dict(width=layer_img.width, height=layer_img.height)
+            else:
+                with Image.open(texture) as image:
+                    if image.format != "PNG" or max(image.size) > 4096 or min(image.size) < 1:
+                        raise ValueError("Texture exceeds the 4096×4096 display budget")
+                    out["texture"] = dict(width=image.width, height=image.height)
         except (ValueError, OSError, Image.DecompressionBombError) as exc:
             out["texture_error"] = str(exc)[:250]
         except ScienceError as exc:

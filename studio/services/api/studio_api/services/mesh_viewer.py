@@ -9,7 +9,7 @@ import re
 import stat
 import tempfile
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import quote
 
@@ -147,49 +147,106 @@ def get_viewer_run(session, project_id: str, run_id: str) -> dict:
     return _format_viewer_run(authorized_viewer_run(session, project_id, run_id))
 
 
+def _sort_timestamp(dt: datetime | None) -> datetime:
+    if dt is None:
+        return datetime.min.replace(tzinfo=UTC)
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
+
+
 def list_viewer_runs(session, project_id: str, limit: int, offset: int) -> tuple[list[dict], bool]:
-    entries: list[tuple[str, str, dict]] = []
-    legacy_runs = session.scalars(select(Run).where(Run.project_id == project_id).order_by(Run.created_at.desc())).all()
+    target = offset + limit + 1
+    entries: list[tuple[datetime, str, dict]] = []
+    legacy_runs = session.scalars(
+        select(Run).where(Run.project_id == project_id).order_by(Run.created_at.desc(), Run.id.desc()).limit(target)
+    ).all()
     for run in legacy_runs:
         item = _format_viewer_run(run)
-        entries.append((item["created_at"], item["id"], item))
+        entries.append((_sort_timestamp(run.created_at), item["id"], item))
 
-    project_folder = engine_service.existing_project_dir(project_id)
+    native_has_more = False
+    try:
+        project_folder = engine_service.existing_project_dir(project_id)
+    except (ApiError, QueueError, OSError):
+        project_folder = None
     if project_folder is not None:
-        rows = session.execute(
-            select(AuditEvent.object_id, func.max(AuditEvent.created_at))
-            .where(
-                AuditEvent.project_id == project_id,
-                AuditEvent.action == "engine.submit",
-                AuditEvent.object_type == "engine_run",
-            )
-            .group_by(AuditEvent.object_id)
-        ).all()
         try:
             client = engine_service.queue()
         except ApiError:
             client = None
         if client is not None:
-            for run_id, created_at in rows:
-                if not _NATIVE_RUN_RE.fullmatch(run_id):
-                    continue
-                folder = project_folder / run_id
-                if not (folder / "current.json").is_file():
-                    continue
-                try:
-                    state = client.status(folder)
-                except (QueueError, ApiError, OSError):
-                    continue
-                if not _native_obj_names(state):
-                    continue
-                item = _format_viewer_run(
-                    NativeViewerRun(id=run_id, project_id=project_id, folder=folder, state=state, created_at=created_at)
+            batch_size = max(target, 50)
+            max_native_scan = max(target * 4, 200)
+            native_entries: list[tuple[datetime, str, dict]] = []
+            after_id: int | None = None
+            scanned = 0
+            while len(native_entries) < target and scanned < max_native_scan:
+                latest_stmt = (
+                    select(func.max(AuditEvent.id).label("latest_id"))
+                    .where(
+                        AuditEvent.project_id == project_id,
+                        AuditEvent.action == "engine.submit",
+                        AuditEvent.object_type == "engine_run",
+                    )
+                    .group_by(AuditEvent.object_id)
                 )
-                entries.append((item["created_at"], item["id"], item))
+                if after_id is not None:
+                    latest_stmt = latest_stmt.having(func.max(AuditEvent.id) < after_id)
+                latest = latest_stmt.subquery()
+                page_stmt = (
+                    select(AuditEvent.object_id, AuditEvent.id, AuditEvent.created_at)
+                    .join(latest, AuditEvent.id == latest.c.latest_id)
+                    .order_by(AuditEvent.id.desc())
+                    .limit(batch_size + 1)
+                )
+                batch = session.execute(page_stmt).all()
+                has_more_in_query = len(batch) > batch_size
+                rows = batch[:batch_size]
+                if not rows:
+                    native_has_more = False
+                    break
+                stopped_mid_batch = False
+                for run_id, event_id, created_at in rows:
+                    if scanned >= max_native_scan:
+                        native_has_more = True
+                        stopped_mid_batch = True
+                        break
+                    after_id = event_id
+                    if not _NATIVE_RUN_RE.fullmatch(run_id):
+                        continue
+                    folder = project_folder / run_id
+                    if not (folder / "current.json").is_file():
+                        continue
+                    scanned += 1
+                    try:
+                        state = client.status(folder)
+                    except (QueueError, ApiError, OSError):
+                        continue
+                    if not _native_obj_names(state):
+                        continue
+                    item = _format_viewer_run(
+                        NativeViewerRun(
+                            id=run_id, project_id=project_id, folder=folder, state=state, created_at=created_at
+                        )
+                    )
+                    native_entries.append((_sort_timestamp(created_at), item["id"], item))
+                    if len(native_entries) >= target:
+                        stopped_mid_batch = True
+                        break
+                if stopped_mid_batch:
+                    break
+                if not has_more_in_query:
+                    native_has_more = False
+                    break
+                if scanned >= max_native_scan:
+                    native_has_more = True
+                    break
+            entries.extend(native_entries)
 
     entries.sort(key=lambda entry: (entry[0], entry[1]), reverse=True)
     page = [entry[2] for entry in entries[offset : offset + limit]]
-    return page, len(entries) > offset + limit
+    return page, len(entries) > offset + limit or native_has_more
 
 
 def _latest_attempt(session, run):

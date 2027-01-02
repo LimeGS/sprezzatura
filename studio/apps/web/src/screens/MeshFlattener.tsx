@@ -105,11 +105,13 @@ export function MeshFlattenerScreen() {
     if (
       selectedDetail &&
       ["SUCCEEDED", "PAUSED"].includes(selectedDetail.status) &&
-      !completedRuns.some((r) => r.run_id === selectedDetail.run_id)
+      !completedRuns.some((r) => r.run_id === selectedDetail.run_id) &&
+      !engineRuns.isPending &&
+      !engineRuns.isFetching
     ) {
       void engineRuns.refetch();
     }
-  }, [selectedDetail?.run_id, selectedDetail?.status]);
+  }, [selectedDetail?.run_id, selectedDetail?.status, engineRuns.isPending, engineRuns.isFetching]);
 
   const objProducts = sortObjProducts(selectedRunDetail.data?.products);
   const effectiveProduct = objProducts.includes(product) ? product : (objProducts[0] ?? "");
@@ -283,7 +285,7 @@ export function MeshFlattenerScreen() {
                     >
                       <option value="">Select an engine run…</option>
                       {selectedMissingFromCompleted ? (
-                        <option value={runId} disabled>
+                        <option value={runId} disabled={selectedIsIncomplete}>
                           {selectedDetail
                             ? `${selectedDetail.command} · ${selectedDetail.run_id} · ${selectedDetail.status}`
                             : `${runId} · loading…`}
@@ -298,11 +300,9 @@ export function MeshFlattenerScreen() {
                   </Field>
                   {selectedIsIncomplete && selectedDetail ? (
                     <InlineNotice tone={selectedIsActive ? "status" : "warning"}>
-                      <span role="status">
-                        Linked run {selectedDetail.run_id} is currently {selectedDetail.status}.{" "}
-                        {flattenDisabledReason(selectedDetail)}
-                        {selectedIsActive ? " This page will refresh automatically once it finishes." : ""}
-                      </span>
+                      Linked run {selectedDetail.run_id} is currently {selectedDetail.status}.{" "}
+                      {flattenDisabledReason(selectedDetail)}
+                      {selectedIsActive ? " This page will refresh automatically once it finishes." : ""}
                     </InlineNotice>
                   ) : null}
                   {engineRuns.isPending ? <Loading label="Loading C++ engine runs" /> : null}

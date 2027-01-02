@@ -106,11 +106,12 @@ export function EngineProducts({ project, run }: { project: string; run: EngineR
   const binding = activeMesh ? run.products?.[activeMesh] : undefined;
   const fallbackModel = useMemo(() => buildNativeMeshModel(activeMesh, binding), [binding, activeMesh]);
   const catalog = useQuery({
-    queryKey: ["engine-mesh-models", project, run.run_id, run.attempt_id],
-    enabled: expanded && objNames.length > 0,
+    queryKey: ["engine-mesh-models", project, run.run_id, run.attempt_id, activeMesh],
+    enabled: expanded && objNames.length > 0 && Boolean(activeMesh),
     queryFn: () =>
       api<{ models: MeshModel[] }>("list_mesh_models_v1_projects__project_id__runs__run_id__mesh_models_get", {
         path: { project_id: project, run_id: run.run_id },
+        query: { mesh: activeMesh, limit: 10 },
       }),
     retry: false,
   });
@@ -195,16 +196,19 @@ export function EngineProducts({ project, run }: { project: string; run: EngineR
               </Link>
             </Button>
           </div>
-          {expanded && (
-            <ModelView
-              key={`${activeMesh}:${binding}:${catalogModel ? "catalog" : "fallback"}`}
-              projectId={project}
-              runId={run.run_id}
-              model={model}
-              initiallyFlat={false}
-              nativeUrl={catalogModel ? undefined : url(activeMesh)}
-            />
-          )}
+          {expanded &&
+            (catalog.isPending ? (
+              <Loading label="Loading mesh metadata" />
+            ) : (
+              <ModelView
+                key={`${activeMesh}:${binding}:${catalogModel ? "catalog" : "fallback"}`}
+                projectId={project}
+                runId={run.run_id}
+                model={model}
+                initiallyFlat={false}
+                nativeUrl={catalogModel ? undefined : url(activeMesh)}
+              />
+            ))}
         </Disclosure>
       )}
     </section>

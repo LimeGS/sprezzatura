@@ -13,7 +13,8 @@ import { newIdempotencyKey } from "../api/idempotency";
 import { listResources } from "../api/resources";
 import { ActivityInspector } from "../components/ActivityInspector";
 import { NativeRunMonitor } from "../components/NativeRunMonitor";
-import { extractLatestNativeProgress, formatSpan, nativeStatusTone } from "../components/nativeMonitorHelpers";
+import { extractLatestNativeProgress, nativeStatusTone } from "../components/nativeMonitorHelpers";
+import { formatDuration } from "../lib/formatDuration";
 import { navigate, useSearchParam, Link } from "../router";
 import {
   Badge,
@@ -532,7 +533,7 @@ export function AttemptHistory({
                   <KeyValue
                     rows={[
                       ["Status", rep.status ? <Badge tone={nativeStatusTone(rep.status)}>{rep.status}</Badge> : "—"],
-                      ["Elapsed", rep.elapsed_s != null ? formatSpan(rep.elapsed_s) : "—"],
+                      ["Elapsed", rep.elapsed_s != null ? formatDuration(rep.elapsed_s) : "—"],
                       ["Exit code", rep.exit_code != null ? String(rep.exit_code) : "—"],
                       ["Events", rep.event_count != null ? String(rep.event_count) : "—"],
                     ]}

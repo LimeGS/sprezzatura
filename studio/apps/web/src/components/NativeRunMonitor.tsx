@@ -16,9 +16,10 @@ import {
   useConfirm,
   useProject,
 } from "../ui";
+import { formatDuration } from "../lib/formatDuration";
 import { LifecycleActionBar, type LifecycleAction } from "./LifecycleActionBar";
 import { ProgressBar } from "./ui/progress";
-import { extractLatestNativeProgress, formatSpan, isNativeTerminal, nativeStatusTone } from "./nativeMonitorHelpers";
+import { extractLatestNativeProgress, isNativeTerminal, nativeStatusTone } from "./nativeMonitorHelpers";
 
 type NativeLifecycleAction = "stop" | "resume" | "verify";
 
@@ -198,7 +199,9 @@ export function NativeRunMonitor({
                 <span role="status">{data.status}</span>
               </Badge>
               {report.data?.elapsed_s != null ? (
-                <span className="text-xs text-muted-foreground tabular-nums">{formatSpan(report.data.elapsed_s)}</span>
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {formatDuration(report.data.elapsed_s)}
+                </span>
               ) : null}
               {warningsCount > 0 ? <Badge tone="warn">{warningsCount} warnings</Badge> : null}
               {errorsCount > 0 ? <Badge tone="bad">{errorsCount} errors</Badge> : null}
@@ -223,7 +226,7 @@ export function NativeRunMonitor({
                 value={progress.percent ?? 0}
               />
               {active && progress.etaSeconds != null ? (
-                <p className="text-xs text-muted-foreground">About {formatSpan(progress.etaSeconds)} remaining</p>
+                <p className="text-xs text-muted-foreground">About {formatDuration(progress.etaSeconds)} remaining</p>
               ) : null}
             </div>
           ) : null}

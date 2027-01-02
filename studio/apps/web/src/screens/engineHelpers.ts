@@ -362,6 +362,18 @@ export const LOG_EXPORT_PAGE_LIMIT = 100;
 export const LOG_EXPORT_MAX_PAGES = 100;
 export const LOG_EXPORT_MAX_LINES = 10_000;
 
+function fallbackTailKey(item: { seq?: number | null }): string {
+  const rec = item as Record<string, unknown>;
+  return JSON.stringify([
+    rec.ts ?? null,
+    rec.event ?? null,
+    rec.stage ?? null,
+    rec.level ?? null,
+    rec.component ?? null,
+    rec.message ?? null,
+  ]);
+}
+
 export function appendTailEntries<T extends { seq?: number | null }>(
   prev: T[],
   batch: T[],
@@ -369,14 +381,20 @@ export function appendTailEntries<T extends { seq?: number | null }>(
 ): T[] {
   if (!batch.length) return prev;
   const seenSeqs = new Set<number>();
+  const seenFallback = new Set<string>();
   for (const item of prev) {
     if (typeof item.seq === "number") seenSeqs.add(item.seq);
+    else seenFallback.add(fallbackTailKey(item));
   }
   const additions: T[] = [];
   for (const item of batch) {
     if (typeof item.seq === "number") {
       if (seenSeqs.has(item.seq)) continue;
       seenSeqs.add(item.seq);
+    } else {
+      const key = fallbackTailKey(item);
+      if (seenFallback.has(key)) continue;
+      seenFallback.add(key);
     }
     additions.push(item);
   }

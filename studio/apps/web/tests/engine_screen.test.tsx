@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { act } from "react";
 import {
   allowZeroInputsForOperation,
   appendTailEntries,
@@ -40,7 +41,7 @@ import {
 } from "../src/screens/NativeRuns";
 import { ProjectProvider, setStudioView } from "../src/ui";
 import type { Project, Resource } from "../src/api/types";
-import { installBrowserEnv, makeQueryClient, renderWithQuery } from "./test_env";
+import { installBrowserEnv, makeQueryClient, mountWithQuery, renderWithQuery, stubFetch } from "./test_env";
 
 const PROJECT: Project = {
   id: "proj-1",
@@ -1362,4 +1363,118 @@ test("engineHelpers tail buffer, active filter summary, and paginated log export
       }),
     (err: unknown) => err instanceof Error && err.name === "AbortError",
   );
+});
+
+test("appendTailEntries deduplicates entries with null seq using content fallback", () => {
+  const first = appendTailEntries(
+    [],
+    [
+      { seq: null, ts: "2026-01-01T00:00:01Z", event: "log", stage: "field", message: "hello" },
+      { seq: null, ts: "2026-01-01T00:00:02Z", event: "log", stage: "field", message: "world" },
+    ],
+  );
+  const second = appendTailEntries(first, [
+    { seq: null, ts: "2026-01-01T00:00:01Z", event: "log", stage: "field", message: "hello" },
+    { seq: null, ts: "2026-01-01T00:00:03Z", event: "log", stage: "mesh", message: "done" },
+  ]);
+  assert.equal(second.length, 3);
+  assert.deepEqual(
+    second.map((e) => e.message),
+    ["hello", "world", "done"],
+  );
+});
+
+test("AttemptHistory advances terminal trailing burst and disables Next events at active EOF", async () => {
+  const env = installBrowserEnv("http://localhost:5173/engine?run=run-tail");
+  const run: EngineRun = {
+    run_id: "run-tail",
+    attempt_id: "att-1",
+    operation: "run",
+    command: "sprezzatura run",
+    status: "SUCCEEDED",
+    binary_sha256: "b".repeat(64),
+    products: {},
+  };
+  let mode: "terminal-burst" | "active-eof" = "terminal-burst";
+  const fetchStub = stubFetch((rawUrl) => {
+    const url = new URL(String(rawUrl), "http://localhost:5173");
+    if (url.pathname.endsWith("/attempts")) {
+      return new Response(JSON.stringify({ attempts: [], next_cursor: null }), { status: 200 });
+    }
+    if (url.pathname.endsWith("/events")) {
+      const cursor = url.searchParams.get("cursor") ?? "0";
+      if (mode === "terminal-burst") {
+        if (cursor === "0") {
+          return new Response(
+            JSON.stringify({
+              attempt_id: "att-1",
+              status: "SUCCEEDED",
+              terminal: true,
+              events: [{ seq: 1, event: "log", message: "first event" }],
+              next_cursor: 10,
+              diagnostic: null,
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            attempt_id: "att-1",
+            status: "SUCCEEDED",
+            terminal: true,
+            events: [{ seq: 2, event: "log", message: "trailing burst event" }],
+            next_cursor: null,
+            diagnostic: null,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          attempt_id: "att-1",
+          status: "RUNNING",
+          terminal: false,
+          events: [{ seq: 1, event: "log", message: "only event" }],
+          next_cursor: 42,
+          diagnostic: null,
+        }),
+        { status: 200 },
+      );
+    }
+    return new Response("{}", { status: 200 });
+  });
+
+  try {
+    const qc1 = makeQueryClient();
+    const mounted1 = await mountWithQuery(<AttemptHistory project="proj-1" run={run} />, qc1);
+    try {
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 30));
+      });
+      const text = mounted1.container.textContent ?? "";
+      assert.ok(text.includes("first event"), "expected initial event");
+      assert.ok(text.includes("trailing burst event"), "expected AttemptHistory to follow terminal next_cursor");
+    } finally {
+      await mounted1.unmount();
+    }
+
+    mode = "active-eof";
+    const qc2 = makeQueryClient();
+    const mounted2 = await mountWithQuery(
+      <AttemptHistory project="proj-1" run={{ ...run, status: "RUNNING" }} />,
+      qc2,
+    );
+    try {
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 30));
+      });
+      const html = mounted2.container.innerHTML;
+      assert.match(html, /<button[^>]*disabled=""[^>]*>Next events<\/button>/);
+    } finally {
+      await mounted2.unmount();
+    }
+  } finally {
+    fetchStub.restore();
+    env.restore();
+  }
 });

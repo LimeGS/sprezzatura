@@ -187,6 +187,8 @@ export function EngineProducts({ project, run }: { project: string; run: EngineR
   );
 }
 
+const ATTEMPT_PAGE_LIMIT = 50;
+
 export function AttemptHistory({
   project,
   run,
@@ -223,7 +225,10 @@ export function AttemptHistory({
   const lastIngestedEventsRef = useRef<EngineEvents | undefined>(undefined);
   const lastIngestedLogsRef = useRef<EngineLogs | undefined>(undefined);
   const exportAbortRef = useRef<AbortController | null>(null);
+  const attemptIdentityRef = useRef(`${project}:${run.run_id}`);
   const path = { project_id: project, run_id: run.run_id };
+  const trimmedLogStage = logStage.trim();
+  const trimmedLogComponent = logComponent.trim();
 
   const cancelLogExport = () => {
     exportAbortRef.current?.abort();
@@ -258,6 +263,19 @@ export function AttemptHistory({
     }
   };
 
+  useEffect(() => {
+    const nextIdentity = `${project}:${run.run_id}`;
+    if (attemptIdentityRef.current === nextIdentity) return;
+    attemptIdentityRef.current = nextIdentity;
+    setAttempt(run.attempt_id);
+    setCursor(null);
+    setLogLevel("");
+    setLogStage("");
+    setLogComponent("");
+    setIncludeHeartbeats(false);
+    resetPagination({ cancelExport: true });
+  }, [project, run.run_id, run.attempt_id]);
+
   const clearLogFilters = () => {
     setLogLevel("");
     setLogStage("");
@@ -270,7 +288,7 @@ export function AttemptHistory({
     setAutoFollow(false);
     setIsManualPage(true);
     setIsPinnedToBottom(true);
-    setOffsetHistory((prev) => [...prev, offset]);
+    setOffsetHistory((prev) => [...prev.slice(-99), offset]);
     setOffset(nextCursor);
   };
 
@@ -292,7 +310,21 @@ export function AttemptHistory({
   };
 
   const resumeLiveTail = () => {
-    const resumeCursor = view === "events" ? eventTailCursor : view === "logs" ? logTailCursor : offset;
+    const tailCursor = view === "events" ? eventTailCursor : view === "logs" ? logTailCursor : offset;
+    const resumeCursor = Math.max(tailCursor, offset);
+    if (isManualPage && offset > tailCursor) {
+      if (view === "events") {
+        if (events.data?.events?.length) {
+          setEventTail((prev) => appendTailEntries(prev, events.data.events, LIVE_TAIL_MAX_ITEMS));
+        }
+        setEventTailCursor(resumeCursor);
+      } else if (view === "logs") {
+        if (logs.data?.logs?.length) {
+          setLogTail((prev) => appendTailEntries(prev, logs.data.logs, LIVE_TAIL_MAX_ITEMS));
+        }
+        setLogTailCursor(resumeCursor);
+      }
+    }
     setAutoFollow(true);
     setIsManualPage(false);
     setIsPinnedToBottom(true);
@@ -331,7 +363,7 @@ export function AttemptHistory({
     queryFn: () =>
       api<EngineEvents>(
         "engine_attempt_events_v1_projects__project_id__engine_runs__run_id__attempts__attempt_id__events_get",
-        { path: { ...path, attempt_id: attempt }, query: { cursor: offset } },
+        { path: { ...path, attempt_id: attempt }, query: { cursor: offset, limit: ATTEMPT_PAGE_LIMIT } },
       ),
     refetchInterval: (q) => (autoFollow && q.state.data?.terminal === false ? 2500 : false),
     retry: false,
@@ -344,8 +376,8 @@ export function AttemptHistory({
       attempt,
       offset,
       logLevel,
-      logStage,
-      logComponent,
+      trimmedLogStage,
+      trimmedLogComponent,
       includeHeartbeats,
     ],
     enabled: view === "logs",
@@ -356,9 +388,10 @@ export function AttemptHistory({
           path: { ...path, attempt_id: attempt },
           query: {
             cursor: offset,
+            limit: ATTEMPT_PAGE_LIMIT,
             ...(logLevel ? { level: logLevel } : {}),
-            ...(logStage ? { stage: logStage } : {}),
-            ...(logComponent ? { component: logComponent } : {}),
+            ...(trimmedLogStage ? { stage: trimmedLogStage } : {}),
+            ...(trimmedLogComponent ? { component: trimmedLogComponent } : {}),
             heartbeats: includeHeartbeats,
           },
         },
@@ -390,9 +423,9 @@ export function AttemptHistory({
       }
     }
     const next = data.next_cursor;
-    if (autoFollow && data.terminal === false && next != null && next > offset) {
+    if (autoFollow && next != null && next > offset) {
       setEventTailCursor(next);
-      setOffsetHistory((prev) => (prev[prev.length - 1] === offset ? prev : [...prev, offset]));
+      setOffsetHistory((prev) => (prev[prev.length - 1] === offset ? prev : [...prev.slice(-99), offset]));
       setOffset(next);
     } else if (offset > eventTailCursor) {
       setEventTailCursor(offset);
@@ -411,9 +444,9 @@ export function AttemptHistory({
       }
     }
     const next = data.next_cursor;
-    if (autoFollow && data.terminal === false && next != null && next > offset) {
+    if (autoFollow && next != null && next > offset) {
       setLogTailCursor(next);
-      setOffsetHistory((prev) => (prev[prev.length - 1] === offset ? prev : [...prev, offset]));
+      setOffsetHistory((prev) => (prev[prev.length - 1] === offset ? prev : [...prev.slice(-99), offset]));
       setOffset(next);
     } else if (offset > logTailCursor) {
       setLogTailCursor(offset);
@@ -436,7 +469,7 @@ export function AttemptHistory({
     if (!autoFollow || isManualPage || !isPinnedToBottom) return;
     const el = view === "events" ? eventListRef.current : view === "logs" ? logListRef.current : null;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [view, autoFollow, isManualPage, isPinnedToBottom, displayedEvents.length, displayedLogs.length]);
+  }, [view, autoFollow, isManualPage, isPinnedToBottom, displayedEvents, displayedLogs]);
 
   const activeLogFilters = describeActiveLogFilters({
     level: logLevel,
@@ -474,8 +507,8 @@ export function AttemptHistory({
                 cursor: pageCursor,
                 limit,
                 ...(logLevel ? { level: logLevel } : {}),
-                ...(logStage ? { stage: logStage } : {}),
-                ...(logComponent ? { component: logComponent } : {}),
+                ...(trimmedLogStage ? { stage: trimmedLogStage } : {}),
+                ...(trimmedLogComponent ? { component: trimmedLogComponent } : {}),
                 heartbeats: includeHeartbeats,
               },
               signal,
@@ -498,8 +531,18 @@ export function AttemptHistory({
   };
 
   const hasPrevious = offsetHistory.length > 0;
-  const hasNextEvents = Boolean(page && page.next_cursor !== null && page.next_cursor > offset);
-  const hasNextLogs = Boolean(logPage && logPage.next_cursor !== null && logPage.next_cursor > offset);
+  const hasNextEvents = Boolean(
+    page &&
+    page.next_cursor !== null &&
+    page.next_cursor > offset &&
+    (page.terminal || page.events.length >= ATTEMPT_PAGE_LIMIT),
+  );
+  const hasNextLogs = Boolean(
+    logPage &&
+    logPage.next_cursor !== null &&
+    logPage.next_cursor > offset &&
+    (logPage.terminal || logPage.logs.length >= ATTEMPT_PAGE_LIMIT),
+  );
 
   const followToggle = (
     <Button size="sm" variant={autoFollow ? "primary" : "subtle"} aria-pressed={autoFollow} onClick={toggleAutoFollow}>
@@ -577,7 +620,7 @@ export function AttemptHistory({
       onValueChange={(next) => {
         if (next === "events" || next === "logs" || next === "report") {
           setView(next);
-          resetPagination();
+          resetPagination({ cancelExport: true });
         }
       }}
       headerExtra={<span className="break-all font-mono text-xs text-muted-foreground">{attempt}</span>}

@@ -402,7 +402,7 @@ export function MeshCanvas({
     <div className="space-y-3">
       <div
         data-mesh-stage="true"
-        className="relative h-[60vh] min-h-80 w-full overflow-hidden rounded-xl border border-border/80 bg-[#070709]"
+        className="relative h-[60vh] min-h-80 w-full overflow-hidden rounded-xl border border-border/80 bg-[#0c1524]"
       >
         <canvas
           ref={canvas}

@@ -197,7 +197,7 @@ A timing distribution describes the measured workload and host. None of these co
 
 **Effects** Anonymous files and mappings hold scratch data in spill mode. The operating system can retain mapped pages in memory.
 
-**Implementation** `python/sprezzatura/src/sprezzatura/prepared.py`, `python/sprezzatura/src/sprezzatura/_constraint_spill.py`, `engine/src/solvers/prepared.cpp`
+**Implementation** `python/sprezzatura/src/sprezzatura/prepared.py`, `engine/src/solvers/prepared.cpp`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |

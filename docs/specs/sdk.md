@@ -93,7 +93,7 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 **Effects** The adapter stages the initial workspace. A parent lock protects final publication of that workspace. A shared native lock protects verification through product publication. Spill uses temporary files and mapped arrays.
 
-**Implementation** `python/sprezzatura/src/sprezzatura/prepared.py`, `python/sprezzatura/src/sprezzatura/_constraint_spill.py`, `python/sprezzatura/src/sprezzatura/problem.py`, `python/sprezzatura/src/sprezzatura/restrict.py`, `python/sprezzatura/src/sprezzatura/global_residual.py`, `engine/src/solvers/restrict.cpp`
+**Implementation** `python/sprezzatura/src/sprezzatura/prepared.py`, `python/sprezzatura/src/sprezzatura/problem.py`, `python/sprezzatura/src/sprezzatura/restrict.py`, `python/sprezzatura/src/sprezzatura/global_residual.py`, `engine/src/solvers/restrict.cpp`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |

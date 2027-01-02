@@ -1,13 +1,14 @@
 # Prepared constraint storage
 
-The [scientific adapter](../../python/sprezzatura/src/sprezzatura/prepared.py)
+The [native prepared solver](../../engine/src/solvers/prepared.cpp), invoked by
+[`PreparedRun`](../../python/sprezzatura/src/sprezzatura/prepared.py),
 examines the six numeric NPY members in the same open file that it uses for SHA-256 verification. The members are `shape_zyx`, `nodes`,
 `coefficients`, `weights`, `targets` and `groups`. It accepts NPY header
 versions 1 and 2, little or big endian, C or Fortran order, stored or
 DEFLATE-compressed members. It rejects repeated names, unsupported types,
 incorrect dimensions and payload lengths. The maximum size is 10,000 bytes for each header and 1 MiB for the ZIP directory.
 
-The adapter limits the total uncompressed member size and the normalized
+The solver limits the total uncompressed member size and the normalized
 input size independently. Each limit is 24 MiB in resident mode or
 8,704 MiB with row spill. For N rows of width
 K, the normalized charge is `8 * (2*N*K + 3*N + 3)` bytes. It includes the two
@@ -21,12 +22,11 @@ for checks at the row and width limits.
 
 ## File-backed conversion
 
-This section describes the internal Python converter used by the [conversion fixture](../../python/sprezzatura/tests/sdk_without_core.py).
 For `PreparedRun.execute`, set `solver.spill_rows` in the native session recipe.
 For the standalone solver, use `--spill-rows`.
 
-With spill enabled, the converter validates headers before it expands arrays. It streams member data in 64 KiB blocks into anonymous files.
-The adapter validates windows of at most 8,192 rows and 65,536 slots, or one
+With spill enabled, the native converter validates headers before it expands arrays. It streams member data in 64 KiB blocks into anonymous files.
+It validates windows of at most 8,192 rows and 65,536 slots, or one
 wider row. The canonical row view has read-only, coalesced rows.
 It keeps the source slot order and the first nonzero occurrence of each repeated node.
 

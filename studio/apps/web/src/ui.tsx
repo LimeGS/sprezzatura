@@ -808,7 +808,7 @@ export function ConfirmDialogProvider({ children }: { children: ReactNode }) {
             <AlertDialogFooter>
               <AlertDialogCancel
                 ref={cancelRef}
-                className="border-[#343636] bg-transparent text-stone-200 hover:bg-secondary/70"
+                className="border-border bg-transparent text-foreground hover:bg-secondary/70"
                 onClick={() => settle(false)}
               >
                 {active.options.cancelLabel ?? "Cancel"}
@@ -1277,7 +1277,7 @@ export function Shell({ children }: { children: ReactNode }) {
                 to={to}
                 aria-current={activePath(to) ? "page" : undefined}
                 onClick={() => setMobileOpen(false)}
-                className={`flex items-center gap-4 rounded-md px-4 py-2 text-sm ${activePath(to) ? "bg-secondary text-white" : "text-stone-300 hover:bg-secondary/60"}`}
+                className={`flex items-center gap-4 rounded-md px-4 py-2 text-sm ${activePath(to) ? "bg-accent font-medium text-accent-foreground" : "text-[#c6d0e1] hover:bg-secondary/60"}`}
               >
                 <Icon className="size-5" strokeWidth={1.5} aria-hidden="true" />
                 {label}
@@ -1302,7 +1302,7 @@ export function Shell({ children }: { children: ReactNode }) {
       {desktopOpen ? (
         <aside
           id="studio-sidebar"
-          className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col overflow-y-auto border-r border-border/60 bg-[#101212] px-3 lg:flex"
+          className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col overflow-y-auto border-r border-border/60 bg-ink-900 px-3 lg:flex"
         >
           {sidebar}
         </aside>
@@ -1329,7 +1329,7 @@ export function Shell({ children }: { children: ReactNode }) {
             <SheetContent
               side="left"
               aria-describedby={undefined}
-              className="flex w-60 flex-col gap-0 overflow-y-auto bg-[#101212] px-3 lg:hidden"
+              className="flex w-60 flex-col gap-0 overflow-y-auto bg-ink-900 px-3 lg:hidden"
             >
               <SheetTitle className="sr-only">Workspace</SheetTitle>
               {sidebar}
@@ -1372,7 +1372,7 @@ export function Shell({ children }: { children: ReactNode }) {
                         <span>New</span>
                       </button>
                     </SheetTrigger>
-                    <SheetContent side="right" className="w-full max-w-md overflow-y-auto bg-[#101212] p-6">
+                    <SheetContent side="right" className="w-full max-w-md overflow-y-auto bg-ink-900 p-6">
                       <SheetHeader className="p-0 pb-4">
                         <SheetTitle>Create project</SheetTitle>
                         <SheetDescription>

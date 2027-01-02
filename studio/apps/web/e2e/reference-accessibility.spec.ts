@@ -151,7 +151,7 @@ test("contrast: controls expose native focus outlines, high-contrast borders, an
   expect(focusStyle).toEqual({
     outlineStyle: "solid",
     outlineWidth: "2px",
-    outlineColor: "rgb(212, 212, 212)",
+    outlineColor: "rgb(90, 213, 191)",
     outlineOffset: "2px",
   });
 
@@ -166,9 +166,9 @@ test("contrast: controls expose native focus outlines, high-contrast borders, an
     };
   });
   expect(selectStyle).toEqual({
-    borderColor: "rgb(110, 115, 115)",
+    borderColor: "rgb(102, 117, 138)",
     iconOpacity: "1",
-    iconColor: "rgb(163, 163, 163)",
+    iconColor: "rgb(157, 171, 192)",
   });
 
   await page.emulateMedia({ forcedColors: "active" });

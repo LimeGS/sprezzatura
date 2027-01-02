@@ -179,7 +179,7 @@ void job(const std::string& workflow_name, const std::string& name, const Json& 
     } else {
         includes(predicate, {"github.repository == 'LimeGS/sprezzatura'", "github.ref == 'refs/heads/main'"});
     }
-    if (name != "site" && !(workflow_name == "release" && name == "publish"))
+    if (!(workflow_name == "pages" && name == "deploy") && !(workflow_name == "release" && name == "publish"))
         require(config.value("permissions", Json{{"contents", "read"}}) == Json{{"contents", "read"}},
                 "unexpected job permissions");
     const auto& list = config.at("steps");
@@ -193,6 +193,19 @@ void job(const std::string& workflow_name, const std::string& name, const Json& 
         require(predicate == "always()", "fast gate must run always()");
         includes(commands, {"PLAN_RESULT", "DOCS_RESULT", "NATIVE_RESULT",
                             "PYTHON_LINT_RESULT", "STUDIO_WEB_RESULT", "STUDIO_BACKEND_RESULT"});
+        return;
+    }
+    if (workflow_name == "pages" && name == "deploy") {
+        require(config.at("runs-on") == "ubuntu-latest", "expected ubuntu-latest runner");
+        require(config.at("needs") == Json::array({"build"}), "pages deploy must depend on build");
+        require(config.at("permissions") == Json{{"pages", "write"}, {"id-token", "write"}} &&
+                    config.at("environment").at("name") == "github-pages" &&
+                    config.at("environment").at("url") == "${{ steps.deploy.outputs.page_url }}",
+                "unsafe Pages deployment");
+        includes(predicate, {"vars.SPREZZATURA_PAGES_READY == 'true'"});
+        require(list.size() == 1 && list.at(0).value("id", "") == "deploy" &&
+                    has_action_prefix(list, "actions/deploy-pages@"),
+                "unsafe Pages deployment");
         return;
     }
     const auto& checkout = list.at(0);
@@ -237,7 +250,7 @@ void job(const std::string& workflow_name, const std::string& name, const Json& 
     } else {
         require(cache_dep_path.empty(), "unexpected ubuntu-deps cache-dependency-path");
     }
-    if (name == "docs" || name == "site") {
+    if (name == "docs" || (workflow_name == "pages" && name == "build")) {
         check_node_cache(list, "tools/docs-ui/package-lock.json");
         includes(commands, {"python -m pip install --require-hashes -r docs/requirements.txt",
                             "make docs-ste PYTHON=python", "npm ci --prefix tools/docs-ui --ignore-scripts",
@@ -267,10 +280,12 @@ void job(const std::string& workflow_name, const std::string& name, const Json& 
         }
         return;
     }
-    if (name == "site") {
-        require(config.at("permissions") == Json{{"contents", "read"}, {"pages", "write"}, {"id-token", "write"}} &&
-                config.at("environment").at("name") == "github-pages" &&
-                list.back().at("if") == "vars.SPREZZATURA_PAGES_READY == 'true'", "unsafe Pages deployment");
+    if (workflow_name == "pages" && name == "build") {
+        require(!config.contains("environment"), "pages build must not target an environment");
+        require(has_action_prefix(list, "actions/upload-pages-artifact@"),
+                "missing actions/upload-pages-artifact");
+        require(!has_action_prefix(list, "actions/deploy-pages@"),
+                "pages build must not deploy");
     } else if (name == "docs") {
         require(config.at("needs") == "plan", "docs must depend on plan");
         require(setup.value("with", Json::object()).value("browser", "false") == "true", "docs needs browser deps");
@@ -487,7 +502,7 @@ int main(int argc, char** argv) try {
     workflow(docs, "gpu-qualification", {"workflow_dispatch"}, {"hardware"});
     workflow(docs, "ci-fast", {"pull_request", "push", "workflow_dispatch"},
              {"plan", "docs", "native", "python-lint", "studio-web", "studio-backend", "fast"});
-    workflow(docs, "pages", {"push", "workflow_dispatch"}, {"site"});
+    workflow(docs, "pages", {"push", "workflow_dispatch"}, {"build", "deploy"});
     workflow(docs, "release", {"push", "workflow_dispatch"},
              {"validate", "package-cpp", "package-sdk", "package-cpu-pilot", "verify-manifest", "publish"});
     context = "dispatch";

@@ -3,11 +3,13 @@
 
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <regex>
 #include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 using Json = nlohmann::json;
 using Strings = std::initializer_list<std::string>;
@@ -471,12 +473,93 @@ void ci_locks(int count, char** files) {
     for (auto name : {"ruff", "setuptools", "wheel", "build", "numpy", "uv"})
         require(names.contains(name), std::string("missing CI lock tool: ") + name);
 }
+
+void dependabot_ignore(const Json& entry, const std::string& dependency, Strings update_types) {
+    std::set<std::string> ignored;
+    if (entry.contains("ignore")) {
+        const auto& rules = entry.at("ignore");
+        require(rules.is_array(), "dependabot ignore must be a list");
+        for (const auto& rule : rules) {
+            if (rule.value("dependency-name", std::string{}) == dependency && rule.contains("update-types")) {
+                const auto& types = rule.at("update-types");
+                require(types.is_array(), "dependabot update-types must be a list");
+                for (const auto& type : types) ignored.insert(type.get<std::string>());
+            }
+        }
+    }
+    for (const auto& expected : update_types) {
+        require(ignored.contains(expected),
+                "missing dependabot ignore for " + dependency + ": " + expected);
+    }
+}
+
+void dependabot(const Json& doc) {
+    context = "dependabot";
+    require(doc.at("version") == "2", "dependabot version must be 2");
+    const auto& updates = doc.at("updates");
+    require(updates.is_array(), "dependabot updates must be a list");
+
+    std::map<std::pair<std::string, std::string>, const Json*> by_key;
+    for (const auto& entry : updates) {
+        const auto ecosystem = entry.at("package-ecosystem").get<std::string>();
+        const auto directory = entry.at("directory").get<std::string>();
+        require(!(ecosystem == "pip" && directory == "/studio"),
+                "studio must use uv, not pip");
+        require(entry.at("schedule").at("interval") == "weekly",
+                "dependabot schedule must be weekly for " + ecosystem + " " + directory);
+        require(by_key.emplace(std::make_pair(ecosystem, directory), &entry).second,
+                "duplicate dependabot entry: " + ecosystem + " " + directory);
+    }
+
+    auto find_entry = [&](const std::string& ecosystem, const std::string& directory) -> const Json& {
+        const auto it = by_key.find({ecosystem, directory});
+        require(it != by_key.end(), "missing dependabot entry: " + ecosystem + " " + directory);
+        return *it->second;
+    };
+
+    auto check_group = [](const Json& entry, const std::string& group) {
+        require(entry.contains("groups") && entry.at("groups").is_object() &&
+                entry.at("groups").contains(group),
+                "missing dependabot group: " + group);
+        const auto& patterns = entry.at("groups").at(group).at("patterns");
+        require(patterns.is_array() && !patterns.empty(),
+                "empty dependabot group patterns: " + group);
+    };
+
+    check_group(find_entry("github-actions", "/"), "actions");
+    check_group(find_entry("npm", "/studio/apps/web"), "studio-web");
+    check_group(find_entry("npm", "/tools/docs-ui"), "docs-ui");
+    check_group(find_entry("uv", "/studio"), "studio-python");
+    check_group(find_entry("pip", "/python/sprezzatura"), "python-sdk");
+    check_group(find_entry("pip", "/docs"), "docs-python");
+
+    const auto& ci_locks_entry = find_entry("pip", "/tools/ci/locks");
+    check_group(ci_locks_entry, "ci-locks");
+    dependabot_ignore(ci_locks_entry, "uv",
+                      {"version-update:semver-major",
+                       "version-update:semver-minor",
+                       "version-update:semver-patch"});
+
+    (void)find_entry("docker", "/apps/native");
+
+    const auto& studio_deploy = find_entry("docker", "/studio/deploy");
+    dependabot_ignore(studio_deploy, "python",
+                      {"version-update:semver-major",
+                       "version-update:semver-minor"});
+    dependabot_ignore(studio_deploy, "ghcr.io/astral-sh/uv",
+                      {"version-update:semver-major",
+                       "version-update:semver-minor",
+                       "version-update:semver-patch"});
+
+    const auto& studio_compose = find_entry("docker-compose", "/studio");
+    dependabot_ignore(studio_compose, "postgres", {"version-update:semver-major"});
+}
 } // namespace
 
 int main(int argc, char** argv) try {
     if (argc < 3) return 2;
     const auto docs = Json::parse(std::cin);
-    keys(docs, {"migration", "lean-pilot", "gpu-qualification", "ci-fast", "pages", "release", "action", "ubuntu-deps"});
+    keys(docs, {"migration", "lean-pilot", "gpu-qualification", "ci-fast", "pages", "release", "action", "ubuntu-deps", "dependabot"});
     for (const auto& [doc_name, doc] : docs.items()) {
         context = doc_name;
         check_expression_scopes(doc);
@@ -554,6 +637,7 @@ int main(int argc, char** argv) try {
     includes(deps_commands, {"ccache", "PIP_CACHE_DIR=", "UV_CACHE_DIR=",
                              "npm_config_cache=", "CCACHE_DIR=", "PLAYWRIGHT_BROWSERS_PATH="});
     excludes(deps_commands, {"PIP_NO_CACHE_DIR=1"});
+    dependabot(docs.at("dependabot"));
     pins(argv[1]);
     ci_locks(argc - 2, argv + 2);
     return !std::cout.flush();

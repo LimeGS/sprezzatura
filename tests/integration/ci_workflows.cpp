@@ -188,10 +188,10 @@ void job(const std::string& workflow_name, const std::string& name, const Json& 
     if (name == "fast") {
         require(config.at("runs-on") == "ubuntu-latest", "expected ubuntu-latest runner");
         require(config.at("needs") ==
-                    Json::array({"plan", "docs", "native", "python-lint", "studio-web", "studio-backend"}),
+                    Json::array({"plan", "docs", "native", "workflow-cpp", "python-lint", "studio-web", "studio-backend"}),
                 "unexpected fast gate needs");
         require(predicate == "always()", "fast gate must run always()");
-        includes(commands, {"PLAN_RESULT", "DOCS_RESULT", "NATIVE_RESULT",
+        includes(commands, {"PLAN_RESULT", "DOCS_RESULT", "NATIVE_RESULT", "WORKFLOW_CPP_RESULT",
                             "PYTHON_LINT_RESULT", "STUDIO_WEB_RESULT", "STUDIO_BACKEND_RESULT"});
         return;
     }
@@ -311,14 +311,29 @@ void job(const std::string& workflow_name, const std::string& name, const Json& 
             "npm run test:unit",
             "npm run build",
         });
+    } else if (is_ci_fast && name == "workflow-cpp") {
+        require(config.at("needs") == "plan", "workflow-cpp must depend on plan");
+        require(setup.value("with", Json::object()).value("browser", "false") == "false",
+                "workflow-cpp must not install browser deps");
+        has_cache(list, "CCACHE_DIR", "ccache-workflow-cpp");
+        includes(commands, {
+            "-DCMAKE_BUILD_TYPE=Release",
+            "-DCMAKE_CXX_COMPILER_LAUNCHER=ccache",
+            "-DWF_WERROR=ON", "-DWF_WORKFLOW=ON", "-DWF_CT=ON", "-DWF_NN=ON",
+            "\nctest --test-dir \"$RUNNER_TEMP/workflow\" --parallel 4 --output-on-failure --no-tests=error "
+            "-R '^(workflow-|scroll-audit-selftest)' -E '^workflow-sdk-package$'\n",
+        });
+        excludes(commands, {"WF_SANITIZE", "WF_TSAN", "clang-tidy", "pytest"});
     } else if (is_ci_fast && name == "studio-backend") {
         has_cache(list, "CCACHE_DIR", "ccache-studio-backend");
         has_cache(list, "UV_CACHE_DIR", "studio/uv.lock");
         includes(commands, {
             "-DCMAKE_CXX_COMPILER_LAUNCHER=ccache",
+            "-DWF_WERROR=ON",
             "pip install --require-hashes -r tools/ci/locks/ci-uv.txt",
             "uv sync --frozen --extra test --extra dev",
-            "--target sprezzatura sprezzatura-mesh wf_solver",
+            "--target sprezzatura sprezzatura-mesh sprezzatura_sdk wf_solver",
+            "STUDIO_ENGINE_BIN=\"$RUNNER_TEMP/studio-engine/sprezzatura\" make -C studio contract-check",
             "make -C studio client-check env-docs-check",
             "STUDIO_TEST_ENGINE=",
             "pytest -q --tb=short",
@@ -486,7 +501,7 @@ int main(int argc, char** argv) try {
     workflow(docs, "lean-pilot", {"workflow_call", "schedule", "workflow_dispatch"}, {"proofs-and-bridges"});
     workflow(docs, "gpu-qualification", {"workflow_dispatch"}, {"hardware"});
     workflow(docs, "ci-fast", {"pull_request", "push", "workflow_dispatch"},
-             {"plan", "docs", "native", "python-lint", "studio-web", "studio-backend", "fast"});
+             {"plan", "docs", "native", "workflow-cpp", "python-lint", "studio-web", "studio-backend", "fast"});
     workflow(docs, "pages", {"push", "workflow_dispatch"}, {"site"});
     workflow(docs, "release", {"push", "workflow_dispatch"},
              {"validate", "package-cpp", "package-sdk", "package-cpu-pilot", "verify-manifest", "publish"});

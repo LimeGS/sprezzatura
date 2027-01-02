@@ -329,11 +329,11 @@ test("admin sees 5 role-gated tabs, linux platform default, searchable bookmark 
   await page.getByRole("button", { name: "Pick from list" }).click();
   await expect(page.getByLabel("Target item")).toBeVisible();
 
-  // Click a resource bookmark and verify /resources?resource=<id> switches to Meshes tab and opens detail panel
+  // Click a resource bookmark and verify /resources?resource=<id> keeps All tab selected and opens detail panel
   await page.getByRole("link", { name: "Scroll 1 mesh v3" }).click();
   await expect(page).toHaveURL(/\/resources\?resource=res-mesh-3/);
-  await expect(page.getByRole("tab", { name: "Meshes" })).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByRole("region", { name: "Resource detail" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /^All\s+\d+$/ })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("region", { name: "Asset detail" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Scroll 1 mesh v3" })).toBeVisible();
 });
 

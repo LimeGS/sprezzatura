@@ -52,21 +52,25 @@ export function countResourcesByTab(
 }
 
 export function resourceHandoffActions(
-  resource: Pick<Resource, "id" | "kind" | "component_kind">,
+  resource: Pick<Resource, "id" | "kind" | "component_kind" | "status" | "latest_revision_id">,
+  options?: { nativeEngine?: boolean },
 ): ResourceHandoffAction[] {
   const kind = componentKind(resource);
   const encodedId = encodeURIComponent(resource.id);
+  const available = resource.status === "AVAILABLE" && Boolean(resource.latest_revision_id);
   if (kind === "ct" || kind === "field_array") {
-    return [{ label: "Open in Explorer", to: `/explorer?resource=${encodedId}`, primary: true }];
+    return available ? [{ label: "Open in Explorer", to: `/explorer?resource=${encodedId}`, primary: true }] : [];
   }
   if (kind === "mesh") {
-    return [
-      { label: "Open in Mesh flattener", to: `/mesh-flattener?resource=${encodedId}`, primary: true },
-      { label: "Open in Mesh viewer", to: "/viewer", primary: false },
-    ];
+    const actions: ResourceHandoffAction[] = [];
+    if (available) {
+      actions.push({ label: "Open in Mesh flattener", to: `/mesh-flattener?resource=${encodedId}`, primary: true });
+    }
+    actions.push({ label: "Open in Mesh viewer", to: "/viewer", primary: !available });
+    return actions;
   }
   if (kind === "fibres_afv" || kind === "lasagna") {
-    return [{ label: "Open in Engine", to: "/engine", primary: true }];
+    return options?.nativeEngine === false ? [] : [{ label: "Open in Engine", to: "/engine", primary: true }];
   }
   return [];
 }

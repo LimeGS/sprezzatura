@@ -124,6 +124,7 @@ export function ResourcesScreen() {
   const [verifyResult, setVerifyResult] = useState<Record<string, unknown> | null>(null);
   const [savedResourceId, setSavedResourceId] = useState<string | null>(null);
   const detailRef = useRef<HTMLDivElement>(null);
+  const rowButtonRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
   const [name, setName] = useState("");
   const [kind, setKind] = useState("");
   const [tags, setTags] = useState("");
@@ -441,6 +442,8 @@ export function ResourcesScreen() {
       }),
     onSuccess: () => {
       setSelected(null);
+      setSavedResourceId(null);
+      if (resourceParam) replaceRoute("/resources");
       invalidate();
     },
   });
@@ -791,7 +794,9 @@ export function ResourcesScreen() {
 
   const selectedRow = selected ? registered.find((item) => item.id === selected) : undefined;
   const detailTarget = detail.data ?? selectedRow;
-  const handoffActions = detailTarget ? resourceHandoffActions(detailTarget) : [];
+  const handoffActions = detailTarget
+    ? resourceHandoffActions(detailTarget, { nativeEngine: isNativeEngine() })
+    : [];
   const detailDrawer = selected ? (
     <div
       ref={detailRef}
@@ -799,6 +804,16 @@ export function ResourcesScreen() {
       role="region"
       aria-label="Asset detail"
       tabIndex={-1}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        const closedId = selected;
+        setSelected(null);
+        setSavedResourceId(null);
+        if (resourceParam) replaceRoute("/resources");
+        requestAnimationFrame(() => {
+          rowButtonRefs.current.get(closedId)?.focus?.();
+        });
+      }}
       className="min-w-0 rounded-lg border border-border bg-black/20 p-4 outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60"
     >
       <div className="space-y-3 border-b border-border pb-4">
@@ -1005,8 +1020,8 @@ export function ResourcesScreen() {
                               window.matchMedia("(max-width: 1023px)").matches;
                             if (isNarrow || !simple) {
                               requestAnimationFrame(() => {
-                                detailRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-                                detailRef.current?.focus({ preventScroll: true });
+                                detailRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+                                detailRef.current?.focus?.({ preventScroll: true });
                               });
                             }
                           }}
@@ -1017,6 +1032,10 @@ export function ResourcesScreen() {
                               <Icon className="size-6 shrink-0 text-stone-300" strokeWidth={1.5} aria-hidden="true" />
                               <div>
                                 <button
+                                  ref={(el) => {
+                                    if (el) rowButtonRefs.current.set(resource.id, el);
+                                    else rowButtonRefs.current.delete(resource.id);
+                                  }}
                                   type="button"
                                   aria-expanded={selected === resource.id}
                                   aria-controls={selected === resource.id ? "resource-detail" : undefined}
@@ -1290,9 +1309,9 @@ export function ResourcesScreen() {
             contentClassName="space-y-3 p-6"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs text-muted-foreground">
-                {imports.data?.imports.length ?? 0} {(imports.data?.imports.length ?? 0) === 1 ? "job" : "jobs"}
-              </span>
+              <h3 className="text-xs font-medium text-muted-foreground">
+                Import jobs · {imports.data?.imports.length ?? 0}
+              </h3>
               <Button size="sm" variant="ghost" onClick={() => void imports.refetch()}>
                 Refresh
               </Button>

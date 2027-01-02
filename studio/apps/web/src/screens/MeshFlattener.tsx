@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { listResources } from "../api/resources";
@@ -18,6 +18,7 @@ import {
   Empty,
   ErrorNotice,
   Field,
+  InlineNotice,
   Input,
   KeyValue,
   Loading,
@@ -34,13 +35,12 @@ export function MeshFlattenerScreen() {
   const canOperate = role === "operator" || role === "admin";
   const linkedRun = useSearchParam("run");
   const linkedResource = useSearchParam("resource");
-  const [sourceKind, setSourceKind] = useState<"engine" | "asset">(() =>
-    linkedResource && !linkedRun ? "asset" : "engine",
-  );
+  const [sourceKind, setSourceKind] = useState<"engine" | "asset">("engine");
   const [runId, setRunId] = useState(linkedRun ?? "");
   const [product, setProduct] = useState("");
   const [meshRevisionId, setMeshRevisionId] = useState("");
   const appliedResourceParamRef = useRef<string | null>(null);
+  const [linkedResourceNotice, setLinkedResourceNotice] = useState<string | null>(null);
   const [ctRevisionId, setCtRevisionId] = useState("");
   const [flattening, setFlattening] = useState<NativeFlatteningMode>("slim");
   const [pitchUm, setPitchUm] = useState("19.2");
@@ -53,6 +53,7 @@ export function MeshFlattenerScreen() {
     if (prevProjectId.current === project.id) return;
     prevProjectId.current = project.id;
     appliedResourceParamRef.current = null;
+    setLinkedResourceNotice(null);
     resetRetryKey();
     setSourceKind("engine");
     setRunId("");
@@ -98,21 +99,36 @@ export function MeshFlattenerScreen() {
     queryKey: ["mesh-flattener-resources", project.id],
     queryFn: () => listResources(project.id),
   });
-  const meshAssets = filterAvailableResources(resources.data?.resources, "mesh");
-  const ctAssets = filterAvailableResources(resources.data?.resources, "ct");
+  const meshAssets = useMemo(() => filterAvailableResources(resources.data?.resources, "mesh"), [resources.data]);
+  const ctAssets = useMemo(() => filterAvailableResources(resources.data?.resources, "ct"), [resources.data]);
 
   useEffect(() => {
-    if (!linkedResource || linkedRun || prevProjectId.current !== project.id) return;
+    if (!linkedResource || linkedRun || prevProjectId.current !== project.id) {
+      if (!linkedResource || linkedRun) {
+        appliedResourceParamRef.current = null;
+        setLinkedResourceNotice(null);
+      }
+      return;
+    }
     const key = `${project.id}:${linkedResource}`;
     if (appliedResourceParamRef.current === key) return;
-    setSourceKind("asset");
+    if (resources.error) {
+      appliedResourceParamRef.current = key;
+      setLinkedResourceNotice(`Linked mesh asset ${linkedResource} could not be loaded.`);
+      return;
+    }
+    if (!resources.data) return;
+    appliedResourceParamRef.current = key;
     const match = meshAssets.find((item) => item.id === linkedResource || item.latest_revision_id === linkedResource);
     if (match?.latest_revision_id) {
-      appliedResourceParamRef.current = key;
+      setSourceKind("asset");
       setMeshRevisionId(match.latest_revision_id);
       setError(null);
+      setLinkedResourceNotice(null);
+    } else {
+      setLinkedResourceNotice(`Linked mesh asset ${linkedResource} is not available in this project.`);
     }
-  }, [linkedResource, linkedRun, project.id, meshAssets]);
+  }, [linkedResource, linkedRun, project.id, meshAssets, resources.data, resources.error]);
 
   const { query: capabilities, cudssOk, surfCudaOk } = useEngineCapabilities();
 
@@ -211,6 +227,7 @@ export function MeshFlattenerScreen() {
                   value={sourceKind}
                   onChange={(e) => {
                     setSourceKind(e.target.value as "engine" | "asset");
+                    setLinkedResourceNotice(null);
                     setError(null);
                   }}
                 >
@@ -218,6 +235,7 @@ export function MeshFlattenerScreen() {
                   <option value="asset">Registered .obj mesh asset</option>
                 </Select>
               </Field>
+              {linkedResourceNotice ? <InlineNotice tone="warning">{linkedResourceNotice}</InlineNotice> : null}
 
               {sourceKind === "engine" ? (
                 <>

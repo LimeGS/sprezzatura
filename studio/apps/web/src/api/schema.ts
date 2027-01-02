@@ -354,6 +354,8 @@ export const endpoints = {
   delete_membership_v1_projects__project_id__memberships__membership_id__delete: { method: "delete", path: "/v1/projects/{project_id}/memberships/{membership_id}", body: null, pathParams: ["membership_id", "project_id"], query: [] },
   mesh_field_range_v1_projects__project_id__mesh_field_range_get: { method: "get", path: "/v1/projects/{project_id}/mesh-field-range", body: null, pathParams: ["project_id"], query: ["source_id"] },
   flatten_mesh_v1_projects__project_id__mesh_flatten_post: { method: "post", path: "/v1/projects/{project_id}/mesh-flatten", body: "MeshFlattenCreate", pathParams: ["project_id"], query: [] },
+  list_mesh_runs_v1_projects__project_id__mesh_runs_get: { method: "get", path: "/v1/projects/{project_id}/mesh-runs", body: null, pathParams: ["project_id"], query: ["cursor", "limit"] },
+  get_mesh_run_v1_projects__project_id__mesh_runs__run_id__get: { method: "get", path: "/v1/projects/{project_id}/mesh-runs/{run_id}", body: null, pathParams: ["project_id", "run_id"], query: [] },
   list_mesh_sources_v1_projects__project_id__mesh_sources_get: { method: "get", path: "/v1/projects/{project_id}/mesh-sources", body: null, pathParams: ["project_id"], query: ["cursor", "limit"] },
   declare_mesh_geometry_v1_projects__project_id__mesh_sources_geometry_put: { method: "put", path: "/v1/projects/{project_id}/mesh-sources/geometry", body: "MeshGeometryDeclare", pathParams: ["project_id"], query: [] },
   register_mesh_stream_v1_projects__project_id__mesh_streams_post: { method: "post", path: "/v1/projects/{project_id}/mesh-streams", body: "MeshStreamCreate", pathParams: ["project_id"], query: [] },

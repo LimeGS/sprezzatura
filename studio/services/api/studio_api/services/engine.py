@@ -56,6 +56,17 @@ def project_dir(project_id: str) -> Path:
     return private(folder)
 
 
+def existing_project_dir(project_id: str) -> Path | None:
+    """Read-only lookup of a project's native engine directory without creating it."""
+    root = settings().data_root / "engine"
+    if not root.exists():
+        return None
+    folder = private(root.absolute()) / digest(project_id.encode())
+    if not folder.is_dir():
+        return None
+    return private(folder)
+
+
 @contextmanager
 def _revision_file(path: Path, expected: int):
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as source:

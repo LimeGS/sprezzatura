@@ -18,6 +18,7 @@ import {
   Empty,
   ErrorNotice,
   Field,
+  InlineNotice,
   Input,
   KeyValue,
   Loading,
@@ -26,7 +27,7 @@ import {
   Select,
   useProject,
 } from "../ui";
-import { sortObjProducts, type EngineRun } from "./engineHelpers";
+import { canFlattenEngineRun, flattenDisabledReason, sortObjProducts, type EngineRun } from "./engineHelpers";
 import type { NativeFlatteningMode } from "./meshExtractorHelpers";
 
 export function MeshFlattenerScreen() {
@@ -84,8 +85,27 @@ export function MeshFlattenerScreen() {
       api<EngineRun>("get_engine_run_v1_projects__project_id__engine_runs__run_id__get", {
         path: { project_id: project.id, run_id: runId },
       }),
+    refetchInterval: (q) =>
+      ["QUEUED", "RUNNING", "STOP_REQUESTED"].includes(q.state.data?.status ?? "") ? 1500 : false,
     retry: false,
   });
+  const selectedDetail = selectedRunDetail.data;
+  const selectedIsIncomplete = Boolean(selectedDetail && !["SUCCEEDED", "PAUSED"].includes(selectedDetail.status));
+  const selectedIsActive = Boolean(
+    selectedDetail && ["QUEUED", "RUNNING", "STOP_REQUESTED"].includes(selectedDetail.status),
+  );
+  const selectedMissingFromCompleted = Boolean(runId && !completedRuns.some((r) => r.run_id === runId));
+
+  useEffect(() => {
+    if (
+      selectedDetail &&
+      ["SUCCEEDED", "PAUSED"].includes(selectedDetail.status) &&
+      !completedRuns.some((r) => r.run_id === selectedDetail.run_id)
+    ) {
+      void engineRuns.refetch();
+    }
+  }, [selectedDetail?.run_id, selectedDetail?.status]);
+
   const objProducts = sortObjProducts(selectedRunDetail.data?.products);
   const effectiveProduct = objProducts.includes(product) ? product : (objProducts[0] ?? "");
 
@@ -107,6 +127,7 @@ export function MeshFlattenerScreen() {
     } else if (!runId) validation = "Select a completed C++ engine run.";
     else if (selectedRunDetail.isError) validation = "Retry loading the selected run details.";
     else if (selectedRunDetail.isPending) validation = "Checking .obj products on selected run…";
+    else if (selectedIsIncomplete) validation = flattenDisabledReason(selectedDetail);
     else if (!objProducts.length) validation = "This engine run has no .obj mesh products to flatten.";
   } else if (!meshRevisionId) {
     validation = "Select a registered .obj mesh asset.";
@@ -167,11 +188,23 @@ export function MeshFlattenerScreen() {
             projectId={project.id}
             runId={activeJobId}
             title="Flattening job"
-            actions={
-              <Button asChild>
-                <Link to={`/engine?run=${encodeURIComponent(activeJobId)}`}>Open in C++ engine</Link>
-              </Button>
-            }
+            actions={(run) => {
+              const firstMesh = sortObjProducts(run?.products)[0];
+              return (
+                <div className="flex flex-wrap gap-2">
+                  {canFlattenEngineRun(run) && firstMesh ? (
+                    <Button asChild variant="subtle">
+                      <Link to={`/viewer?run=${encodeURIComponent(activeJobId)}&mesh=${encodeURIComponent(firstMesh)}`}>
+                        Open in Mesh viewer
+                      </Link>
+                    </Button>
+                  ) : null}
+                  <Button asChild>
+                    <Link to={`/engine?run=${encodeURIComponent(activeJobId)}`}>Open in C++ engine</Link>
+                  </Button>
+                </div>
+              );
+            }}
           />
         </section>
       ) : null}
@@ -214,6 +247,13 @@ export function MeshFlattenerScreen() {
                       }}
                     >
                       <option value="">Select an engine run…</option>
+                      {selectedMissingFromCompleted ? (
+                        <option value={runId} disabled>
+                          {selectedDetail
+                            ? `${selectedDetail.command} · ${selectedDetail.run_id} · ${selectedDetail.status}`
+                            : `${runId} · loading…`}
+                        </option>
+                      ) : null}
                       {completedRuns.map((r) => (
                         <option key={r.run_id} value={r.run_id}>
                           {r.command} · {r.run_id} · {r.status}
@@ -221,6 +261,15 @@ export function MeshFlattenerScreen() {
                       ))}
                     </Select>
                   </Field>
+                  {selectedIsIncomplete && selectedDetail ? (
+                    <InlineNotice tone={selectedIsActive ? "status" : "warning"}>
+                      <span role="status">
+                        Linked run {selectedDetail.run_id} is currently {selectedDetail.status}.{" "}
+                        {flattenDisabledReason(selectedDetail)}
+                        {selectedIsActive ? " This page will refresh automatically once it finishes." : ""}
+                      </span>
+                    </InlineNotice>
+                  ) : null}
                   {engineRuns.isPending ? <Loading label="Loading C++ engine runs" /> : null}
                   {engineRuns.error ? (
                     <ErrorNotice

@@ -1,13 +1,55 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { api, type DownloadStage } from "../api/client";
 import { fetchAllCursorPages, type CursorPage } from "../api/pagination";
-import type { Run } from "../api/types";
-import type { MeshModel } from "../mesh/geometry";
+import type { ViewerRun } from "../api/types";
+import type { MeshModel, ViewMode } from "../mesh/geometry";
 import { formatBytes } from "../ui";
 
 export { fetchAllCursorPages, type CursorPage };
 
 export const VIEWER_QUERY_STALE_TIME_MS = 60_000;
+
+const VIEW_MODES: readonly ViewMode[] = ["3d", "flat", "3d-ct", "flat-ct"];
+
+export function viewerRunSource(run: ViewerRun): "native" | "legacy" {
+  return run.source ?? "legacy";
+}
+
+export function viewerRunStatus(run: ViewerRun): string {
+  return run.status ?? run.state ?? "UNKNOWN";
+}
+
+export function formatViewerRunOption(run: ViewerRun): string {
+  const sourceLabel = viewerRunSource(run) === "native" ? "Native C++" : "Legacy";
+  return `${run.name} (${sourceLabel})`;
+}
+
+export function formatViewerMeshOption(model: MeshModel): string {
+  if (model.modes["flat-ct"].available) return `${model.name} (flattened + CT)`;
+  if (model.modes["3d-ct"].available) return `${model.name} (3D + CT)`;
+  if (model.modes.flat.available) return `${model.name} (flattened)`;
+  return model.name;
+}
+
+export function fallbackModeReason(mode: ViewMode): string {
+  switch (mode) {
+    case "3d":
+      return "3D mesh geometry is unavailable for this model.";
+    case "flat":
+      return "Flattened UV coordinates are unavailable for this mesh.";
+    case "3d-ct":
+      return "CT texture is unavailable for this mesh.";
+    case "flat-ct":
+      return "Flattened CT texture is unavailable for this mesh.";
+  }
+}
+
+export function modeReason(model: MeshModel, mode: ViewMode): string | null {
+  const entry = model.modes[mode];
+  if (entry.available) return null;
+  const trimmed = entry.reason?.trim();
+  return trimmed ? trimmed : fallbackModeReason(mode);
+}
 
 export function progressPercent(loaded: number, total: number | null): number | null {
   if (total === null || !Number.isFinite(total) || total <= 0) return null;
@@ -31,7 +73,7 @@ export function normalizeLinkedMeshPath(linkedMesh: string | null): string | nul
   return linkedMesh?.endsWith("-flat.obj") ? linkedMesh.slice(0, -9) + ".obj" : linkedMesh;
 }
 
-export function mergeAvailableRuns(projectId: string, runs?: Run[], linkedRun?: Run): Run[] {
+export function mergeAvailableRuns(projectId: string, runs?: ViewerRun[], linkedRun?: ViewerRun): ViewerRun[] {
   return linkedRun?.project_id === projectId && !runs?.some((run) => run.id === linkedRun.id)
     ? [linkedRun, ...(runs ?? [])]
     : (runs ?? []);
@@ -44,7 +86,7 @@ export function mergeAvailableModels(models?: MeshModel[], linkedModels?: MeshMo
   return missing.length ? [...missing, ...base] : base;
 }
 
-export function resolveActiveRunId(pickedRun: string, linkedRunId: string | null, availableRuns: Run[]): string {
+export function resolveActiveRunId(pickedRun: string, linkedRunId: string | null, availableRuns: ViewerRun[]): string {
   return (
     pickedRun ||
     (linkedRunId
@@ -64,18 +106,23 @@ export function resolveActiveModel(
   return pickedModel
     ? models?.find((item) => item.id === pickedModel)
     : linkedPath && !pickedRun
-      ? models?.find((item) => item.path === linkedPath)
+      ? models?.find((item) => item.path === linkedPath || item.name === linkedPath)
       : models?.[0];
 }
 
 export function collectModeReasons(model: MeshModel): string[] {
-  return [
-    ...new Set(
-      Object.values(model.modes)
-        .map((item) => item.reason)
-        .filter((reason): reason is string => Boolean(reason)),
-    ),
-  ];
+  const explicit = VIEW_MODES.map((mode) => model.modes[mode].reason?.trim()).filter((reason): reason is string =>
+    Boolean(reason),
+  );
+  if (explicit.length > 0) {
+    const reasons = VIEW_MODES.map((mode) => {
+      const entry = model.modes[mode];
+      if (entry.available) return null;
+      return entry.reason?.trim() || (model.modes["3d"].available ? fallbackModeReason(mode) : null);
+    }).filter((reason): reason is string => Boolean(reason));
+    return [...new Set(reasons)];
+  }
+  return [...new Set(VIEW_MODES.map((mode) => modeReason(model, mode)).filter((r): r is string => Boolean(r)))];
 }
 
 export function validatePngTextureHeader(bytes: ArrayBuffer, expectedWidth: number, expectedHeight: number): void {
@@ -90,12 +137,19 @@ export function validatePngTextureHeader(bytes: ArrayBuffer, expectedWidth: numb
   }
 }
 
-async function fetchRunsPage(projectId: string, cursor: string | null, signal?: AbortSignal): Promise<CursorPage<Run>> {
-  const page = await api<{ runs: Run[]; next_cursor: string | null }>("list_runs_v1_projects__project_id__runs_get", {
-    path: { project_id: projectId },
-    query: { limit: 100, cursor },
-    signal,
-  });
+async function fetchRunsPage(
+  projectId: string,
+  cursor: string | null,
+  signal?: AbortSignal,
+): Promise<CursorPage<ViewerRun>> {
+  const page = await api<{ runs: ViewerRun[]; next_cursor: string | null }>(
+    "list_mesh_runs_v1_projects__project_id__mesh_runs_get",
+    {
+      path: { project_id: projectId },
+      query: { limit: 100, cursor },
+      signal,
+    },
+  );
   return { items: page.runs, next_cursor: page.next_cursor };
 }
 
@@ -124,15 +178,15 @@ export function viewerRunsQueryOptions(queryClient: QueryClient, projectId: stri
   return {
     queryKey: ["mesh-viewer-runs", projectId] as const,
     queryFn: async ({ signal }: { signal?: AbortSignal }) => {
-      const firstPage = queryClient.getQueryData<CursorPage<Run>>(["mesh-viewer-runs-page-1", projectId]);
+      const firstPage = queryClient.getQueryData<CursorPage<ViewerRun>>(["mesh-viewer-runs-page-1", projectId]);
       if (!firstPage) {
-        return fetchAllCursorPages<Run>(
+        return fetchAllCursorPages<ViewerRun>(
           (cursor) => fetchRunsPage(projectId, cursor, signal),
           "Run pagination repeated a cursor.",
         );
       }
       if (!firstPage.next_cursor) return firstPage.items;
-      const rest = await fetchAllCursorPages<Run>(
+      const rest = await fetchAllCursorPages<ViewerRun>(
         (cursor) => fetchRunsPage(projectId, cursor, signal),
         "Run pagination repeated a cursor.",
         firstPage.next_cursor,
@@ -148,7 +202,7 @@ export function viewerLinkedRunQueryOptions(projectId: string, linkedRunId: stri
   return {
     queryKey: ["mesh-viewer-linked-run", projectId, linkedRunId] as const,
     queryFn: ({ signal }: { signal?: AbortSignal }) =>
-      api<Run>("get_run_v1_projects__project_id__runs__run_id__get", {
+      api<ViewerRun>("get_mesh_run_v1_projects__project_id__mesh_runs__run_id__get", {
         path: { project_id: projectId, run_id: linkedRunId! },
         signal,
       }),

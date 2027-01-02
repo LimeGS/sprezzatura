@@ -447,3 +447,205 @@ def test_stage_inputs_stages_engine_product_and_enforces_isolation(client, heade
 
 def uuid_key(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:12]
+
+
+def test_audit_event_composite_index_defined():
+    from studio_api.models import AuditEvent
+
+    index_cols = {tuple(col.name for col in idx.columns) for idx in AuditEvent.__table__.indexes}
+    assert ("project_id", "action", "object_type", "object_id") in index_cols
+
+
+def test_mesh_sources_constant_sql_query_count(client, headers, project_id):
+    from sqlalchemy import event
+    from studio_api.db import engine
+
+    root = managed_data_root(project_id)
+    root.mkdir(parents=True, exist_ok=True)
+    path = root / "batch-field.npy"
+    np.save(path, np.indices((4, 4, 4))[2].astype("float32"))
+    sha = hashlib.sha256(path.read_bytes()).hexdigest()
+    size = path.stat().st_size
+
+    expected_ids: list[str] = []
+    with SessionLocal() as session:
+        for i in range(60):
+            resource = Resource(
+                project_id=project_id,
+                name=f"Field {i:03d}",
+                kind="field_array",
+                status="AVAILABLE",
+                created_by="dev",
+            )
+            session.add(resource)
+            session.flush()
+            # Add an older revision on every 5th resource to verify only latest revision is returned.
+            if i % 5 == 0:
+                old_rev = ResourceRevision(
+                    resource_id=resource.id,
+                    revision_no=1,
+                    content_sha256=sha,
+                    bytes=size,
+                    scientific_meta={"inspection": {"kind": "npy", "shape": [4, 4, 4], "dtype": "float32"}},
+                    created_by="dev",
+                )
+                session.add(old_rev)
+                session.flush()
+                session.add(
+                    ResourceLocation(revision_id=old_rev.id, path=str(path), size=size, is_managed=True, read_only=True)
+                )
+                rev_no = 2
+            else:
+                rev_no = 1
+            revision = ResourceRevision(
+                resource_id=resource.id,
+                revision_no=rev_no,
+                content_sha256=sha,
+                bytes=size,
+                scientific_meta={
+                    "resource_kind": "field_array",
+                    "verification_scope": "FULL_FILE_SHA256",
+                    "inspection": {"kind": "npy", "shape": [4, 4, 4], "dtype": "float32"},
+                },
+                created_by="dev",
+            )
+            session.add(revision)
+            session.flush()
+            session.add(
+                ResourceLocation(revision_id=revision.id, path=str(path), size=size, is_managed=True, read_only=True)
+            )
+            expected_ids.append("asset:" + revision.id)
+        session.commit()
+
+    def count_queries(limit: int, cursor: str | None = None):
+        queries: list[str] = []
+        db_engine = engine()
+
+        def before_cursor_execute(conn, cursor_obj, statement, parameters, context, executemany):
+            queries.append(statement)
+
+        event.listen(db_engine, "before_cursor_execute", before_cursor_execute)
+        try:
+            params = {"limit": limit}
+            if cursor is not None:
+                params["cursor"] = cursor
+            resp = client.get(f"/v1/projects/{project_id}/mesh-sources", headers=headers, params=params)
+        finally:
+            event.remove(db_engine, "before_cursor_execute", before_cursor_execute)
+        assert resp.status_code == 200, resp.text
+        return resp.json(), queries
+
+    page_10, sql_10 = count_queries(10)
+    page_50, sql_50 = count_queries(50)
+
+    assert len(page_10["sources"]) == 10 and page_10["next_cursor"] is not None
+    assert len(page_50["sources"]) == 50 and page_50["next_cursor"] is not None
+    assert len(sql_50) <= 4, f"Expected <= 4 SQL queries for 50-asset page, got {len(sql_50)}: {sql_50}"
+    assert len(sql_50) == len(sql_10), (
+        f"Query count should be independent of limit: 10->{len(sql_10)}, 50->{len(sql_50)}"
+    )
+
+    page_rest, sql_rest = count_queries(50, cursor=page_50["next_cursor"])
+    assert len(page_rest["sources"]) == 10
+    assert page_rest["next_cursor"] is None
+    assert len(sql_rest) <= 5
+    returned_ids = [s["id"] for s in page_50["sources"] + page_rest["sources"]]
+    assert returned_ids == sorted(expected_ids)
+
+
+def test_mesh_sources_engine_keyset_pagination_scan_count_and_fallback(
+    client, headers, project_id, monkeypatch, tmp_path
+):
+    import base64
+
+    monkeypatch.setattr(settings(), "data_root", tmp_path)
+    monkeypatch.setattr(settings(), "engine_sha256", "a" * 64)
+    (tmp_path / "engine").mkdir(mode=0o700, exist_ok=True)
+
+    field_file = tmp_path / "eng-field.npy"
+    np.save(field_file, np.zeros((5, 6, 7), dtype="float32"))
+    raw = field_file.read_bytes()
+    sha = hashlib.sha256(raw).hexdigest()
+
+    mapping: dict[str, dict] = {}
+    run_ids: list[str] = []
+    # Create 65 completed runs (with run #49 having 2 field products to exercise mid-run boundary) plus 2 non-eligible.
+    for idx in range(65):
+        run_id = f"{idx:032x}"
+        run_ids.append(run_id)
+        prods = {"field.npy": raw, "data~field.npy": raw} if idx == 49 else {"field.npy": raw}
+        make_engine_run(project_id, run_id, status="SUCCEEDED", products=prods)
+        mapping[run_id] = {
+            "status": "SUCCEEDED",
+            "command": "run",
+            "products": {name: sha for name in prods},
+        }
+    running_id = f"{999:032x}"
+    failed_id = f"{998:032x}"
+    make_engine_run(project_id, running_id, status="RUNNING", products={"field.npy": raw})
+    make_engine_run(project_id, failed_id, status="FAILED", products={"field.npy": raw})
+    mapping[running_id] = {"status": "RUNNING", "command": "run", "products": {"field.npy": sha}}
+    mapping[failed_id] = {"status": "FAILED", "command": "run", "products": {"field.npy": sha}}
+
+    calls_per_page: list[list[str]] = []
+
+    class CountingQueue:
+        def status(self, folder: Path):
+            calls_per_page[-1].append(folder.name)
+            return mapping[folder.name]
+
+    monkeypatch.setattr(engine_service, "queue", lambda: CountingQueue())
+
+    # Page 1: limit=50 -> returns runs 0..49 (49th run emits field.npy, and its data~field.npy proves more=True).
+    calls_per_page.append([])
+    p1 = client.get(f"/v1/projects/{project_id}/mesh-sources", headers=headers, params={"limit": 50})
+    assert p1.status_code == 200, p1.text
+    d1 = p1.json()
+    assert len(d1["sources"]) == 50
+    assert d1["next_cursor"] is not None
+    # Each inspected run in page 1 was checked at most once (no second call in resolve_source).
+    assert len(calls_per_page[0]) == len(set(calls_per_page[0]))
+    assert len(calls_per_page[0]) == 50
+
+    # Page 2: limit=50 -> starts at run #49's remaining product (data~field.npy), then runs 50..64.
+    calls_per_page.append([])
+    p2 = client.get(
+        f"/v1/projects/{project_id}/mesh-sources",
+        headers=headers,
+        params={"limit": 50, "cursor": d1["next_cursor"]},
+    )
+    assert p2.status_code == 200, p2.text
+    d2 = p2.json()
+    assert len(d2["sources"]) == 16  # 1 remaining product from run #49 + 15 runs (50..64)
+    assert d2["next_cursor"] is None
+    assert len(calls_per_page[1]) == len(set(calls_per_page[1]))
+    # None of runs 0..48 from page 1 were re-scanned on page 2.
+    earlier_completed_runs = set(run_ids[:49])
+    assert earlier_completed_runs.isdisjoint(calls_per_page[1])
+
+    all_ids = [s["id"] for s in d1["sources"] + d2["sources"]]
+    assert len(all_ids) == 66
+    assert len(set(all_ids)) == 66
+    assert all_ids[49] == f"engine:{run_ids[49]}/field.npy"
+    assert all_ids[50] == f"engine:{run_ids[49]}/data~field.npy"
+
+    # Invalid / legacy cursors fall back safely to the first page.
+    for bad_cursor in (
+        "not-valid-base64!!!",
+        base64.urlsafe_b64encode(b"50").decode(),
+        base64.urlsafe_b64encode(b"{}").decode(),
+        base64.urlsafe_b64encode(b'{"p":"unknown","k":"abc"}').decode(),
+        base64.urlsafe_b64encode(b'{"p":"asset","k":"abc\\u0000def"}').decode(),
+        base64.urlsafe_b64encode(b'{"p":"engine","k":"0","prod":"a\\u0000.npy"}').decode(),
+        base64.urlsafe_b64encode(('{"p":"asset","k":"' + "a" * 300 + '"}').encode()).decode(),
+        base64.urlsafe_b64encode(('{"p":"engine","k":"0","prod":"' + "a" * 300 + '"}').encode()).decode(),
+        "A" * 2048,
+    ):
+        calls_per_page.append([])
+        resp = client.get(
+            f"/v1/projects/{project_id}/mesh-sources",
+            headers=headers,
+            params={"limit": 5, "cursor": bad_cursor},
+        )
+        assert resp.status_code == 200
+        assert [s["id"] for s in resp.json()["sources"]] == all_ids[:5]

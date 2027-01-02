@@ -58,7 +58,7 @@ def _project(root: Path, name: str) -> dict:
 
 
 BASE = "1e95682f688d"
-HEAD = "20261231_drop_unused_tables"
+HEAD = "20270101_audit_lookup_index"
 PSQL = ("docker", "compose", "exec", "-T", "db", "psql", "-XqAt", "-v", "ON_ERROR_STOP=1", "-U", "studio", "studio")
 PAYLOAD = b'{"test":true}\n'
 

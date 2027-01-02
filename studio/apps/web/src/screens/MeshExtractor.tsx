@@ -1,7 +1,6 @@
-import { useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { api, apiJson } from "../api/client";
-import { fetchAllCursorPages } from "../api/pagination";
 import { listResources } from "../api/resources";
 import type { MeshFieldRange, MeshSource } from "../api/types";
 import { FlatteningControls, OptionalCtVolumeField } from "../components/NativeMeshControls";
@@ -40,12 +39,18 @@ import {
 } from "./meshExtractorHelpers";
 
 const W_PAGE_SIZE = 200;
+const MESH_SOURCES_STALE_MS = 30_000;
+const MESH_SOURCES_GC_MS = 5 * 60_000;
+
+type MeshSourcesPage = { sources: MeshSource[]; next_cursor: string | null };
 
 export function MeshExtractorScreen() {
   const { project, role } = useProject();
+  const queryClient = useQueryClient();
   const canOperate = role === "operator" || role === "admin";
   const [search, setSearch] = useState("");
   const [sourceId, setSourceId] = useState("");
+  const [extraSources, setExtraSources] = useState<MeshSource[]>([]);
   const [ctRevisionId, setCtRevisionId] = useState("");
   const [mode, setMode] = useState("w");
   const [wStart, setWStart] = useState("0");
@@ -87,6 +92,7 @@ export function MeshExtractorScreen() {
     appliedRange.current = "";
     setSearch("");
     setSourceId("");
+    setExtraSources([]);
     setCtRevisionId("");
     setWStart("0");
     setWEnd("0");
@@ -105,19 +111,46 @@ export function MeshExtractorScreen() {
     setStreamError(null);
   }, [project.id]);
 
-  const catalog = useQuery({
-    queryKey: ["mesh-sources", project.id],
-    queryFn: ({ signal }) =>
-      fetchAllCursorPages<MeshSource>(async (cursor) => {
-        const page = await api<{ sources: MeshSource[]; next_cursor: string | null }>(
-          "list_mesh_sources_v1_projects__project_id__mesh_sources_get",
-          { path: { project_id: project.id }, query: { cursor }, signal },
-        );
-        return { items: page.sources, next_cursor: page.next_cursor };
-      }, "Source pagination repeated a cursor. Refresh the catalog."),
-    staleTime: 0,
-    gcTime: 0,
+  const catalog = useInfiniteQuery<
+    MeshSourcesPage,
+    Error,
+    InfiniteData<MeshSourcesPage, string | null>,
+    readonly [string, string],
+    string | null
+  >({
+    queryKey: ["mesh-sources", project.id] as const,
+    initialPageParam: null,
+    queryFn: async ({ pageParam, signal }) =>
+      api<MeshSourcesPage>("list_mesh_sources_v1_projects__project_id__mesh_sources_get", {
+        path: { project_id: project.id },
+        query: pageParam ? { cursor: pageParam } : {},
+        signal,
+      }),
+    getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
+    staleTime: MESH_SOURCES_STALE_MS,
+    gcTime: MESH_SOURCES_GC_MS,
   });
+
+  const allSources = useMemo(() => {
+    const pages = Array.isArray(catalog.data?.pages) ? catalog.data.pages : [];
+    const seen = new Set<string>();
+    const items: MeshSource[] = [];
+    for (const page of pages) {
+      for (const item of page.sources) {
+        if (!seen.has(item.id)) {
+          seen.add(item.id);
+          items.push(item);
+        }
+      }
+    }
+    for (const item of extraSources) {
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        items.push(item);
+      }
+    }
+    return items;
+  }, [catalog.data, extraSources]);
 
   const resources = useQuery({
     queryKey: ["mesh-extractor-ct", project.id],
@@ -153,7 +186,7 @@ export function MeshExtractorScreen() {
     ["run", "sheets", "extract-sheet"].includes(r.operation),
   );
 
-  const source = catalog.data?.find((item) => item.id === sourceId);
+  const source = allSources.find((item) => item.id === sourceId);
   const declarable = Boolean(source && !source.geometry && source.kind === "npy" && source.id.startsWith("asset:"));
 
   const fieldRange = useQuery({
@@ -206,11 +239,11 @@ export function MeshExtractorScreen() {
     applyDetected();
   }, [detectedKey, wTouched]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const selectSource = (id: string) => {
+  const selectSource = (id: string, chosenSource?: MeshSource) => {
     setError(null);
     setSourceId(id);
     appliedRange.current = "";
-    const chosen = catalog.data?.find((item) => item.id === id);
+    const chosen = chosenSource ?? allSources.find((item) => item.id === id);
     if (chosen?.kind === "zarr") setFlattening("fibre-slim");
     setFrame("");
     setVoxel("");
@@ -326,7 +359,7 @@ export function MeshExtractorScreen() {
                 path: { project_id: project.id },
                 body: { source_id: source.id, geometry: values },
               });
-              void catalog.refetch();
+              void queryClient.invalidateQueries({ queryKey: ["mesh-sources", project.id] });
             }
           : undefined,
       fingerprint: [project.id, submission],
@@ -361,11 +394,11 @@ export function MeshExtractorScreen() {
         body: { url: streamUrl.trim(), ...(streamName.trim() ? { name: streamName.trim() } : {}) },
       });
       if (!alive.current) return;
-      const refreshed = await catalog.refetch();
+      setExtraSources((prev) => [result, ...prev.filter((item) => item.id !== result.id)]);
+      await queryClient.invalidateQueries({ queryKey: ["mesh-sources", project.id] });
       if (!alive.current) return;
-      if (refreshed.error) throw refreshed.error;
       setSearch("");
-      selectSource(result.id);
+      selectSource(result.id, result);
     } catch (reason) {
       if (alive.current) setStreamError(reason);
     } finally {
@@ -374,7 +407,7 @@ export function MeshExtractorScreen() {
     }
   };
 
-  const visibleSources = (catalog.data ?? []).filter(
+  const visibleSources = allSources.filter(
     (item) =>
       item.id === sourceId ||
       `${item.name} ${item.id} ${item.kind} ${item.reason ?? ""}`.toLowerCase().includes(search.toLowerCase()),
@@ -424,7 +457,13 @@ export function MeshExtractorScreen() {
           <Panel
             title="Field source"
             actions={
-              <Button disabled={catalog.isFetching} onClick={() => void catalog.refetch()}>
+              <Button
+                disabled={catalog.isFetching}
+                onClick={() => {
+                  setExtraSources([]);
+                  void queryClient.invalidateQueries({ queryKey: ["mesh-sources", project.id] });
+                }}
+              >
                 Refresh sources
               </Button>
             }
@@ -451,9 +490,29 @@ export function MeshExtractorScreen() {
                   ))}
                 </Select>
               </Field>
+              {catalog.hasNextPage ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                  <span>
+                    Showing {allSources.length} loaded {allSources.length === 1 ? "source" : "sources"} · more available
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="subtle"
+                    disabled={catalog.isFetchingNextPage}
+                    onClick={() => void catalog.fetchNextPage()}
+                  >
+                    {catalog.isFetchingNextPage ? "Loading more…" : "Load more"}
+                  </Button>
+                </div>
+              ) : null}
               {catalog.isPending ? <Loading label="Loading field sources" /> : null}
-              {catalog.error ? <ErrorNotice error={catalog.error} onRetry={() => void catalog.refetch()} /> : null}
-              {catalog.data && !catalog.data.length ? (
+              {catalog.error ? (
+                <ErrorNotice
+                  error={catalog.error}
+                  onRetry={() => void (catalog.isFetchNextPageError ? catalog.fetchNextPage() : catalog.refetch())}
+                />
+              ) : null}
+              {catalog.data && !allSources.length ? (
                 <Empty title="No compatible fields registered">
                   Run a field solve in the{" "}
                   <Link to="/engine" className="underline">

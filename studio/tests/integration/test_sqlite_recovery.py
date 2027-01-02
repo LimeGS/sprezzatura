@@ -22,7 +22,7 @@ from studio_api.settings import settings
 ROOT = Path(__file__).resolve().parents[2]
 BASE = "1e95682f688d"
 PREVIOUS_HEAD = "20261111_import_roots"
-HEAD = "20261231_drop_unused_tables"
+HEAD = "20270101_audit_event_lookup_index"
 DROPPED_TABLES = ("bundle_members", "annotations", "credential_refs")
 PAYLOAD = b'{"stage":"fixture","verified":true}\n'
 

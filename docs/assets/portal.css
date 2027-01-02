@@ -156,10 +156,17 @@ article :is(p, pre, ul, ol, table, details, blockquote, .admonition) + p {
 }
 article a:not(.primary) {
   color: var(--accent);
+}
+article a:not(.primary, .headerlink) {
+  text-decoration-line: underline;
+  text-decoration-thickness: 1px;
   text-underline-offset: 3px;
 }
-article a:hover {
-  text-decoration: underline;
+article a:not(.primary, .headerlink):is(:hover, :focus-visible) {
+  text-decoration-thickness: 2px;
+}
+article :is(.start-links, .reader-paths, .links) a {
+  text-decoration-line: none;
 }
 article .headerlink {
   margin-left: 0.4em;

@@ -3,7 +3,7 @@ import { useId, useRef, type KeyboardEvent, type ReactNode } from "react";
 export interface ActivityTab {
   value: string;
   label: string;
-  content: ReactNode;
+  content: ReactNode | (() => ReactNode);
   contentClassName?: string;
 }
 
@@ -86,7 +86,7 @@ export function ActivityInspector({
             aria-labelledby={`${baseId}-tab-${activeTab.value}`}
             className={`flex flex-1 flex-col p-4 ${activeTab.contentClassName ?? ""}`}
           >
-            {activeTab.content}
+            {typeof activeTab.content === "function" ? activeTab.content() : activeTab.content}
           </div>
         ) : null}
       </div>

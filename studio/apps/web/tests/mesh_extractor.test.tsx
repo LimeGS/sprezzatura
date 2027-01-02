@@ -100,7 +100,10 @@ const CT_RESOURCE: Resource = {
 function setupClient(sources: MeshSource[], ctResources: Resource[] = [CT_RESOURCE]) {
   const qc = makeQueryClient();
   qc.setQueryData(["projects", "dev"], { projects: [PROJECT] });
-  qc.setQueryData(["mesh-sources", PROJECT.id], sources);
+  qc.setQueryData(["mesh-sources", PROJECT.id], {
+    pages: [{ sources, next_cursor: null }],
+    pageParams: [null],
+  });
   qc.setQueryData(["mesh-extractor-ct", PROJECT.id], { resources: ctResources });
   qc.setQueryData(["engine-runtime"], { runtime_identity: {} });
   qc.setQueryData(["engine-capabilities"], {

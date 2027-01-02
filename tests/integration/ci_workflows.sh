@@ -45,14 +45,15 @@ printf 'steps: [\n' > "$work/broken.yml"
 expect 1 'Psych::SyntaxError' parse_yaml "$work/broken.yml"
 bash tools/ci/ci_accelerators.sh --pins > "$work/pins"
 c++ -std=c++20 -Wall -Wextra -Werror tests/integration/ci_workflows.cpp -o "$work/check"
-"$work/check" "$work/pins" < "$work/workflows" > "$work/commands"
+ci_lock_files=(tools/ci/locks/ci-*.txt)
+"$work/check" "$work/pins" "${ci_lock_files[@]}" < "$work/workflows" > "$work/commands"
 while IFS= read -r -d '' command; do
     bash -n <<< "$command"
 done < "$work/commands"
 
 reject() {
     jq "$1" "$work/workflows" > "$work/changed"
-    expect 1 "$2" "$work/check" "$work/pins" < "$work/changed"
+    expect 1 "$2" "$work/check" "$work/pins" "${ci_lock_files[@]}" < "$work/changed"
 }
 reject '.pages.jobs.site.steps[].run |= if . then sub("make docs-ste"; "echo skipped") else "" end' 'missing make docs-ste'
 reject '.pages.jobs.site.steps[].run |= if . then sub("make docs-site"; "echo skipped") else "" end' 'missing make docs-site'
@@ -67,11 +68,19 @@ reject '.migration.jobs.pilot.steps += [{"run": "cmake -DWF_SANITIZE=ON"}]' 'une
 reject '.migration.jobs."installed-science".steps[1].with."python-version" = "3.12.12"' 'unexpected Python version'
 reject '.migration.jobs."installed-science".steps[-1].with."if-no-files-found" = "error"' 'masks setup failure'
 reject '.migration.jobs."installed-science".steps[].run |= if . then sub("ctest "; "ctest -R grid ") else "" end' 'missing'
+reject '.migration.jobs.pilot.steps[].run |= if . then sub("--require-hashes "; "") else "" end' 'unhashed pip install'
+reject '.release.jobs.publish.environment.name = "production"' 'unsafe release deployment'
+reject '.release.jobs.publish.if |= sub("SPREZZATURA_RELEASE_READY"; "OTHER_VAR")' 'missing vars.SPREZZATURA_RELEASE_READY'
+reject '.release.jobs.publish.steps[].run |= if . then sub("--verify-tag"; "") else "" end' 'missing --verify-tag'
+reject '.release.jobs.publish.steps[4].uses = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"' 'missing SLSA provenance attestation'
+reject '.release.jobs."package-sdk".permissions = {"contents": "write"}' 'unexpected job permissions'
 reject '.action.runs.steps[0].run += "\nsudo true"' 'privileged command'
 cat "$work/pins" "$work/pins" > "$work/duplicate"
-expect 1 'duplicate pin' "$work/check" "$work/duplicate" < "$work/workflows"
+expect 1 'duplicate pin' "$work/check" "$work/duplicate" "${ci_lock_files[@]}" < "$work/workflows"
 sed 's/--hash=sha256:/--hash=sha256:X/' "$work/pins" > "$work/invalid"
-expect 1 'invalid hash' "$work/check" "$work/invalid" < "$work/workflows"
+expect 1 'invalid hash' "$work/check" "$work/invalid" "${ci_lock_files[@]}" < "$work/workflows"
+sed 's/--hash=sha256:/--hash=sha256:X/' tools/ci/locks/ci-build.txt > "$work/invalid-ci-lock"
+expect 1 'invalid hash' "$work/check" "$work/pins" "$work/invalid-ci-lock" tools/ci/locks/ci-lint.txt tools/ci/locks/ci-numpy.txt tools/ci/locks/ci-uv.txt < "$work/workflows"
 
 cd "$work"
 mock 'fake tidy' <<'SH'

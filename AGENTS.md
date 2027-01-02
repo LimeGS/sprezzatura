@@ -45,6 +45,9 @@ Use Python 3.12 at the root. Follow the [build and isolation instructions](READM
 - Run `make -C studio client-check env-docs-check` and `cd studio && STUDIO_TEST_ENGINE=<build>/sprezzatura PYTHONPATH= .venv/bin/python -m pytest -q --tb=short` (after `cd studio && uv sync --frozen --extra test --extra dev`) for Studio backend checks.
 - Run `make test-packages OUT=<new-path>` for distributions.
 - Inspect the release campaign with `make qualify PLAN=1`.
+- Run `bash tests/integration/ci_workflows.sh` to validate GitHub workflows and CI lock files under `tools/ci/locks/`.
+- Verify release packaging locally with `bash tools/packaging/package-cpp.sh --output <new-path>`, `PYTHON=python3.12 bash tools/packaging/packages.sh --component sdk <new-path>`, and `python3.12 -m pip install --require-hashes -r tools/ci/locks/ci-build.txt` in a clean virtual environment.
+- Verify downloaded release assets against `SHA256SUMS` (`sha256sum --check --strict SHA256SUMS`) and `gh attestation verify <asset> --repo LimeGS/sprezzatura`.
 
 These checks do not confer release qualification.
 See [qualification](https://limegs.github.io/sprezzatura/migration/qualification/) for isolated environments,

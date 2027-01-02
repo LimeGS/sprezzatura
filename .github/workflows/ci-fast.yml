@@ -102,7 +102,7 @@ jobs:
           python-version: '3.12'
           apt: 'false'
       - name: Install pinned Ruff
-        run: python -m pip install ruff==0.17.6
+        run: python -m pip install --require-hashes -r tools/ci/locks/ci-lint.txt
       - name: Lint and check formatting for root, SDK, and Studio Python
         run: |
           ruff check tools tests benchmarks python/sprezzatura deploy/native studio/tools studio/tests/standalone
@@ -154,7 +154,7 @@ jobs:
           cmake --build "$RUNNER_TEMP/studio-engine" --target sprezzatura sprezzatura-mesh wf_solver --parallel 4
       - name: Install locked Studio Python environment
         run: |
-          python -m pip install uv==0.13.13
+          python -m pip install --require-hashes -r tools/ci/locks/ci-uv.txt
           (cd studio && uv sync --frozen --extra test --extra dev)
       - name: Check Studio client, environment docs, and pytest suite
         env:

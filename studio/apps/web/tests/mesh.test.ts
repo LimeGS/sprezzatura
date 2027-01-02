@@ -181,6 +181,150 @@ test("parseObj rejects malformed geometry, out-of-bounds indices, long lines, an
     () => parseObj(toBuffer("v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 1e308 0\nf 1/1 2/1 3/1")),
     /Display UV exceeds float32/,
   );
+  // Mixed UV / non-UV faces in both orders and within a single face.
+  assert.throws(
+    () => parseObj(toBuffer("v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nf 1 2 3\nf 1/1 2/2 3/3")),
+    /Invalid OBJ face index/,
+  );
+  assert.throws(
+    () => parseObj(toBuffer("v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nf 1/1 2/2 3/3\nf 1 2 3")),
+    /Invalid OBJ face index/,
+  );
+  assert.throws(() => parseObj(toBuffer("v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nf 1 2/1 3/1")), /Invalid OBJ face index/);
+  // Extra coordinate on v line.
+  assert.throws(() => parseObj(toBuffer("v 1 2 3 4\nf 1 1 1")), /three finite OBJ coordinates/);
+  // Unreferenced float32-overflowing vertex or UV still rejected.
+  assert.throws(
+    () => parseObj(toBuffer("v 1e308 0 0\nv -1e308 0 0\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 3 4 5")),
+    /Display coordinate exceeds float32/,
+  );
+  assert.throws(
+    () => parseObj(toBuffer("v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 1e308 0\nvt 0 0\nf 1/2 2/2 3/2")),
+    /Display UV exceeds float32/,
+  );
+});
+
+test("normals matches reference unit-normal calculation across curved multi-triangle meshes", () => {
+  const nx = 16;
+  const ny = 16;
+  const verts = (nx + 1) * (ny + 1);
+  const pos = new Float32Array(verts * 3);
+  for (let y = 0; y <= ny; y++) {
+    for (let x = 0; x <= nx; x++) {
+      const i = (y * (nx + 1) + x) * 3;
+      pos[i] = x * 0.25;
+      pos[i + 1] = y * 0.25;
+      pos[i + 2] = Math.sin(x * 0.4) * Math.cos(y * 0.4);
+    }
+  }
+  const idx = new Uint32Array(nx * ny * 6);
+  let k = 0;
+  for (let y = 0; y < ny; y++) {
+    for (let x = 0; x < nx; x++) {
+      const a = y * (nx + 1) + x;
+      const b = a + 1;
+      const c = a + (nx + 1);
+      const d = c + 1;
+      idx[k++] = a;
+      idx[k++] = b;
+      idx[k++] = d;
+      idx[k++] = a;
+      idx[k++] = d;
+      idx[k++] = c;
+    }
+  }
+
+  // Reference calculation matching the original Math.hypot-based algorithm.
+  const ref = new Float32Array(pos.length);
+  for (let i = 0; i < idx.length; i += 3) {
+    const a = idx[i] * 3;
+    const b = idx[i + 1] * 3;
+    const c = idx[i + 2] * 3;
+    const ux = pos[b] - pos[a];
+    const uy = pos[b + 1] - pos[a + 1];
+    const uz = pos[b + 2] - pos[a + 2];
+    const vx = pos[c] - pos[a];
+    const vy = pos[c + 1] - pos[a + 1];
+    const vz = pos[c + 2] - pos[a + 2];
+    const n = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
+    const scale = Math.hypot(...n) || 1;
+    for (const v of [a, b, c]) for (let axis = 0; axis < 3; axis++) ref[v + axis] += n[axis] / scale;
+  }
+  for (let i = 0; i < ref.length; i += 3) {
+    const len = Math.hypot(ref[i], ref[i + 1], ref[i + 2]) || 1;
+    for (let axis = 0; axis < 3; axis++) ref[i + axis] /= len;
+  }
+
+  const actual = normals(pos, idx);
+  assert.equal(actual.length, ref.length);
+  let maxDiff = 0;
+  for (let i = 0; i < actual.length; i++) {
+    const diff = Math.abs(actual[i] - ref[i]);
+    if (diff > maxDiff) maxDiff = diff;
+  }
+  assert.ok(maxDiff <= 1e-6, `expected normals parity within 1e-6, got ${maxDiff}`);
+});
+
+test("parseObj preserves float64 centering, exact ArrayBuffer backing, multi-chunk growth, and v//vn faces", () => {
+  // v//vn (normals without UV) and CRLF + tab formatting + float64 centering of large offsets.
+  const noUvObj = parseObj(
+    toBuffer(
+      [
+        "v\t1000000000\t2000000000\t0",
+        "v\t1000000002\t2000000000\t0",
+        "v\t1000000002\t2000000002\t0",
+        "v\t1000000000\t2000000002\t0",
+        "vn 0 0 1",
+        "f 1//1 2//1 3//1 4//1 # quad with normals only",
+      ].join("\r\n"),
+    ),
+  );
+  assert.deepEqual(noUvObj.center, [1000000001, 2000000001, 0]);
+  assert.deepEqual(Array.from(noUvObj.positions), [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]);
+  assert.equal(noUvObj.texcoords, undefined);
+  assert.equal(noUvObj.positions.byteOffset, 0);
+  assert.equal(noUvObj.positions.byteLength, noUvObj.positions.buffer.byteLength);
+  assert.equal(noUvObj.indices.byteOffset, 0);
+  assert.equal(noUvObj.indices.byteLength, noUvObj.indices.buffer.byteLength);
+
+  // Multi-chunk UV mesh (> 64 KiB) exercising growable float64/float32/uint32 buffers and numeric seam deduplication.
+  const nx = 40;
+  const ny = 40;
+  const rows: string[] = ["# multi-chunk UV grid"];
+  for (let y = 0; y <= ny; y++) {
+    for (let x = 0; x <= nx; x++) {
+      rows.push(`v ${(x + 100).toFixed(2)} ${(y - 50).toFixed(2)} ${(Math.sin(x * 0.3) * 0.5).toFixed(4)}`);
+    }
+  }
+  for (let y = 0; y <= ny; y++) {
+    for (let x = 0; x <= nx; x++) {
+      rows.push(`vt ${(x / nx).toFixed(4)} ${(y / ny).toFixed(4)}`);
+    }
+  }
+  for (let y = 0; y < ny; y++) {
+    for (let x = 0; x < nx; x++) {
+      const a = y * (nx + 1) + x + 1;
+      const b = a + 1;
+      const c = a + (nx + 1);
+      const d = c + 1;
+      rows.push(`f ${a}/${a}/1 ${b}/${b}/1 ${d}/${d}/1 ${c}/${c}/1`);
+    }
+  }
+  const uvBuf = toBuffer(rows.join("\n"));
+  assert.ok(uvBuf.byteLength > 65536, "expected test OBJ to span multiple 64 KiB decode chunks");
+
+  const parsed = parseObj(uvBuf);
+  const expectedVerts = (nx + 1) * (ny + 1);
+  assert.equal(parsed.positions.length, expectedVerts * 3);
+  assert.equal(parsed.texcoords?.length, expectedVerts * 2);
+  assert.equal(parsed.indices.length, nx * ny * 6);
+  assert.equal(parsed.normals.length, expectedVerts * 3);
+  // Every returned typed array must own an exact-sized ArrayBuffer for admitTexture and worker transfer.
+  for (const arr of [parsed.positions, parsed.indices, parsed.normals, parsed.texcoords!]) {
+    assert.equal(arr.byteOffset, 0);
+    assert.equal(arr.byteLength, arr.buffer.byteLength);
+  }
+  assert.doesNotThrow(() => admitTexture(parsed, 1024, 1024));
 });
 
 test("parsePacked parses minimal and UV-bearing packed packets and validates all invariants", () => {

@@ -13,7 +13,6 @@ import tifffile
 from scipy.ndimage import gaussian_filter, map_coordinates, zoom
 from scipy.special import expit
 
-
 PIN = "f4a8747c12cf499ead3cb25ece58ee812b20f88eb102768046b8b601c720e0d9"
 SIDE = 160
 

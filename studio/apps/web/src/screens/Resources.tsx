@@ -755,6 +755,9 @@ export function ResourcesScreen() {
                 "Register import"
               )}
             </Button>
+            <InlineNotice as="span" tone="status" className="sr-only">
+              {uploadProgress?.detail ?? ""}
+            </InlineNotice>
             <InlineNotice as="span" tone="status" className={message ? "text-xs text-teal-200/80" : "sr-only"}>
               {message ?? ""}
             </InlineNotice>

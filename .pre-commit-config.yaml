@@ -1,0 +1,69 @@
+# Local pre-commit hooks backed by repository-installed tools (no external repo fetches).
+# Install with: make install-hooks
+# Obeys AGENTS.md: never format vendor files or surface_render.py.
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check-root
+        name: ruff check (root/SDK)
+        entry: ruff check
+        language: system
+        types_or: [python, pyi]
+        files: ^(tools|tests|benchmarks|python/sprezzatura|deploy/native|studio/tools|studio/tests/standalone)/
+        exclude: (^|/)vendor/|(^|/)surface_render\.py$
+
+      - id: ruff-format-root
+        name: ruff format --check (root/SDK)
+        entry: ruff format --check
+        language: system
+        types_or: [python, pyi]
+        files: ^(tools|tests|benchmarks|python/sprezzatura|deploy/native|studio/tools|studio/tests/standalone)/
+        exclude: (^|/)vendor/|(^|/)surface_render\.py$
+
+      - id: ruff-check-studio
+        name: ruff check (studio)
+        entry: >-
+          bash -c 'if [ -x studio/.venv/bin/ruff ]; then exec studio/.venv/bin/ruff check --config studio/pyproject.toml "$@"; else exec ruff check --config studio/pyproject.toml "$@"; fi' --
+        language: system
+        types_or: [python, pyi]
+        files: ^studio/
+        exclude: (^|/)vendor/|(^|/)surface_render\.py$
+
+      - id: ruff-format-studio
+        name: ruff format --check (studio)
+        entry: >-
+          bash -c 'if [ -x studio/.venv/bin/ruff ]; then exec studio/.venv/bin/ruff format --check --config studio/pyproject.toml "$@"; else exec ruff format --check --config studio/pyproject.toml "$@"; fi' --
+        language: system
+        types_or: [python, pyi]
+        files: ^studio/
+        exclude: (^|/)vendor/|(^|/)surface_render\.py$
+
+      - id: prettier-studio-web
+        name: prettier --check (studio/apps/web)
+        entry: >-
+          bash -euo pipefail -c 'cd studio/apps/web; [ -x ./node_modules/.bin/prettier ] || { echo "prettier not installed; run (cd studio/apps/web && npm ci --no-audit --no-fund)" >&2; exit 1; }; args=(); for f in "$@"; do args+=("${f#studio/apps/web/}"); done; exec ./node_modules/.bin/prettier --check --ignore-unknown "${args[@]}"' --
+        language: system
+        files: ^studio/apps/web/
+        exclude: ^studio/apps/web/(dist|node_modules|playwright-report|test-results)/|^studio/apps/web/(src/api/schema\.ts|package-lock\.json)$|\.png$
+
+      - id: generate-commands-check
+        name: check generated SDK commands
+        entry: python3 python/sprezzatura/generate_commands.py --check
+        language: system
+        pass_filenames: false
+        files: ^(apps/native/catalogue\.json|python/sprezzatura/generate_commands\.py|python/sprezzatura/src/sprezzatura/commands\.py)$
+
+      - id: generate-mcp-docs-check
+        name: check generated MCP docs
+        entry: python3 python/sprezzatura/docs_tools/generate_mcp_docs.py --check
+        language: system
+        pass_filenames: false
+        files: ^(apps/native/mcp\.cpp|apps/native/catalogue\.json|python/sprezzatura/docs_tools/generate_mcp_docs\.py|docs/ref/native-mcp\.md)$
+
+      - id: studio-env-docs-check
+        name: check Studio env docs
+        entry: >-
+          bash -c 'py=python3; [ -x studio/.venv/bin/python ] && py=.venv/bin/python; exec make -C studio env-docs-check PY="$py"'
+        language: system
+        pass_filenames: false
+        files: ^studio/(services/|packages/|tools/generate_env_reference\.py|docs/ENVIRONMENT\.md)

@@ -37,6 +37,7 @@ void excludes(const std::string& text, Strings probes) {
 std::string steps(const Json& list, bool allow_local_deps = false) {
     static const std::regex pinned(R"(^actions/[-\w/]+@[a-f0-9]{40}$)");
     static const std::regex forbidden(R"(\bsudo\b|apt-get|--with-deps)");
+    static const std::regex pip_install(R"(\bpip\s+install\b)");
     static const std::regex expression(R"(\$\{\{.*?\}\})");
     require(list.is_array(), "expected steps");
     std::string commands = "\n";
@@ -45,11 +46,26 @@ std::string steps(const Json& list, bool allow_local_deps = false) {
             const auto action = step.at("uses").get<std::string>();
             const bool local_ok = action == guard || (allow_local_deps && action == ubuntu_deps);
             require(local_ok || std::regex_match(action, pinned), "unpinned action: " + action);
+            if (action.starts_with("actions/checkout@")) {
+                require(step.value("with", Json::object()).value("persist-credentials", "") == "false",
+                        "unsafe checkout");
+            }
+            if (action.starts_with("actions/setup-node@")) {
+                require(step.value("with", Json::object()).value("package-manager-cache", "") != "false",
+                        "disabled npm cache");
+            }
         }
         if (step.contains("run")) {
             const auto command = step.at("run").get<std::string>();
             require(!std::regex_search(command, forbidden), "privileged command");
             require(command.find('\0') == std::string::npos, "NUL in command");
+            std::istringstream lines(command);
+            std::string line;
+            while (std::getline(lines, line)) {
+                if (std::regex_search(line, pip_install)) {
+                    require(line.find("--require-hashes") != std::string::npos, "unhashed pip install");
+                }
+            }
             std::cout << std::regex_replace(command, expression, "placeholder") << '\0';
             commands += command + '\n';
         }
@@ -57,11 +73,43 @@ std::string steps(const Json& list, bool allow_local_deps = false) {
     return commands;
 }
 
+bool has_action_prefix(const Json& list, const std::string& prefix) {
+    for (const auto& step : list) {
+        if (step.contains("uses") && step.at("uses").get<std::string>().starts_with(prefix)) return true;
+    }
+    return false;
+}
+
+void has_cache(const Json& list, const std::string& path_probe, const std::string& key_probe) {
+    for (const auto& step : list) {
+        if (step.contains("uses") && step.at("uses").get<std::string>().starts_with("actions/cache@")) {
+            const auto with = step.value("with", Json::object());
+            const auto path = with.value("path", std::string{});
+            const auto key = with.value("key", std::string{});
+            if (path.find(path_probe) != std::string::npos && key.find(key_probe) != std::string::npos) { return; }
+        }
+    }
+    throw std::runtime_error("missing cache for " + path_probe);
+}
+
+void check_node_cache(const Json& list, const std::string& lockfile) {
+    for (const auto& step : list) {
+        if (step.contains("uses") && step.at("uses").get<std::string>().starts_with("actions/setup-node@")) {
+            const auto with = step.value("with", Json::object());
+            require(with.value("package-manager-cache", "") == "true", "missing npm cache");
+            require(with.value("cache-dependency-path", "") == lockfile, "wrong npm cache lockfile");
+            return;
+        }
+    }
+    throw std::runtime_error("missing actions/setup-node");
+}
+
 void sanitizers(const Json& list) {
     const auto& asan = list.at(list.size() - 2);
     const auto& tsan = list.at(list.size() - 1);
     for (const auto* step : {&asan, &tsan}) {
-        includes(step->at("run"), {"-DWF_WERROR=ON", "-DWF_CT=ON", "--no-tests=error"});
+        includes(step->at("run"),
+                 {"-DWF_WERROR=ON", "-DWF_CT=ON", "--no-tests=error", "-DCMAKE_CXX_COMPILER_LAUNCHER=ccache"});
     }
     includes(asan.at("env").at("UBSAN_OPTIONS"), {"halt_on_error=1"});
     includes(tsan.at("env").at("TSAN_OPTIONS"), {"halt_on_error=1"});
@@ -71,30 +119,58 @@ void sanitizers(const Json& list) {
                               "workflow-safe_io|workflow-worker|workflow-queue|workflow-sdk|nn)$'"});
 }
 
-void job(const std::string& name, const Json& config) {
+void job(const std::string& workflow_name, const std::string& name, const Json& config) {
     const auto timeout = config.at("timeout-minutes").get<std::string>();
     static const std::regex positive("[1-9][0-9]*");
     require(std::regex_match(timeout, positive), "invalid timeout");
     const auto predicate = config.value("if", std::string{});
     excludes(predicate, {"github.event.repository.private"});
-    if (name == "fast") {
-        excludes(predicate, {"head.repo.full_name"});
+    const bool is_ci_fast = workflow_name == "ci-fast";
+    if (is_ci_fast) {
+        excludes(predicate, {"head.repo.full_name", "refs/heads/main"});
+        require(std::stoul(timeout) <= 30, "fast budget exceeded");
+    } else if (workflow_name == "release") {
+        includes(predicate, {"github.repository == 'LimeGS/sprezzatura'", "github.event_name == 'push'",
+                             "startsWith(github.ref, 'refs/tags/v')"});
+        if (name == "publish") {
+            includes(predicate, {"vars.SPREZZATURA_RELEASE_READY == 'true'"});
+        } else {
+            includes(predicate, {"github.event_name == 'workflow_dispatch'", "github.ref == 'refs/heads/main'"});
+        }
     } else if (name == "proofs-and-bridges") {
         includes(predicate, {"github.repository == 'LimeGS/sprezzatura'", "github.ref == 'refs/heads/main'"});
     } else {
         includes(predicate, {"github.repository == 'LimeGS/sprezzatura'", "github.ref == 'refs/heads/main'"});
     }
-    if (name != "site")
+    if (name != "site" && !(workflow_name == "release" && name == "publish"))
         require(config.value("permissions", Json{{"contents", "read"}}) == Json{{"contents", "read"}},
                 "unexpected job permissions");
     const auto& list = config.at("steps");
     const bool hosted = name != "hardware" && name != "preflight" && name != "native-arm64";
     const auto commands = steps(list, hosted);
+    if (name == "fast") {
+        require(config.at("runs-on") == "ubuntu-latest", "expected ubuntu-latest runner");
+        require(config.at("needs") ==
+                    Json::array({"plan", "docs", "native", "python-lint", "studio-web", "studio-backend"}),
+                "unexpected fast gate needs");
+        require(predicate == "always()", "fast gate must run always()");
+        includes(commands, {"PLAN_RESULT", "DOCS_RESULT", "NATIVE_RESULT", "PYTHON_LINT_RESULT", "STUDIO_WEB_RESULT",
+                            "STUDIO_BACKEND_RESULT"});
+        return;
+    }
     const auto& checkout = list.at(0);
-    const auto& setup = list.at(1);
     require(checkout.at("uses").get<std::string>().starts_with("actions/checkout@") &&
                 checkout.at("with").at("persist-credentials") == "false",
             "unsafe checkout");
+    if (name == "plan") {
+        require(config.at("runs-on") == "ubuntu-latest", "expected ubuntu-latest runner");
+        require(checkout.at("with").value("fetch-depth", "") == "0", "plan needs full history");
+        require(config.at("outputs").contains("native"), "missing native plan output");
+        require(config.at("outputs").contains("base"), "missing base plan output");
+        includes(commands, {"tools/repo/check.sh affected"});
+        return;
+    }
+    const auto& setup = list.at(1);
     if (name == "native-arm64") {
         require(config.at("runs-on") == Json::array({"self-hosted", "macOS", "ARM64", "sprezzatura-ci"}),
                 "unexpected Mac runner");
@@ -116,40 +192,127 @@ void job(const std::string& name, const Json& config) {
     }
     require(config.at("runs-on") == "ubuntu-latest", "expected ubuntu-latest runner");
     require(setup.at("uses") == ubuntu_deps, "missing ubuntu-deps action");
-    if (name == "fast" || name == "site") {
+    if (name == "docs" || name == "site") {
+        check_node_cache(list, "tools/docs-ui/package-lock.json");
         includes(commands,
                  {"python -m pip install --require-hashes -r docs/requirements.txt", "make docs-ste PYTHON=python",
                   "npm ci --prefix tools/docs-ui --ignore-scripts", "make docs-site PYTHON=python"});
         excludes(commands, {"::warning::docs-ste", "docs-ste PYTHON=python ||"});
+    }
+    if (workflow_name == "release") {
+        if (name == "validate") {
+            includes(commands, {"python/sprezzatura/pyproject.toml", "tomllib"});
+        } else if (name == "package-cpp") {
+            includes(commands, {"bash tools/packaging/package-cpp.sh", "ctest --test-dir", "--no-tests=error"});
+        } else if (name == "package-sdk") {
+            includes(commands, {"pip install --require-hashes -r tools/ci/locks/ci-build.txt",
+                                "bash tools/packaging/packages.sh --component sdk"});
+        } else if (name == "package-cpu-pilot") {
+            includes(commands, {"pip install --require-hashes -r tools/ci/locks/ci-build.txt", "make test-profiles",
+                                "bash tools/packaging/package_cpu.sh"});
+        } else if (name == "verify-manifest") {
+            includes(commands, {"sha256sum --check --strict SHA256SUMS"});
+        } else if (name == "publish") {
+            require(config.at("permissions") ==
+                            Json{{"contents", "write"}, {"id-token", "write"}, {"attestations", "write"}} &&
+                        config.at("environment").at("name") == "github-release",
+                    "unsafe release deployment");
+            require(has_action_prefix(list, "actions/attest-build-provenance@"), "missing SLSA provenance attestation");
+            includes(commands, {"sha256sum --check --strict SHA256SUMS", "gh release create", "--verify-tag"});
+        }
+        return;
     }
     if (name == "site") {
         require(config.at("permissions") == Json{{"contents", "read"}, {"pages", "write"}, {"id-token", "write"}} &&
                     config.at("environment").at("name") == "github-pages" &&
                     list.back().at("if") == "vars.SPREZZATURA_PAGES_READY == 'true'",
                 "unsafe Pages deployment");
-    } else if (name == "fast") {
-        require(std::stoul(timeout) <= 30, "fast budget exceeded");
+    } else if (name == "docs") {
+        require(config.at("needs") == "plan", "docs must depend on plan");
+        require(setup.value("with", Json::object()).value("browser", "false") == "true", "docs needs browser deps");
+        has_cache(list, "PLAYWRIGHT_BROWSERS_PATH", "tools/docs-ui/package-lock.json");
         includes(commands,
-                 {"make -j4 docs-audit build/repo/specs pilot-tools\n", "make check-fast", "make docs-check",
-                  "make docs-browser-test", "-DCMAKE_BUILD_TYPE=Release", "-DWF_WERROR=ON", "-DWF_WORKFLOW=OFF",
-                  "-DWF_CT=ON", "-DWF_NN=ON", "shellcheck", "clang-format --dry-run --Werror",
-                  "npm --prefix tools/docs-ui run format:check",
+                 {"make -j4 docs-audit build/repo/specs pilot-tools\n", "make -C studio env-docs-check PY=python",
+                  "bash tests/integration/ci_workflows.sh", "make docs-check", "make docs-browser-test", "shellcheck",
+                  "clang-format --dry-run --Werror", "npm --prefix tools/docs-ui run format:check"});
+        excludes(commands, {"WF_SANITIZE", "WF_TSAN", "clang-tidy", "pytest"});
+    } else if (name == "native") {
+        require(config.at("needs") == "plan", "native must depend on plan");
+        require(setup.value("with", Json::object()).value("browser", "false") == "false",
+                "native must not install browser deps");
+        has_cache(list, "CCACHE_DIR", "ccache-ci-fast");
+        includes(commands,
+                 {"make check-fast", "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_CXX_COMPILER_LAUNCHER=ccache",
+                  "-DWF_WERROR=ON", "-DWF_WORKFLOW=OFF", "-DWF_CT=ON", "-DWF_NN=ON",
                   "make verify-pilot PYTHON=python BINARY=\"$RUNNER_TEMP/fast/sprezzatura-native\"",
                   "\nctest --test-dir \"$RUNNER_TEMP/fast\" --parallel 4 --output-on-failure --no-tests=error\n"});
         excludes(commands, {"WF_SANITIZE", "WF_TSAN", "clang-tidy", "pytest"});
-    } else if (name == "studio-web") {
-        includes(commands, {"npm run format:check", "npm run lint", "npm run build"});
-    } else if (name == "pilot" || name == "native-sanitizers" || name == "installed-science") {
+    } else if (is_ci_fast && name == "python-lint") {
+        require(setup.value("with", Json::object()).value("apt", "true") == "false", "python-lint must set apt=false");
+        includes(commands, {
+                               "pip install --require-hashes -r tools/ci/locks/ci-lint.txt",
+                               "ruff check tools tests benchmarks python/sprezzatura deploy/native studio/tools "
+                               "studio/tests/standalone",
+                               "ruff format --check tools tests benchmarks python/sprezzatura deploy/native "
+                               "studio/tools studio/tests/standalone",
+                               "cd studio && ruff check . && ruff format --check .",
+                           });
+    } else if (is_ci_fast && name == "studio-web") {
+        require(setup.value("with", Json::object()).value("apt", "true") == "false", "studio-web must set apt=false");
+        require(list.back().value("working-directory", "") == "studio/apps/web", "studio-web working-directory");
+        check_node_cache(list, "studio/apps/web/package-lock.json");
+        includes(commands, {
+                               "npm ci --no-audit --no-fund",
+                               "npm run format:check",
+                               "npm run lint",
+                               "npm run typecheck",
+                               "npm run test:unit",
+                               "npm run build",
+                           });
+    } else if (is_ci_fast && name == "studio-backend") {
+        has_cache(list, "CCACHE_DIR", "ccache-studio-backend");
+        has_cache(list, "UV_CACHE_DIR", "studio/uv.lock");
+        includes(commands, {
+                               "-DCMAKE_CXX_COMPILER_LAUNCHER=ccache",
+                               "pip install --require-hashes -r tools/ci/locks/ci-uv.txt",
+                               "uv sync --frozen --extra test --extra dev",
+                               "--target sprezzatura sprezzatura-mesh wf_solver",
+                               "make -C studio client-check env-docs-check",
+                               "STUDIO_TEST_ENGINE=",
+                               "pytest -q --tb=short",
+                           });
+    } else if (name == "cpp") {
+        has_cache(list, "CCACHE_DIR", "ccache-cpp");
+        includes(commands, {"-DCMAKE_CXX_COMPILER_LAUNCHER=ccache"});
+    } else if (name == "pilot" || name == "native-sanitizers" || name == "installed-science" ||
+               (workflow_name == "migration" && name == "studio-web")) {
         includes(predicate, {"github.event_name == 'schedule'", "inputs.target == 'linux'"});
         if (name == "pilot") {
-            includes(commands, {"bash tools/ci/run_coverage.sh", "--min-line-coverage 10",
-                                "make bench-workflow-check BUILD=\"$RUNNER_TEMP/cpu\""});
+            has_cache(list, "CCACHE_DIR", "ccache-pilot");
+            includes(commands, {"-DCMAKE_CXX_COMPILER_LAUNCHER=ccache", "bash tools/ci/run_coverage.sh",
+                                "--min-line-coverage 10", "make bench-workflow-check BUILD=\"$RUNNER_TEMP/cpu\""});
+            excludes(commands, {"WF_SANITIZE"});
         } else if (name == "native-sanitizers") {
+            has_cache(list, "CCACHE_DIR", "ccache-native-sanitizers");
             includes(commands, {"-DWF_FUZZ=ON"});
             sanitizers(list);
+        } else if (name == "studio-web") {
+            check_node_cache(list, "studio/apps/web/package-lock.json");
+            has_cache(list, "PLAYWRIGHT_BROWSERS_PATH", "studio/apps/web/package-lock.json");
+            includes(commands, {"npm run format:check", "npm run lint", "npm run build", "docker build",
+                                "-f deploy/Dockerfile.web", "--add-host api:127.0.0.1",
+                                "/usr/share/nginx/html/index.html", "nginx"});
         } else {
-            includes(commands, {"-DCMAKE_BUILD_TYPE=Release", "-DWF_WORKFLOW=ON", "-DWF_CT=ON", "-DWF_WERROR=ON",
-                                "-DWF_FUZZ=ON", "uv sync --frozen", "npm run build", "tools/ci/native_studio.sh",
+            require(setup.at("with").at("python-version") == "3.12", "unexpected Python version");
+            require(list.back().at("with").at("if-no-files-found") != "error",
+                    "test result upload masks setup failure");
+            check_node_cache(list, "studio/apps/web/package-lock.json");
+            has_cache(list, "CCACHE_DIR", "ccache-installed-science");
+            has_cache(list, "UV_CACHE_DIR", "studio/uv.lock");
+            has_cache(list, "PLAYWRIGHT_BROWSERS_PATH", "studio/apps/web/package-lock.json");
+            includes(commands, {"-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_CXX_COMPILER_LAUNCHER=ccache",
+                                "-DWF_WORKFLOW=ON", "-DWF_CT=ON", "-DWF_WERROR=ON", "-DWF_FUZZ=ON", "uv sync --frozen",
+                                "npm run build", "tools/ci/native_studio.sh",
                                 "bash tools/ci/run_clang_tidy.sh --build \"$RUNNER_TEMP/grid\" --jobs 4", "ruff check",
                                 "ruff format", "pytest",
                                 "\nctest --test-dir \"$RUNNER_TEMP/grid\" --output-on-failure --no-tests=error "
@@ -168,7 +331,14 @@ void workflow(const Json& docs, const std::string& name, Strings events, Strings
     const auto& doc = docs.at(name);
     const auto& on = doc.at("on");
     keys(on, events);
-    if (on.contains("push")) require(on.at("push").at("branches") == Json::array({"main"}), "unexpected push branches");
+    if (on.contains("push")) {
+        if (name == "release") {
+            keys(on.at("push"), {"tags"});
+            require(on.at("push").at("tags") == Json::array({"v*"}), "unexpected release tags");
+        } else {
+            require(on.at("push").at("branches") == Json::array({"main"}), "unexpected push branches");
+        }
+    }
     require(doc.at("permissions") == Json{{"contents", "read"}}, "workflow permissions");
     const auto& concurrency = doc.at("concurrency");
     if (name == "gpu-qualification") {
@@ -187,20 +357,31 @@ void workflow(const Json& docs, const std::string& name, Strings events, Strings
     for (auto key : {"CMAKE_BUILD_PARALLEL_LEVEL", "MAX_JOBS"}) require(env.at(key) == "4", key);
     for (auto key : {"OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"}) require(env.at(key) == "1", key);
     keys(doc.at("jobs"), jobs);
+    std::set<std::string> uploaded_artifacts;
     for (const auto& [id, config] : doc.at("jobs").items()) {
         context = name + "/" + id;
-        job(id, config);
+        job(name, id, config);
+        for (const auto& step : config.at("steps")) {
+            if (step.contains("uses") && step.at("uses").get<std::string>().starts_with("actions/upload-artifact@")) {
+                const auto artifact_name = step.at("with").at("name").get<std::string>();
+                require(uploaded_artifacts.insert(artifact_name).second, "duplicate artifact name: " + artifact_name);
+            }
+        }
     }
 }
 
-void pins(const char* file) {
-    context = "GPU wheels";
+void parse_lock_file(const char* file, std::set<std::string>& names, bool allow_comments) {
     std::ifstream input(file);
-    std::set<std::string> names;
+    require(bool(input), std::string("missing lock file: ") + file);
     const std::regex pinned(R"(^([a-z0-9-]+)==[\w.+]+$)");
     const std::regex digest("^--hash=sha256:[0-9a-f]{64}$");
     std::string line, next;
+    std::set<std::string> local_names;
     while (std::getline(input, line)) {
+        if (allow_comments) {
+            const auto first = line.find_first_not_of(" \t\r");
+            if (first == std::string::npos || line[first] == '#') continue;
+        }
         while (line.ends_with('\\')) {
             require(bool(std::getline(input, next)), "incomplete pin");
             line.back() = ' ';
@@ -211,24 +392,47 @@ void pins(const char* file) {
         std::smatch match;
         fields >> package;
         require(std::regex_match(package, match, pinned), "invalid pin: " + package);
-        require(names.insert(match[1]).second, "duplicate pin: " + package);
+        require(local_names.insert(match[1]).second, "duplicate pin: " + package);
+        names.insert(match[1]);
         require(bool(fields >> hash), "missing hash: " + package);
         do { require(std::regex_match(hash, digest), "invalid hash: " + package); } while (fields >> hash);
     }
+    require(!local_names.empty(), std::string("empty lock file: ") + file);
+}
+
+void pins(const char* file) {
+    context = "GPU wheels";
+    std::set<std::string> names;
+    parse_lock_file(file, names, false);
     for (auto name : {"torch", "triton", "nvidia-cudss-cu12"}) require(names.contains(name), name);
+}
+
+void ci_locks(int count, char** files) {
+    std::set<std::string> names;
+    for (int i = 0; i < count; ++i) {
+        context = std::string("CI lock ") + files[i];
+        parse_lock_file(files[i], names, true);
+    }
+    context = "CI locks";
+    for (auto name : {"ruff", "setuptools", "wheel", "build", "numpy", "uv"})
+        require(names.contains(name), std::string("missing CI lock tool: ") + name);
 }
 } // namespace
 
 int main(int argc, char** argv) try {
-    if (argc != 2) return 2;
+    if (argc < 3) return 2;
     const auto docs = Json::parse(std::cin);
-    keys(docs, {"migration", "lean-pilot", "gpu-qualification", "ci-fast", "pages", "action", "ubuntu-deps"});
+    keys(docs,
+         {"migration", "lean-pilot", "gpu-qualification", "ci-fast", "pages", "release", "action", "ubuntu-deps"});
     workflow(docs, "migration", {"schedule", "workflow_dispatch"},
              {"preflight", "native-sanitizers", "cpp", "pilot", "studio-web", "installed-science", "native-arm64"});
     workflow(docs, "lean-pilot", {"workflow_call", "schedule", "workflow_dispatch"}, {"proofs-and-bridges"});
     workflow(docs, "gpu-qualification", {"workflow_dispatch"}, {"hardware"});
-    workflow(docs, "ci-fast", {"pull_request", "push", "workflow_dispatch"}, {"fast"});
+    workflow(docs, "ci-fast", {"pull_request", "push", "workflow_dispatch"},
+             {"plan", "docs", "native", "python-lint", "studio-web", "studio-backend", "fast"});
     workflow(docs, "pages", {"push", "workflow_dispatch"}, {"site"});
+    workflow(docs, "release", {"push", "workflow_dispatch"},
+             {"validate", "package-cpp", "package-sdk", "package-cpu-pilot", "verify-manifest", "publish"});
     context = "dispatch";
     const auto& gpu = docs.at("gpu-qualification").at("on").at("workflow_dispatch").at("inputs");
     require(gpu.at("profile").at("default") == "extended" &&
@@ -245,11 +449,18 @@ int main(int argc, char** argv) try {
     context = ubuntu_deps;
     const auto& deps_action = docs.at("ubuntu-deps").at("runs").at("steps");
     static const std::regex pinned(R"(^actions/[-\w/]+@[a-f0-9]{40}$)");
-    std::string deps_commands = "\n";
+    std::string deps_commands;
+    bool has_python_cache = false;
     for (const auto& step : deps_action) {
         if (step.contains("uses")) {
             const auto u = step.at("uses").get<std::string>();
             require(std::regex_match(u, pinned), "unpinned action: " + u);
+            if (u.starts_with("actions/setup-python@")) {
+                const auto with = step.value("with", Json::object());
+                require(with.value("cache", "") == "pip", "ubuntu-deps pip cache");
+                require(!with.value("cache-dependency-path", "").empty(), "ubuntu-deps pip cache dependency path");
+                has_python_cache = true;
+            }
         }
         if (step.contains("run")) {
             static const std::regex expression(R"(\$\{\{.*?\}\})");
@@ -258,8 +469,12 @@ int main(int argc, char** argv) try {
             deps_commands += cmd + '\n';
         }
     }
-    includes(deps_commands, {"clang-tidy", "clang-format", "shellcheck"});
+    require(has_python_cache, "missing ubuntu-deps pip cache");
+    includes(deps_commands, {"ccache", "clang-tidy", "clang-format", "shellcheck", "PIP_CACHE_DIR=", "UV_CACHE_DIR=",
+                             "npm_config_cache=", "CCACHE_DIR=", "PLAYWRIGHT_BROWSERS_PATH="});
+    excludes(deps_commands, {"PIP_NO_CACHE_DIR=1"});
     pins(argv[1]);
+    ci_locks(argc - 2, argv + 2);
     return !std::cout.flush();
 } catch (const std::exception& error) {
     std::cerr << context << ": " << error.what() << '\n';

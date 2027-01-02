@@ -6,10 +6,9 @@ from dataclasses import dataclass
 from itertools import product
 
 import numpy as np
-
+import wsm
 from detector import BAND, KEEP, UNKNOWN
 from recovery import dot, unit
-import wsm
 
 HALF = 24
 ARM = 16

@@ -1,10 +1,10 @@
 PYTHON ?= python3
-.PHONY: help doctor affected sources-check check-fast parity verify-pilot test-native test-packages bench bench-stages bench-report
+.PHONY: help doctor affected sources-check check-fast check-local install-hooks parity verify-pilot test-native test-packages bench bench-stages bench-report
 help:
 	@echo "spec-check spec-trace spec-selftest docs-audit docs-check docs-site docs-serve"
 	@echo "docs-audit-test docs-portal-test docs-ui-test docs-browser-test docs-ste docs-examples docs-notebooks docs-real-ct [BUILD=build/cpp]"
 	@echo "See README.md and docs/migration/qualification.md. PLAN=1 prints a campaign without running it."
-	@echo "doctor affected sources-check check-fast test-native parity verify-pilot"
+	@echo "doctor affected sources-check check-fast check-local install-hooks test-native parity verify-pilot"
 	@echo "test-packages OUT=... | bench LOCK=... OUT=... | bench-report OUT=..."
 	@echo "bench-build [BUILD=build/cpp] | bench-check | bench-workflow-check | bench-stages OUT=... ARGS=..."
 	@echo "test-profiles OUT=... | $(CAMPAIGNS) [OUT=...] [SCIENCE_PYTHON=...]"
@@ -108,6 +108,16 @@ test-sheet-replay: build/sheet_exports_test build/compare_sheet_exports
 	    --reference-sha256 1d5a3cffcc3bd5ca93f988a71e8206fc52f1fcc0d30d3fdf183ae66f3bc214f5
 doctor check-fast:
 	@PYTHON="$(PYTHON)" bash tools/repo/check.sh $@
+install-hooks:
+	@command -v pre-commit >/dev/null || { echo "install-hooks needs pre-commit"; exit 1; }
+	@pre-commit install --install-hooks
+check-local:
+	@ruff check --extend-exclude '**/vendor/**,**/surface_render.py' tools tests benchmarks python/sprezzatura deploy/native studio/tools studio/tests/standalone
+	@ruff format --check --extend-exclude '**/vendor/**,**/surface_render.py' tools tests benchmarks python/sprezzatura deploy/native studio/tools studio/tests/standalone
+	@$(MAKE) -C studio lint
+	@$(MAKE) -C studio env-docs-check PY="$(if $(wildcard studio/.venv/bin/python),.venv/bin/python,$(PYTHON))"
+	@cd studio/apps/web && npm run typecheck && npm run test:unit
+	@$(MAKE) docs-portal-test PYTHON="$(PYTHON)"
 affected:
 	@PYTHON="$(PYTHON)" bash tools/repo/check.sh affected --base "$(or $(BASE),HEAD)"
 sources-check:

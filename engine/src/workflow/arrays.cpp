@@ -39,16 +39,21 @@ File::File(const Path& path) {
 
 File::~File() { ::close(fd_); }
 
-Bytes File::read(std::size_t offset, std::size_t count) const {
+void File::read_into(std::size_t offset, unsigned char* dst, std::size_t count) const {
     require(offset <= size_ && count <= size_ - offset, "truncated array file");
-    Bytes result(count);
     for (std::size_t done = 0; done < count;) {
-        const auto n = ::pread(fd_, result.data() + done, count - done,
+        const auto n = ::pread(fd_, dst + done, count - done,
                                static_cast<off_t>(offset + done));
         if (n < 0 && errno == EINTR) continue;
         require(n > 0, "array read failed");
         done += static_cast<std::size_t>(n);
     }
+}
+
+Bytes File::read(std::size_t offset, std::size_t count) const {
+    require(offset <= size_ && count <= size_ - offset, "truncated array file");
+    Bytes result(count);
+    read_into(offset, result.data(), count);
     return result;
 }
 
@@ -80,8 +85,6 @@ std::size_t resident_values(std::size_t memory_bytes, const char* override_text)
     return std::clamp(memory_bytes / 32, max_values, resident_ceiling);
 }
 
-namespace {
-
 // Physical memory, reduced to the control-group limit when one applies.
 std::size_t usable_memory() {
     std::size_t bytes = 0;
@@ -102,8 +105,6 @@ std::size_t usable_memory() {
     }
     return bytes;
 }
-
-}  // namespace
 
 std::size_t resident_values() {
     static const std::size_t limit = resident_values(usable_memory(), std::getenv("WF_MAX_ARRAY_VALUES"));

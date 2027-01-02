@@ -3,23 +3,22 @@
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ProcessPoolExecutor
 import json
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
-
-import numpy as np
-from scipy.ndimage import maximum_filter1d
-import tifffile
 
 import audit
 import controls
 import dataset
-from detector import KEEP, REVIEW, UNKNOWN
 import multiscale as ms
+import numpy as np
 import recover
 import recovery as rc
+import tifffile
 import track
 import wsm
+from detector import KEEP, REVIEW, UNKNOWN
+from scipy.ndimage import maximum_filter1d
 
 
 def paths(
@@ -135,19 +134,19 @@ def evaluate(
         raise ValueError("veto overridden")
     weights = np.repeat(steps, np.diff(offsets))
     one = (ev.separated & ev.drift & ev.bilateral) != 0
-    metrics = dict(
-        cube=prior.stem,
-        in_box_um=float(weights.sum()),
-        added_um=float(weights[added].sum()),
-        withdrawn_um=float(weights[removed].sum()),
-        overlapping_veto_um=float(
+    metrics = {
+        "cube": prior.stem,
+        "in_box_um": float(weights.sum()),
+        "added_um": float(weights[added].sum()),
+        "withdrawn_um": float(weights[removed].sum()),
+        "overlapping_veto_um": float(
             weights[(previous == KEEP) & (ev.candidate != 0)].sum()
         ),
-        one_veto_um=float(weights[(previous == KEEP) & one].sum()),
-        supported_keep_um=float(
+        "one_veto_um": float(weights[(previous == KEEP) & one].sum()),
+        "supported_keep_um": float(
             weights[(previous == KEEP) & (ms.repeated(ev.material))].sum()
         ),
-    )
+    }
     for label, state in (("previous", previous), ("multiscale", new)):
         for key, code in (("keep", KEEP), ("unknown", UNKNOWN), ("review", REVIEW)):
             metrics[label + "_" + key + "_um"] = float(weights[state == code].sum())
@@ -226,16 +225,16 @@ def comparison(pairs: list[dict], kind: str) -> dict:
                 ],
                 bool,
             )
-            row[key] = dict(
-                previous=int(before.sum()),
-                keep=int(after.sum()),
-                withdrawn=int((before & ~after).sum()),
-                added=int((~before & after).sum()),
-                overlapping_veto=sum(
+            row[key] = {
+                "previous": int(before.sum()),
+                "keep": int(after.sum()),
+                "withdrawn": int((before & ~after).sum()),
+                "added": int((~before & after).sum()),
+                "overlapping_veto": sum(
                     int(r["joint_keep"] and r["ms_candidate"] != 0) for r in samples
                 ),
-                one_veto=int((before & single).sum()),
-                retained_without_two_tracks=sum(
+                "one_veto": int((before & single).sum()),
+                "retained_without_two_tracks": sum(
                     r["ms_keep"] and not bool(checked)
                     for r, checked in zip(
                         samples,
@@ -244,7 +243,7 @@ def comparison(pairs: list[dict], kind: str) -> dict:
                         ),
                     )
                 ),
-            )
+            }
         report[label] = row
     return report
 

@@ -30,10 +30,12 @@ Array load_crop(const Path& path, Shape lo, Shape hi);
 Array load_crop(const Path& path, std::span<const std::size_t> lo,
                 std::span<const std::size_t> hi);
 
-/// Keep the source immutable. Use one consumer per reader, even for const crops.
+/// Keep the source immutable.
 /// The reader owns the shape and chunk references. Each crop owns its data.
-/// The cache retains a byte-budgeted LRU of decoded Zarr chunks between calls
-/// (64 MiB default; 8 MiB under tight RLIMIT_AS, keeping at least one chunk).
+/// Thread-safe: concurrent crop() and bytes() calls can share the Zarr chunk cache safely.
+/// The cache retains a byte-budgeted LRU of decoded Zarr chunks between calls,
+/// sized to one decoded Z-layer (clamped between 64 MiB and min(512 MiB, usable memory / 8),
+/// overridable via WF_ZARR_CACHE_MIB, and capped at 8 MiB under tight RLIMIT_AS, keeping at least one chunk).
 class ArrayReader {
     struct Impl;
     std::unique_ptr<Impl> impl_;
@@ -49,8 +51,10 @@ public:
     /// True when the source is a local rank-three C-order uint8 Zarr array.
     bool is_c_order_u8_3d() const;
     /// Read the crop [lo, hi).
+    /// Thread-safe: concurrent calls can share the Zarr chunk cache safely.
     Array crop(Shape lo, Shape hi) const;
     /// Read the crop [lo, hi) with one bound per stored axis.
+    /// Thread-safe: concurrent calls can share the Zarr chunk cache safely.
     Array crop(std::span<const std::size_t> lo, std::span<const std::size_t> hi) const;
     /// Rank-three C-order uint8 sources only. Writes (hi-lo) bytes in ZYX order.
     /// Thread-safe: concurrent calls can share the Zarr chunk cache safely.

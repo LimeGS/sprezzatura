@@ -5,11 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass, fields
 from itertools import combinations
 
-import numpy as np
-
 import controls
-from detector import BAND, KEEP, UNKNOWN
+import numpy as np
 import recover
+from detector import BAND, KEEP, UNKNOWN
 from recovery import dot, unit
 from tracking import advance, fibre_axis
 

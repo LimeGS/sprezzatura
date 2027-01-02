@@ -1,8 +1,11 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { api, type DownloadStage } from "../api/client";
+import { fetchAllCursorPages, type CursorPage } from "../api/pagination";
 import type { Run } from "../api/types";
 import type { MeshModel } from "../mesh/geometry";
 import { formatBytes } from "../ui";
+
+export { fetchAllCursorPages, type CursorPage };
 
 export const VIEWER_QUERY_STALE_TIME_MS = 60_000;
 
@@ -22,11 +25,6 @@ export function formatDownloadBusyLabel(stage: DownloadStage): string {
   if (stage.phase === "verifying") return "Verifying checksum…";
   const readout = formatTransferReadout(stage.loaded, stage.total);
   return readout ? `Downloading (${readout})…` : "Downloading…";
-}
-
-export interface CursorPage<T> {
-  items: T[];
-  next_cursor: string | null;
 }
 
 export function normalizeLinkedMeshPath(linkedMesh: string | null): string | null {
@@ -90,25 +88,6 @@ export function validatePngTextureHeader(bytes: ArrayBuffer, expectedWidth: numb
   ) {
     throw new Error("CT texture dimensions differ from its publication.");
   }
-}
-
-export async function fetchAllCursorPages<T>(
-  fetchPage: (cursor: string | null) => Promise<CursorPage<T>>,
-  repeatedMessage: string,
-  initialCursor: string | null = null,
-): Promise<T[]> {
-  const result: T[] = [];
-  const cursors = new Set<string>();
-  let cursor: string | null = initialCursor;
-  if (cursor) cursors.add(cursor);
-  do {
-    const page = await fetchPage(cursor);
-    result.push(...page.items);
-    cursor = page.next_cursor;
-    if (cursor && cursors.has(cursor)) throw new Error(repeatedMessage);
-    if (cursor) cursors.add(cursor);
-  } while (cursor);
-  return result;
 }
 
 async function fetchRunsPage(projectId: string, cursor: string | null, signal?: AbortSignal): Promise<CursorPage<Run>> {

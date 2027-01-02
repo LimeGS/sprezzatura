@@ -60,7 +60,7 @@ affected() {
 
 doctor() {
     local tools=() name version libc system
-    for name in cmake c++ git uv node npm lake docker nvidia-smi nvcc; do
+    for name in cmake c++ git uv ruff pre-commit node npm lake docker nvidia-smi nvcc; do
         tools+=("$name" "$(type -P "$name" || :)")
     done
     version=$("$py" --version 2>/dev/null || :)

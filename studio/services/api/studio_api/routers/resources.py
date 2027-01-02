@@ -92,7 +92,7 @@ def list_imports(
     jobs = jobs[:limit]
     show_paths = include_paths(context.role)
     return {
-        "imports": [resources_service.import_job_dict(session, job, include_paths=show_paths) for job in jobs],
+        "imports": resources_service.import_job_page(session, jobs, include_paths=show_paths),
         "total": total or 0,
         "next_cursor": next_cursor(offset + limit) if has_more else None,
     }

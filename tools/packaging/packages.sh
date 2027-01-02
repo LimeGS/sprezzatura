@@ -25,7 +25,7 @@ trap 'rm -rf -- "$work"' EXIT
 build() {
     local name=$1 revision=HEAD project=$work/$1 dest=$out/$1 prefix dist version tree pin epoch file sha
     if [[ $name == sdk ]]; then
-        prefix=python/sprezzatura dist=sprezzatura version=0.0.1.dev0
+        prefix=python/sprezzatura dist=sprezzatura
     else
         prefix=$(jq -er ".sources.$name.prefix" provenance/active.lock.json)
         dist=$(jq -er ".sources.$name.repository" provenance/active.lock.json)
@@ -36,6 +36,10 @@ build() {
         pin=$(jq -er '.tree' provenance/studio.json)
     fi
     tree=$(git rev-parse --verify "$revision:$prefix")
+    if [[ $name == sdk ]]; then
+        version=$(git show "$tree:pyproject.toml" | "$py" -I -c 'import sys, tomllib; print(tomllib.loads(sys.stdin.read())["project"]["version"])')
+        [[ -n $version ]] || { echo "missing sdk version in $prefix/pyproject.toml" >&2; exit 1; }
+    fi
     git status --porcelain -- "$prefix" > "$work/status"
     [[ ! -s $work/status && ( $name == sdk || $tree == "$pin" ) ]] ||
         { echo "unreviewed tree $name" >&2; exit 1; }

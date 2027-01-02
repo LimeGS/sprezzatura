@@ -2,13 +2,12 @@
 
 import unittest
 
-import numpy as np
-
 import check_identity
-from detector import KEEP, REVIEW, UNKNOWN
 import identity as ident
 import identity_audit as audit
 import multiscale as ms
+import numpy as np
+from detector import KEEP, REVIEW, UNKNOWN
 from test_multiscale import tube
 
 
@@ -84,15 +83,15 @@ class IdentityTests(unittest.TestCase):
         self.assertEqual(before[0], KEEP)
 
     def test_freeze_the_previous_cohort_before_scoring(self):
-        a = dict(
-            tile=2,
-            assessed=1,
-            ms_keep=1,
-            identity_keep=1,
-            wins=0,
-            ms_separated=0,
-            supported=0,
-        )
+        a = {
+            "tile": 2,
+            "assessed": 1,
+            "ms_keep": 1,
+            "identity_keep": 1,
+            "wins": 0,
+            "ms_separated": 0,
+            "supported": 0,
+        }
         b = dict(
             a,
             base_keep=0,
@@ -102,9 +101,9 @@ class IdentityTests(unittest.TestCase):
             supported=2,
             ms_separated=1,
         )
-        pair = dict(original=a, gradual=b)
-        unsupported = dict(original=a, gradual=dict(b, assessed=0))
-        moved = dict(original=a, gradual=dict(b, tile=3))
+        pair = {"original": a, "gradual": b}
+        unsupported = {"original": a, "gradual": dict(b, assessed=0)}
+        moved = {"original": a, "gradual": dict(b, tile=3)}
         self.assertTrue(audit.pending(pair))
         self.assertFalse(audit.pending(unsupported))
         self.assertFalse(audit.pending(moved))
@@ -115,13 +114,13 @@ class IdentityTests(unittest.TestCase):
         self.assertEqual(result["matched"]["original"]["withdrawn"], 0)
 
     def test_native_sample_respects_chain_boundaries(self):
-        labels = dict(
-            offsets=np.array([0, 56, 110]),
-            local_zyx=np.arange(110),
-            removed=np.arange(110) == 28,
-            status=np.ones(110),
-            assessed=np.arange(110) == 80,
-        )
+        labels = {
+            "offsets": np.array([0, 56, 110]),
+            "local_zyx": np.arange(110),
+            "removed": np.arange(110) == 28,
+            "status": np.ones(110),
+            "assessed": np.arange(110) == 80,
+        }
         selected = list(check_identity.sample_paths(labels, 0))
         self.assertEqual([x[1] for x in selected], [28, 80])
         np.testing.assert_array_equal(selected[0][2], np.arange(1, 56))

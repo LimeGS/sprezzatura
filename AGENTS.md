@@ -38,12 +38,20 @@ Report missing review or evidence as pending. Recheck fixes before handoff.
 
 Use Python 3.12 at the root. Follow the [build and isolation instructions](README.md).
 
+- Run `make install-hooks` to install local `.pre-commit-config.yaml` Git hooks.
+- Run `make check-local` for local Python Ruff, Studio lint, env docs, Studio web, and portal parity.
 - Run `make check-fast` for specifications, source integrity and unit checks.
 - Run `make verify-pilot` for native tests and the rational oracle.
 - Run `make docs-ste PYTHON=python` for controlled English checks against `records/ste-review.json`.
 - Run `shellcheck -S warning $(git ls-files '*.sh')`, `clang-format --dry-run --Werror <files>`, `npm --prefix tools/docs-ui run format:check`, and `npm --prefix studio/apps/web run lint` for local lint and formatting checks.
+- Run `ruff check tools tests benchmarks python/sprezzatura deploy/native studio/tools studio/tests/standalone` and `ruff format --check tools tests benchmarks python/sprezzatura deploy/native studio/tools studio/tests/standalone` (plus `cd studio && ruff check . && ruff format --check .`) with `ruff==0.17.6` for Python lint and formatting checks.
+- Run `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm run test:unit`, and `npm run build` in `studio/apps/web` for Studio web checks.
+- Run `make -C studio client-check env-docs-check` and `cd studio && STUDIO_TEST_ENGINE=<build>/sprezzatura PYTHONPATH= .venv/bin/python -m pytest -q --tb=short` (after `cd studio && uv sync --frozen --extra test --extra dev`) for Studio backend checks.
 - Run `make test-packages OUT=<new-path>` for distributions.
 - Inspect the release campaign with `make qualify PLAN=1`.
+- Run `bash tests/integration/ci_workflows.sh` to validate GitHub workflows and CI lock files under `tools/ci/locks/`.
+- Verify release packaging locally with `bash tools/packaging/package-cpp.sh --output <new-path>`, `PYTHON=python3.12 bash tools/packaging/packages.sh --component sdk <new-path>`, and `python3.12 -m pip install --require-hashes -r tools/ci/locks/ci-build.txt` in a clean virtual environment.
+- Verify downloaded release assets against `SHA256SUMS` (`sha256sum --check --strict SHA256SUMS`) and `gh attestation verify <asset> --repo LimeGS/sprezzatura`.
 
 These checks do not confer release qualification.
 See [qualification](https://limegs.github.io/sprezzatura/migration/qualification/) for isolated environments,

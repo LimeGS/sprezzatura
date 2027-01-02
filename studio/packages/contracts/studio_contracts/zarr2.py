@@ -146,9 +146,7 @@ def _read_v3_meta(payload: dict[str, Any]) -> ArrayMeta:
         if not isinstance(scfg, dict) or not isinstance(scfg.get("chunk_shape"), list):
             raise ZarrError("invalid Zarr v3 sharding_indexed configuration")
         inner = tuple(scfg["chunk_shape"])
-        if len(inner) != len(outer_chunks) or any(
-            type(c) is not int or not 0 < c <= 1 << 52 for c in inner
-        ):
+        if len(inner) != len(outer_chunks) or any(type(c) is not int or not 0 < c <= 1 << 52 for c in inner):
             raise ZarrError("invalid Zarr v3 inner chunk_shape")
         total_inner = 1
         for o, i in zip(outer_chunks, inner):

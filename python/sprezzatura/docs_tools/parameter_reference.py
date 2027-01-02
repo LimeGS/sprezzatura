@@ -169,7 +169,9 @@ def validate_names(data: dict[str, Any]) -> None:
         for row in rows
         if "config" in row["options"] and row["config"] != "sprezzatura-native-v1"
     }
-    if configs - {"worker"} != (CONFIGS.keys() - {"infer", "infer-tiles"}) | {"multi-turn"}:
+    if configs - {"worker"} != (CONFIGS.keys() - {"infer", "infer-tiles"}) | {
+        "multi-turn"
+    }:
         raise ValueError(f"Missing configuration reader: {configs ^ CONFIGS.keys()}")
     for entry in rows:
         command = " ".join(entry["command"])
@@ -192,7 +194,9 @@ def validate_names(data: dict[str, Any]) -> None:
             "surface-precision",
             "tiff-compression-level",
         }
-        expected_inline = INLINE.keys() - inline_extra if command in PREPARED else INLINE.keys()
+        expected_inline = (
+            INLINE.keys() - inline_extra if command in PREPARED else INLINE.keys()
+        )
         if (
             "config" in opts
             and "source" in opts
@@ -211,7 +215,9 @@ def option_sections(command: str, entry: dict[str, Any]) -> list[str]:
     inline = "config" in options and "source" in options
     lines: list[str] = []
     if options:
-        fields = {name: resolve(command, name, inline, options[name]) for name in options}
+        fields = {
+            name: resolve(command, name, inline, options[name]) for name in options
+        }
         lines.extend(["## Options", "", table(fields, "--"), ""])
     extra: dict[str, Row] = {}
     if command in RECONSTRUCTION:
@@ -313,7 +319,14 @@ def option_sections(command: str, entry: dict[str, Any]) -> list[str]:
             ]
         )
     if command == "multi-turn":
-        lines.extend(["## Multi-turn configuration", "", "See the [multi-turn recipe and constraints](../../guides/surfaces/native-sheet-extract.md).", ""])
+        lines.extend(
+            [
+                "## Multi-turn configuration",
+                "",
+                "See the [multi-turn recipe and constraints](../../guides/surfaces/native-sheet-extract.md).",
+                "",
+            ]
+        )
     if command == "worker":
         lines.extend(
             [

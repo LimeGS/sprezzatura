@@ -11,11 +11,10 @@ from importlib.resources import files
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from studio_contracts.coverage import PUBLIC_ROOT
 from studio_contracts.digests import digest
 
 from ..models import Resource, ResourceLocation, ResourceRevision, Run
-
-PUBLIC_ROOT = "https://vesuvius-challenge-open-data.s3.amazonaws.com/"
 
 
 def catalog_scan(parameters: dict) -> dict | None:

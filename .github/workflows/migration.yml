@@ -62,6 +62,13 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/ubuntu-deps
+      - name: Cache ccache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ runner.os }}-ccache-cpp-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-ccache-cpp-
       - name: Build the archived sources and run native tests
         run: |
           root="$RUNNER_TEMP/cpp"
@@ -69,7 +76,7 @@ jobs:
           bash tools/packaging/package-cpp.sh --output "$root/source"
           (cd "$root/source" && sha256sum -c SHA256SUMS)
           tar -xzf "$root/source/sprezzatura-cpp-source.tar.gz" -C "$root"
-          cmake -S "$root/sprezzatura-cpp-source" -B "$root/build" -DCMAKE_BUILD_TYPE=Release -DWF_WORKFLOW=ON -DWF_CT=ON -DWF_CURL=ON
+          cmake -S "$root/sprezzatura-cpp-source" -B "$root/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DWF_WORKFLOW=ON -DWF_CT=ON -DWF_CURL=ON
           cmake --build "$root/build" --parallel 2
           ctest --test-dir "$root/build" --output-on-failure --no-tests=error -j2
           bash tools/packaging/package-cpp.sh --output "$root/dist" --build "$root/build"
@@ -104,11 +111,18 @@ jobs:
       - uses: ./.github/actions/ubuntu-deps
         with:
           python-version: '3.12'
+      - name: Cache ccache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ runner.os }}-ccache-native-sanitizers-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-ccache-native-sanitizers-
       - name: Check instrumented engine and fuzzers under ASan and UBSan
         env:
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: |
-          cmake -S . -B "$RUNNER_TEMP/sanitized" -DWF_SANITIZE=ON -DWF_WERROR=ON -DWF_CT=ON -DWF_FUZZ=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          cmake -S . -B "$RUNNER_TEMP/sanitized" -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DWF_SANITIZE=ON -DWF_WERROR=ON -DWF_CT=ON -DWF_FUZZ=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo
           cmake --build "$RUNNER_TEMP/sanitized" --parallel 4
           ctest --test-dir "$RUNNER_TEMP/sanitized" --parallel 4 --output-on-failure --no-tests=error
           rm -rf "$RUNNER_TEMP/sanitized"
@@ -116,7 +130,7 @@ jobs:
         env:
           TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
         run: |
-          cmake -S . -B "$RUNNER_TEMP/tsan" -DWF_TSAN=ON -DWF_WERROR=ON -DWF_CT=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          cmake -S . -B "$RUNNER_TEMP/tsan" -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DWF_TSAN=ON -DWF_WERROR=ON -DWF_CT=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo
           cmake --build "$RUNNER_TEMP/tsan" --parallel 4
           ctest --test-dir "$RUNNER_TEMP/tsan" -R '^(grid-operators|field-solver|workflow-events|workflow-afv|workflow-stream_verify|workflow-safe_io|workflow-worker|workflow-queue|workflow-sdk|nn)$' --parallel 4 --output-on-failure --no-tests=error
           rm -rf "$RUNNER_TEMP/tsan"
@@ -136,11 +150,18 @@ jobs:
       - uses: ./.github/actions/ubuntu-deps
         with:
           python-version: '3.12'
-      - run: python -m pip install ruff==0.17.6 setuptools==84.2.1 wheel==0.48.0 build==1.6.1
+      - name: Cache ccache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ runner.os }}-ccache-pilot-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-ccache-pilot-
+      - run: python -m pip install --require-hashes -r tools/ci/locks/ci-lint.txt -r tools/ci/locks/ci-build.txt
       - run: |
           ruff check tools tests benchmarks python/sprezzatura deploy/native studio/tools studio/tests/standalone
           ruff format --check tools tests benchmarks python/sprezzatura deploy/native studio/tools studio/tests/standalone
-          cmake -S . -B "$RUNNER_TEMP/cpu" -DWF_CT=ON -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B "$RUNNER_TEMP/cpu" -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DWF_CT=ON -DCMAKE_BUILD_TYPE=Release
           cmake --build "$RUNNER_TEMP/cpu" --parallel 2
           ct_digest=$(sha256sum "$RUNNER_TEMP/cpu/libwf_ct.so")
           echo "CT_SHA256=${ct_digest%% *}" >> "$GITHUB_ENV"
@@ -159,7 +180,7 @@ jobs:
         run: |
           python -m venv "$RUNNER_TEMP/sdk-arrays"
           py="$RUNNER_TEMP/sdk-arrays/bin/python"
-          "$py" -m pip install numpy==2.4.6
+          "$py" -m pip install --require-hashes -r tools/ci/locks/ci-numpy.txt
           (cd "$RUNNER_TEMP/distributions" && "$py" -m pip install --no-index --no-deps --require-hashes -r science.txt)
           export WF_SOLVER_LIBRARY="$RUNNER_TEMP/cpu/libwf_solver.so"
           export SPREZZATURA_LIBRARY="$RUNNER_TEMP/cpu/libsprezzatura.so"
@@ -179,16 +200,9 @@ jobs:
           test -s "$RUNNER_TEMP/cpu-pilot/recovery.json"
       - name: Rehearse the Studio bind and PostgreSQL restore in an isolated Compose project
         run: python -I studio/tools/check_docker_backup.py
-      - name: Check instrumented native recovery and grid operators
-        env:
-          UBSAN_OPTIONS: halt_on_error=1
-        run: |
-          cmake -S . -B "$RUNNER_TEMP/sanitized" -DWF_SANITIZE=ON -DWF_CT=ON -DCMAKE_BUILD_TYPE=Debug
-          cmake --build "$RUNNER_TEMP/sanitized" --parallel 2
-          ctest --test-dir "$RUNNER_TEMP/sanitized" --output-on-failure --no-tests=error
       - name: Check gcov line coverage
         run: |
-          cmake -S . -B "$RUNNER_TEMP/cov" -DWF_COVERAGE=ON -DWF_WERROR=ON -DWF_CT=ON -DCMAKE_BUILD_TYPE=Debug
+          cmake -S . -B "$RUNNER_TEMP/cov" -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DWF_COVERAGE=ON -DWF_WERROR=ON -DWF_CT=ON -DCMAKE_BUILD_TYPE=Debug
           cmake --build "$RUNNER_TEMP/cov" --parallel 2
           ctest --test-dir "$RUNNER_TEMP/cov" -R '^(grid-operators|field-solver|workflow-events|workflow-safe_io|workflow-sdk|nn)$' --parallel 2 --output-on-failure --no-tests=error
           bash tools/ci/run_coverage.sh --build "$RUNNER_TEMP/cov" --min-line-coverage 10 --json-out "$RUNNER_TEMP/coverage.json"
@@ -210,9 +224,6 @@ jobs:
       (github.event_name == 'schedule' || inputs.target == 'linux')
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    defaults:
-      run:
-        working-directory: studio/apps/web
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -224,17 +235,37 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
-          package-manager-cache: false
+          cache: npm
+          package-manager-cache: true
+          cache-dependency-path: studio/apps/web/package-lock.json
+      - name: Cache Playwright browser
+        id: playwright-cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
+          key: ${{ runner.os }}-playwright-studio-${{ hashFiles('studio/apps/web/package-lock.json') }}
       - name: Install locked frontend and build the production bundle
+        working-directory: studio/apps/web
         run: |
           npm ci --no-audit --no-fund
           npm run format:check
           npm run lint
           npm run build
+      - name: Install Playwright Chromium
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        working-directory: studio/apps/web
+        run: npx --no-install playwright install chromium
       - name: Exercise browser requests against the reference API fixtures
+        working-directory: studio/apps/web
         run: |
-          npx --no-install playwright install chromium
           npm run test:e2e -- e2e/http-idempotency.spec.ts e2e/native-prepared.spec.ts e2e/mesh-flattener.spec.ts e2e/session-auth.spec.ts e2e/module-inputs.spec.ts
+      - name: Build and smoke-test the non-root Studio web container image
+        working-directory: studio
+        run: |
+          docker build -t sprezzatura-studio-web-test -f deploy/Dockerfile.web .
+          test "$(docker run --rm --entrypoint id sprezzatura-studio-web-test -u)" -ne 0
+          docker run --rm --entrypoint test sprezzatura-studio-web-test -s /usr/share/nginx/html/index.html
+          docker run --rm --add-host api:127.0.0.1 --entrypoint nginx sprezzatura-studio-web-test -t
 
   native-arm64:
     if: >-
@@ -259,7 +290,7 @@ jobs:
         shell: bash
         run: |
           test "$(uname -m)" = arm64
-          python -m pip install setuptools==84.2.1 wheel==0.48.0 build==1.6.1
+          python -m pip install --require-hashes -r tools/ci/locks/ci-build.txt
           cmake -S . -B "$RUNNER_TEMP/cpu" -DWF_CT=ON -DCMAKE_BUILD_TYPE=Release \
             -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
           cmake --build "$RUNNER_TEMP/cpu" --parallel 2
@@ -282,18 +313,40 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/ubuntu-deps
         with:
-          python-version: '3.12.12'
+          python-version: '3.12'
           browser: 'true'
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
-          package-manager-cache: false
+          cache: npm
+          package-manager-cache: true
+          cache-dependency-path: studio/apps/web/package-lock.json
+      - name: Cache ccache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ runner.os }}-ccache-installed-science-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-ccache-installed-science-
+      - name: Cache uv packages
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ env.UV_CACHE_DIR }}
+          key: ${{ runner.os }}-uv-${{ hashFiles('studio/uv.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-uv-
+      - name: Cache Playwright browser
+        id: playwright-cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
+          key: ${{ runner.os }}-playwright-studio-${{ hashFiles('studio/apps/web/package-lock.json') }}
       - name: Build and test the engine without any Python runtime on its launch path
         env:
           # The GPU-counter test supplies its own NVML stub.
           SPREZZATURA_NVML: ''
         run: |
-          cmake -S . -B "$RUNNER_TEMP/grid" -DCMAKE_BUILD_TYPE=Release -DWF_WORKFLOW=ON -DWF_CT=ON -DWF_GEOMETRY=ON -DWF_QUAL=ON -DWF_WERROR=ON -DWF_FUZZ=ON -DWF_FIBRE_QUALITY=ON -DWF_QUANT_OFFLINE=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+          cmake -S . -B "$RUNNER_TEMP/grid" -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DWF_WORKFLOW=ON -DWF_CT=ON -DWF_GEOMETRY=ON -DWF_QUAL=ON -DWF_WERROR=ON -DWF_FUZZ=ON -DWF_FIBRE_QUALITY=ON -DWF_QUANT_OFFLINE=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
           cmake --build "$RUNNER_TEMP/grid" --parallel 3
           bash tools/ci/build_slim_checks.sh "$RUNNER_TEMP/slim-checks"
           ctest --test-dir "$RUNNER_TEMP/grid" --output-on-failure --no-tests=error --output-junit "$RUNNER_TEMP/native.xml"
@@ -302,9 +355,12 @@ jobs:
         run: bash tools/ci/run_clang_tidy.sh --build "$RUNNER_TEMP/grid" --jobs 4
       - name: Install locked control and browser dependencies
         run: |
-          python -m pip install uv==0.13.13
+          python -m pip install --require-hashes -r tools/ci/locks/ci-uv.txt
           (cd studio && uv sync --frozen --extra test --extra dev)
-          (cd studio/apps/web && npm ci --no-audit --no-fund && npx --no-install playwright install chromium && npm run build)
+          (cd studio/apps/web && npm ci --no-audit --no-fund && npm run build)
+      - name: Install Playwright Chromium
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: (cd studio/apps/web && npx --no-install playwright install chromium)
       - name: Check Studio, the real native worker, REST, MCP and a browser
         env:
           PYTHONPYCACHEPREFIX: ''
@@ -322,4 +378,4 @@ jobs:
             ${{ runner.temp }}/native.xml
             ${{ runner.temp }}/studio.xml
           retention-days: 3
-          if-no-files-found: error
+          if-no-files-found: ${{ failure() && 'warn' || 'error' }}

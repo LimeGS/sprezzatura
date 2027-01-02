@@ -29,7 +29,7 @@ import {
 import { formatDuration } from "../lib/formatDuration";
 import { LifecycleActionBar, type LifecycleAction } from "./LifecycleActionBar";
 import { ProgressBar } from "./ui/progress";
-import { extractLatestNativeProgress, isNativeTerminal, nativeStatusTone } from "./nativeMonitorHelpers";
+import { extractLatestNativeProgress, isNativeActiveStatus, nativeStatusTone } from "./nativeMonitorHelpers";
 
 type NativeLifecycleAction = "stop" | "resume" | "verify";
 
@@ -80,7 +80,7 @@ export function NativeRunMonitor({
 
   const data = run.data;
   const attemptId = data?.attempt_id ?? "";
-  const active = Boolean(data && !isNativeTerminal(data.status) && data.status !== "PAUSED");
+  const active = Boolean(data && isNativeActiveStatus(data.status));
 
   const report = useQuery({
     queryKey: ["engine-report", projectId, runId, attemptId],
@@ -98,13 +98,6 @@ export function NativeRunMonitor({
     setEventCursor(0);
     setSeenEvents([]);
   }, [projectId, runId, attemptId]);
-
-  useEffect(() => {
-    setUntil("");
-    setBudget("");
-    setKeep("");
-    setChunk("");
-  }, [projectId, runId]);
 
   const events = useQuery({
     queryKey: ["engine-events-monitor", projectId, runId, attemptId, eventCursor],
@@ -163,24 +156,36 @@ export function NativeRunMonitor({
     },
   });
 
+  const { reset: resetContinueRun } = continueRun;
+  useEffect(() => {
+    setUntil("");
+    setBudget("");
+    setKeep("");
+    setChunk("");
+    actionKeys.current = {};
+    resetContinueRun();
+  }, [projectId, runId, resetContinueRun]);
+
   const progress = extractLatestNativeProgress(events.data?.events?.length ? events.data.events : seenEvents);
   const warningsCount = report.data?.warnings.length ?? 0;
   const errorsCount = report.data?.errors.length ?? 0;
+  const stopRequested = Boolean(
+    data &&
+    (data.status === "STOP_REQUESTED" ||
+      (data.stop_requested && ["QUEUED", "RUNNING"].includes(data.status)) ||
+      (continueRun.data?.status === "STOP_REQUESTED" &&
+        continueRun.data.attempt_id === data.attempt_id &&
+        ["QUEUED", "RUNNING"].includes(data.status))),
+  );
   const canStop =
     canOperate &&
     Boolean(selectedOp?.resume) &&
+    !stopRequested &&
     Boolean(data && ["QUEUED", "RUNNING"].includes(data.status) && !data.command.endsWith("verify"));
   const canResume = canOperate && !active && Boolean(data?.manifest_sha256 && selectedOp?.resume);
   const canVerify = canResume && Boolean(selectedOp?.verify);
   const hasContinueOptions = Boolean(
     selectedOp?.resume_stages || selectedOp?.budget || selectedOp?.keep_sweeps || (canVerify && canChunk),
-  );
-  const stopRequested = Boolean(
-    data &&
-    (data.status === "STOP_REQUESTED" ||
-      (continueRun.data?.status === "STOP_REQUESTED" &&
-        continueRun.data.attempt_id === data.attempt_id &&
-        ["QUEUED", "RUNNING"].includes(data.status))),
   );
 
   const lifecycleActions: LifecycleAction[] = [];

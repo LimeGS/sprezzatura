@@ -3158,10 +3158,10 @@ test("NativeRunMonitor submits continuation options, resets fields on success, s
     if (url.includes("/attempts")) {
       return jsonResponse({ attempts: [], next_cursor: null });
     }
-    if (url.includes("/r1") && init?.method === "POST") {
+    if ((url.includes("/r1") || url.includes("/r-err-1")) && init?.method === "POST") {
       const parsed = JSON.parse(String(init.body ?? "{}")) as { action?: string };
-      if (parsed.action === "resume" && failResumeCount > 0) {
-        failResumeCount -= 1;
+      if (parsed.action === "resume" && (url.includes("/r-err-1") || failResumeCount > 0)) {
+        if (url.includes("/r1")) failResumeCount -= 1;
         return new Response(JSON.stringify({ code: "TEMP_ERROR", message: "try again" }), {
           status: 503,
           headers: { "Content-Type": "application/json" },
@@ -3420,6 +3420,114 @@ test("NativeRunMonitor submits continuation options, resets fields on success, s
       assert.ok(liveMounted.container.textContent.includes("Resume"));
     } finally {
       await liveMounted.unmount();
+    }
+
+    // Backend stop_requested: true hides Request stop and shows banner after reload
+    const persistedStopQc = makeQueryClient();
+    persistedStopQc.setQueryData(["projects", "dev"], { projects: [project] });
+    persistedStopQc.setQueryData(["engine-runtime"], {
+      operations: [runOperation],
+      native_operations: [runOperation],
+    });
+    persistedStopQc.setQueryData(["engine", "p1", "r-stop"], {
+      run_id: "r-stop",
+      attempt_id: "a1",
+      operation: "run",
+      command: "sprezzatura run",
+      status: "RUNNING",
+      stop_requested: true,
+      binary_sha256: "b".repeat(64),
+      manifest_sha256: "m".repeat(64),
+      products: {},
+    });
+    const persistedStopHtml = renderWithQuery(
+      <ProjectProvider>
+        <NativeRunMonitor projectId="p1" runId="r-stop" title="Engine run" />
+      </ProjectProvider>,
+      persistedStopQc,
+    );
+    assert.ok(persistedStopHtml.includes("Stop requested. Waiting for the worker."));
+    assert.ok(!persistedStopHtml.includes("Request stop"));
+
+    // AUDIT_FAILED remains resumable and verifiable when manifest_sha256 is present
+    const auditQc = makeQueryClient();
+    auditQc.setQueryData(["projects", "dev"], { projects: [project] });
+    auditQc.setQueryData(["engine-runtime"], {
+      operations: [runOperation],
+      native_operations: [runOperation],
+    });
+    auditQc.setQueryData(["engine", "p1", "r-audit"], {
+      run_id: "r-audit",
+      attempt_id: "a1",
+      operation: "run",
+      command: "sprezzatura run",
+      status: "AUDIT_FAILED",
+      binary_sha256: "b".repeat(64),
+      manifest_sha256: "m".repeat(64),
+      products: {},
+    });
+    const auditHtml = renderWithQuery(
+      <ProjectProvider>
+        <NativeRunMonitor projectId="p1" runId="r-audit" title="Engine run" />
+      </ProjectProvider>,
+      auditQc,
+    );
+    assert.ok(auditHtml.includes(">Resume<"));
+    assert.ok(auditHtml.includes(">Verify<"));
+
+    // Switching runId clears a prior continueRun error
+    const switchQc = makeQueryClient();
+    switchQc.setQueryData(["projects", "dev"], { projects: [project] });
+    switchQc.setQueryData(["engine-runtime"], {
+      operations: [runOperation],
+      native_operations: [runOperation],
+    });
+    for (const rid of ["r-err-1", "r-err-2"]) {
+      switchQc.setQueryData(["engine", "p1", rid], {
+        run_id: rid,
+        attempt_id: "a1",
+        operation: "run",
+        command: "sprezzatura run",
+        status: "PAUSED",
+        binary_sha256: "b".repeat(64),
+        manifest_sha256: "m".repeat(64),
+        products: {},
+      });
+      switchQc.setQueryData(["engine-report", "p1", rid, "a1"], {
+        terminal: true,
+        elapsed_s: 5,
+        stages: ["field"],
+        warnings: [],
+        errors: [],
+      });
+      switchQc.setQueryData(["engine-events-monitor", "p1", rid, "a1", 0], { terminal: true, events: [] });
+    }
+    const switchMounted = await mountWithQuery(
+      <ProjectProvider>
+        <NativeRunMonitor projectId="p1" runId="r-err-1" title="Engine run" />
+      </ProjectProvider>,
+      switchQc,
+    );
+    try {
+      const resumeErrBtn = findByTag(switchMounted.container, "BUTTON").find(
+        (b) => (b as unknown as { textContent: string }).textContent.trim() === "Resume",
+      )!;
+      await act(async () => {
+        (getReactProps(resumeErrBtn)?.onClick as (() => void) | undefined)?.();
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      });
+      assert.ok(switchMounted.container.textContent.includes("Studio service is temporarily unavailable"));
+      await switchMounted.rerender(
+        <ProjectProvider>
+          <NativeRunMonitor projectId="p1" runId="r-err-2" title="Engine run" />
+        </ProjectProvider>,
+      );
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+      assert.ok(!switchMounted.container.textContent.includes("Studio service is temporarily unavailable"));
+    } finally {
+      await switchMounted.unmount();
     }
   } finally {
     globalThis.window.confirm = prevConfirm;

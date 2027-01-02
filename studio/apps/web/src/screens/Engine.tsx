@@ -1014,6 +1014,7 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
       {runId ? (
         <section className="space-y-5">
           <NativeRunMonitor
+            key={`${project.id}:${runId}`}
             projectId={project.id}
             runId={runId}
             title="Engine run"

@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Clock, Cpu, X } from "lucide-react";
 import { api } from "../api/client";
 import type { Attempt, RunMonitoring } from "../api/types";
+import { formatDuration } from "../lib/formatDuration";
 import { Button, Disclosure, Empty, ErrorNotice, KeyValue, Loading, Panel, Select, formatBytes } from "../ui";
 import { ProgressBar } from "./ui/progress";
 import { FieldProgress, FieldSweepHistory } from "./FieldProgress";
@@ -11,7 +12,6 @@ import { ResumeActivity } from "./ResumeActivity";
 import { RuntimeProgress } from "./RuntimeProgress";
 import {
   computeSinceSweepSeconds,
-  duration,
   mergeRunMonitoring,
   metricLabel,
   preparationLabel,
@@ -148,16 +148,16 @@ export function RunMonitor({
             <div className="space-y-1 text-right">
               {!resuming && data.timing.attempt_seconds != null ? (
                 <p className="text-xs text-muted-foreground">
-                  This attempt · {duration(data.timing.attempt_seconds + (running ? delta : 0))}
+                  This attempt · {formatDuration(data.timing.attempt_seconds + (running ? delta : 0))}
                 </p>
               ) : null}
               {phaseEta != null ? (
                 <p className="text-xs">
-                  <span className="text-muted-foreground">Phase time remaining</span> · {duration(phaseEta)}
+                  <span className="text-muted-foreground">Phase time remaining</span> · {formatDuration(phaseEta)}
                 </p>
               ) : null}
               <p className="text-xs text-muted-foreground">
-                Page refreshed {duration(delta)} ago{query.isError ? " · connection error" : ""}
+                Page refreshed {formatDuration(delta)} ago{query.isError ? " · connection error" : ""}
               </p>
             </div>
           </div>
@@ -169,7 +169,7 @@ export function RunMonitor({
                   Run elapsed
                 </span>
                 <span className="text-lg font-semibold tabular-nums">
-                  {duration(data.timing.elapsed_seconds + (running ? delta : 0))}
+                  {formatDuration(data.timing.elapsed_seconds + (running ? delta : 0))}
                 </span>
               </div>
               <p className="text-xs text-muted-foreground">
@@ -200,7 +200,9 @@ export function RunMonitor({
                       <span className="block text-sm font-semibold">{s.label}</span>
                       <span className="mt-1 block text-xs text-muted-foreground">
                         <span className="capitalize">{s.state}</span>
-                        {s.seconds != null ? ` · ${duration(s.seconds + (s.state === "running" ? delta : 0))}` : ""}
+                        {s.seconds != null
+                          ? ` · ${formatDuration(s.seconds + (s.state === "running" ? delta : 0))}`
+                          : ""}
                         {s.mode === "imported" ? " · Imported input" : s.mode === "reused" ? " · Reused" : ""}
                       </span>
                     </span>
@@ -219,7 +221,7 @@ export function RunMonitor({
             >
               <Clock className="size-5 shrink-0 text-amber-400" />
               <div>
-                <p className="font-semibold text-amber-200">No progress update for {duration(progressAge)}</p>
+                <p className="font-semibold text-amber-200">No progress update for {formatDuration(progressAge)}</p>
                 <p className="mt-0.5 text-xs text-stone-300">
                   A recent heartbeat confirms contact. It does not confirm progress or establish a stall.
                 </p>
@@ -340,9 +342,9 @@ export function RunMonitor({
                   <p>{stage.detail}</p>
                   <KeyValue
                     rows={[
-                      ["Stage elapsed", duration(stage.seconds)],
-                      ["Attempt elapsed", duration(data.timing.attempt_seconds)],
-                      ["Queue time", duration(data.timing.queue_seconds)],
+                      ["Stage elapsed", formatDuration(stage.seconds)],
+                      ["Attempt elapsed", formatDuration(data.timing.attempt_seconds)],
+                      ["Queue time", formatDuration(data.timing.queue_seconds)],
                       ...Object.entries(stage.counters).map(
                         ([key, value]) =>
                           [metricLabel(key), value.toLocaleString(undefined, { maximumSignificantDigits: 6 })] as [
@@ -398,7 +400,7 @@ export function RunMonitor({
                     ? "Telemetry unavailable"
                     : sampleAge == null
                       ? "Sample time unavailable"
-                      : `Sample ${duration(sampleAge)} ago${sampleAge > 30 ? " · stale" : ""}`}
+                      : `Sample ${formatDuration(sampleAge)} ago${sampleAge > 30 ? " · stale" : ""}`}
                 </span>
               </>
             }

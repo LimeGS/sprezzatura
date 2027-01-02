@@ -251,6 +251,7 @@ Tasks that run or sample a trained model.
 Install, verify, run CI and recover hosts.
 
 - [C++ source and binary archives](guides/operations/native-package.md)
+- [Releases and artifact verification](guides/operations/releases.md)
 - [Independent CPU installation check](guides/operations/native-isolation.md)
 - [Configure the self-hosted GPU runner](migration/ci-runner.md)
 - [Historical GPU checks for the Python CLI](migration/gpu-runner.md)

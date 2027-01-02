@@ -113,9 +113,14 @@ and `queue_excluded_options` from the native catalog. Rebuild the worker after c
 
 For `hash`, `inspect` and `verify-tifxyz`, use a recipe with a single
 `source` name. Bind that name to a project revision. `plan` accepts CPU
-recipes and bindings for `run`. Studio reserves CUDA field solves for
-`run` with explicit `mode: "resident"` and `device: "cuda:0"` using
-FP64 Jacobi PCG.
+recipes and bindings for `run`. For isolated worker jobs with
+`workspace_only: true`, CUDA field solves (`cuda_sha256`) are authorized on
+`run`, `verify`, `resume`, `reconstruct` and `benchmark` with explicit
+`mode: "resident"`, `device: "cuda:0"` and FP64 PCG using either `jacobi` or
+`geometric` preconditioners. GPU surface (`surface_cuda_sha256`) and cuDSS
+(`cudss_sha256`) plugins are authorized on `run`, `verify`, `resume`,
+`sheets`, `extract-sheet`, `reconstruct` and `benchmark`; see
+[Native scientific worker](native-worker.md#optional-cuda-field-solver).
 
 `scroll plan` computes the layout from
 the recipe and accepts an empty binding object. These queries and the

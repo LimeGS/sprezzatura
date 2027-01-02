@@ -230,9 +230,19 @@ export function Select({ className = "", children, ...props }: SelectHTMLAttribu
   );
 }
 
-export function Textarea({ className = "", ...props }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
+export function Textarea({
+  className = "",
+  monospace = false,
+  ...props
+}: TextareaHTMLAttributes<HTMLTextAreaElement> & { monospace?: boolean }) {
   const fieldProps = useFieldControl(props);
-  return <ShadcnTextarea {...props} {...fieldProps} className={`bg-black/20 font-mono text-xs ${className}`} />;
+  return (
+    <ShadcnTextarea
+      {...props}
+      {...fieldProps}
+      className={cn("bg-black/20", monospace ? "font-mono text-xs" : "text-sm", className)}
+    />
+  );
 }
 
 export function Field({
@@ -382,10 +392,14 @@ export function Disclosure({
       defaultOpen={defaultOpen}
       open={open}
       onOpenChange={onOpenChange}
-      className={`${containerStyles} ${className}`.trim()}
+      className={cn(containerStyles, className)}
     >
       <CollapsibleTrigger
-        className={`group/disclosure flex w-full items-center justify-between gap-2 text-left transition-colors ${triggerStyles} ${triggerClassName}`.trim()}
+        className={cn(
+          "group/disclosure flex w-full items-center justify-between gap-2 text-left transition-colors",
+          triggerStyles,
+          triggerClassName,
+        )}
       >
         <span className="flex min-w-0 flex-1 flex-wrap items-center gap-2">{summary}</span>
         <ChevronDown
@@ -395,7 +409,7 @@ export function Disclosure({
       </CollapsibleTrigger>
       <CollapsibleContent
         forceMount={forceMount ? true : undefined}
-        className={`${forceMount ? "data-[state=closed]:hidden " : ""}${contentStyles} ${contentClassName}`.trim()}
+        className={cn(forceMount && "data-[state=closed]:hidden", contentStyles, contentClassName)}
       >
         {children}
       </CollapsibleContent>
@@ -540,23 +554,24 @@ export function RuntimeVerificationDisclosure({
   if (!items.length) return null;
   const copyText = items.map((item) => `${item.label}: ${item.value}`).join("\n");
   return (
-    <details className={`text-xs ${className}`}>
-      <summary className="cursor-pointer select-none py-1 font-medium text-muted-foreground hover:text-stone-200">
-        {DISCLOSURE_LABELS.runtimeVerification}
-      </summary>
-      <div className="mt-2 space-y-2 rounded-md border border-border/70 bg-black/30 p-3">
-        <div className="flex justify-end">
-          <CopyButton text={copyText} label={DISCLOSURE_LABELS.copyHashes} />
-        </div>
-        <div className="space-y-1 break-all font-mono text-[11px] text-muted-foreground">
-          {items.map((item) => (
-            <p key={item.label}>
-              {item.label} · {item.value}
-            </p>
-          ))}
-        </div>
+    <Disclosure
+      summary={DISCLOSURE_LABELS.runtimeVerification}
+      variant="bordered"
+      className={cn("text-xs", className)}
+      triggerClassName="min-h-9 px-3.5 py-2 text-xs font-medium text-muted-foreground hover:text-stone-200"
+      contentClassName="space-y-2 p-3"
+    >
+      <div className="flex justify-end">
+        <CopyButton text={copyText} label={DISCLOSURE_LABELS.copyHashes} />
       </div>
-    </details>
+      <div className="space-y-1 break-all font-mono text-[11px] text-muted-foreground">
+        {items.map((item) => (
+          <p key={item.label}>
+            {item.label} · {item.value}
+          </p>
+        ))}
+      </div>
+    </Disclosure>
   );
 }
 
@@ -679,17 +694,20 @@ export function ErrorNotice({
         </div>
       ) : null}
       {detailsText ? (
-        <details className="mt-2.5 pl-6 text-xs">
-          <summary className="cursor-pointer select-none font-medium text-rose-200/75 hover:text-rose-200">
-            {DISCLOSURE_LABELS.technicalDetails}
-          </summary>
-          <div className="mt-1.5 rounded border border-rose-500/20 bg-black/30 p-2">
+        <Disclosure
+          summary={DISCLOSURE_LABELS.technicalDetails}
+          variant="subtle"
+          className="mt-2.5 pl-6 text-xs"
+          triggerClassName="w-auto justify-start gap-1.5 font-medium text-rose-200/75 hover:text-rose-200"
+          contentClassName="pt-1.5"
+        >
+          <div className="rounded border border-rose-500/20 bg-black/30 p-2">
             <div className="mb-1.5 flex justify-end">
               <CopyButton text={detailsText} label={DISCLOSURE_LABELS.copyDetails} />
             </div>
             <pre className="max-h-48 overflow-auto font-mono text-[11px] text-rose-100/70">{detailsText}</pre>
           </div>
-        </details>
+        </Disclosure>
       ) : null}
     </div>
   );
@@ -996,10 +1014,12 @@ function ProjectCreateForm({
 function FallbackLandmark({
   title,
   heading = title,
+  className = "mx-auto max-w-2xl space-y-4 px-6 py-10",
   children,
 }: {
   title: string;
-  heading?: string;
+  heading?: string | null;
+  className?: string;
   children: ReactNode;
 }) {
   useEffect(() => {
@@ -1007,8 +1027,8 @@ function FallbackLandmark({
   }, [title]);
 
   return (
-    <main id="main-content" tabIndex={-1} className="mx-auto max-w-2xl space-y-4 px-6 py-10">
-      <h1 className="text-xl font-semibold tracking-tight text-stone-100">{heading}</h1>
+    <main id="main-content" tabIndex={-1} className={className}>
+      {heading ? <h1 className="text-xl font-semibold tracking-tight text-stone-100">{heading}</h1> : null}
       {children}
     </main>
   );
@@ -1094,22 +1114,25 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
   const project = projects.find((item) => item.id === selected) ?? projects[0];
   if (!project) {
     return (
-      <FallbackLandmark title="Create your first project">
-        <div className="mx-auto flex min-h-screen max-w-lg flex-col justify-center px-4 py-12">
-          <div className="mb-6 flex items-center gap-3">
-            <img src="/brand/winding-field-mark.svg" alt="" className="size-10" />
-            <div>
-              <p className="text-base font-semibold tracking-tight text-white">Winding Field</p>
-              <p className="text-xs text-muted-foreground">Studio</p>
-            </div>
+      <FallbackLandmark
+        title="Create your first project"
+        heading={null}
+        className="mx-auto flex min-h-screen max-w-lg flex-col justify-center px-4 py-8"
+      >
+        <div className="mb-5 flex items-center gap-3">
+          <img src="/brand/winding-field-mark.svg" alt="" className="size-10" />
+          <div>
+            <p className="text-base font-semibold tracking-tight text-white">Winding Field</p>
+            <p className="text-xs text-muted-foreground">Studio</p>
           </div>
-          <Panel title="Create your first project">
-            <p className="mb-4 text-sm text-muted-foreground">
-              No project is available in this workspace yet. Create one to start importing data and running workflows.
-            </p>
-            <ProjectCreateForm onSubmit={createProject} />
-          </Panel>
         </div>
+        <Panel>
+          <h1 className="mb-2 text-xl font-semibold tracking-tight text-stone-100">Create your first project</h1>
+          <p className="mb-4 text-sm text-muted-foreground">
+            No project is available in this workspace yet. Create one to start importing data and running workflows.
+          </p>
+          <ProjectCreateForm onSubmit={createProject} />
+        </Panel>
       </FallbackLandmark>
     );
   }

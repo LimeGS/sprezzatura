@@ -948,14 +948,16 @@ export function AttemptHistory({
                       </ul>
                     </div>
                   ) : null}
-                  <details className="rounded-md border border-border/60 bg-black/20 px-3 py-2 text-xs">
-                    <summary className="cursor-pointer font-medium text-muted-foreground hover:text-stone-200">
-                      Raw report JSON
-                    </summary>
-                    <pre className="mt-2 max-h-64 overflow-auto font-mono text-xs text-stone-300">
+                  <Disclosure
+                    summary="Raw report JSON"
+                    variant="bordered"
+                    triggerClassName="min-h-9 px-3 py-2 text-xs font-medium text-muted-foreground hover:text-stone-200"
+                    contentClassName="p-3"
+                  >
+                    <pre className="max-h-64 overflow-auto font-mono text-xs text-stone-300">
                       {JSON.stringify(rep, null, 2)}
                     </pre>
-                  </details>
+                  </Disclosure>
                 </div>
               ) : !report.isPending && !report.error ? (
                 <Empty title="No report available">Attempt report data is not available yet.</Empty>
@@ -1806,20 +1808,22 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
                 label="Recipe JSON"
                 hint="Enter a JSON recipe (up to 1 MiB), or reference a saved project JSON asset."
               >
-                <Textarea required rows={12} value={recipe} onChange={(e) => setRecipe(e.target.value)} />
+                <Textarea monospace required rows={12} value={recipe} onChange={(e) => setRecipe(e.target.value)} />
               </Field>
-              <details className="text-xs text-muted-foreground">
-                <summary className="cursor-pointer select-none font-medium hover:text-stone-200">
-                  Reference a saved JSON asset
-                </summary>
-                <p className="mt-2 leading-relaxed">
+              <Disclosure
+                summary="Reference a saved JSON asset"
+                variant="subtle"
+                className="text-xs text-muted-foreground"
+                triggerClassName="font-medium"
+              >
+                <p className="leading-relaxed">
                   To load a verified project JSON file (up to 1 MiB) as the recipe or source, enter{" "}
                   <code className="font-mono text-stone-300">
                     {`{"schema":"sprezzatura-revision-v1","revision_id":"…"}`}
                   </code>
                   .
                 </p>
-              </details>
+              </Disclosure>
               <div className="flex flex-wrap gap-2">
                 {operation === "run" && (
                   <Button
@@ -1867,7 +1871,7 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
               )}
               {operation === "scroll run" && (
                 <Field label="source.json">
-                  <Textarea required rows={8} value={source} onChange={(e) => setSource(e.target.value)} />
+                  <Textarea monospace required rows={8} value={source} onChange={(e) => setSource(e.target.value)} />
                 </Field>
               )}
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

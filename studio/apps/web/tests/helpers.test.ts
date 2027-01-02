@@ -18,6 +18,7 @@ import {
   navigate,
   replaceRoute,
   routeTitle,
+  sanitizeRouteForProjectChange,
   subscribe,
   useLocation,
   useSearchParam,
@@ -344,6 +345,20 @@ test("matchRoute matches all Studio screens, decodes runId, and returns null on 
   assert.equal(routeTitle("/resources", { native: false, view: "expert" }), "Assets");
   assert.equal(routeTitle("/explorer", { native: false, view: "simple" }), "Explorer");
   assert.equal(routeTitle("/admin", { native: false, view: "simple" }), "Admin & library");
+});
+
+test("sanitizeRouteForProjectChange strips project-scoped paths and query params while keeping global params", () => {
+  assert.equal(sanitizeRouteForProjectChange("/runs/run-42"), "/runs");
+  assert.equal(sanitizeRouteForProjectChange("/runs/run%2F42?run=stale&tab=logs"), "/runs?tab=logs");
+  assert.equal(sanitizeRouteForProjectChange("/engine?run=run-123"), "/engine");
+  assert.equal(sanitizeRouteForProjectChange("/resources?resource=res-9"), "/resources");
+  assert.equal(sanitizeRouteForProjectChange("/explorer?artifact=art-7"), "/explorer");
+  assert.equal(sanitizeRouteForProjectChange("/viewer?run=run-1&mesh=mesh-2"), "/viewer");
+  assert.equal(sanitizeRouteForProjectChange("/mesh-flattener?run=run-1"), "/mesh-flattener");
+  assert.equal(sanitizeRouteForProjectChange("/plan?recipe=ct.run.afv&run=old&resource=r1"), "/plan?recipe=ct.run.afv");
+  assert.equal(sanitizeRouteForProjectChange("/plan?recipe=ct.run.afv"), "/plan?recipe=ct.run.afv");
+  assert.equal(sanitizeRouteForProjectChange("/engine?run=run-1#details"), "/engine#details");
+  assert.equal(sanitizeRouteForProjectChange("/missing-screen?artifact=a1"), "/missing-screen");
 });
 
 test("navigate, useLocation, useSearchParam, and Link handle SPA routing and modifier keys", () => {

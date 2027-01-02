@@ -18,9 +18,19 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, studioUser } from "./api/client";
 import type { Project } from "./api/types";
 import { DISCLOSURE_LABELS, NAV_LABELS } from "./copy";
-import { describeError } from "./errorRecovery";
+import { describeError, type ErrorRecoveryAction } from "./errorRecovery";
 import { cn } from "./lib/utils";
-import { isNativeEngine, Link, navigate, NATIVE_REDIRECT_SCREENS, matchRoute, routeTitle, useLocation } from "./router";
+import {
+  isNativeEngine,
+  Link,
+  navigate,
+  NATIVE_REDIRECT_SCREENS,
+  matchRoute,
+  replaceRoute,
+  routeTitle,
+  sanitizeRouteForProjectChange,
+  useLocation,
+} from "./router";
 import { Button as ShadcnButton } from "./components/ui/button";
 import { Input as ShadcnInput } from "./components/ui/input";
 import { Textarea as ShadcnTextarea } from "./components/ui/textarea";
@@ -593,6 +603,12 @@ export interface ErrorNoticeAction {
   onClick: () => void;
 }
 
+function runRecommendedAction(action: ErrorRecoveryAction): void {
+  if (action.kind === "reload" && typeof window !== "undefined") {
+    window.location.reload?.();
+  }
+}
+
 export function ErrorNotice({
   error,
   onRetry,
@@ -608,7 +624,15 @@ export function ErrorNotice({
 }) {
   const presentation = describeError(error);
   const body = guidance ?? presentation.guidance;
-  const hasRichLayout = Boolean(body || secondaryAction);
+  const recommended = presentation.recommendedAction;
+  const effectiveOnRetry = onRetry ?? (recommended ? () => runRecommendedAction(recommended) : undefined);
+  const effectiveRetryLabel = onRetry ? retryLabel : (recommended?.label ?? retryLabel);
+  const effectiveSecondaryAction =
+    secondaryAction ??
+    (onRetry && recommended
+      ? { label: recommended.label, onClick: () => runRecommendedAction(recommended) }
+      : undefined);
+  const hasRichLayout = Boolean(body || effectiveSecondaryAction);
   const detailsText = presentation.technicalDetails ?? (presentation.code ? `Code: ${presentation.code}` : undefined);
   return (
     <div
@@ -621,33 +645,33 @@ export function ErrorNotice({
           <AlertCircle className="mt-0.5 size-4 shrink-0 text-rose-400" aria-hidden="true" />
           <p className="font-semibold text-rose-200">{presentation.title}</p>
         </div>
-        {!hasRichLayout && onRetry ? (
+        {!hasRichLayout && effectiveOnRetry ? (
           <Button
             size="sm"
             variant="subtle"
             className="border-rose-500/30 bg-rose-500/10 text-rose-100 hover:bg-rose-500/20"
-            onClick={onRetry}
+            onClick={effectiveOnRetry}
           >
-            {retryLabel}
+            {effectiveRetryLabel}
           </Button>
         ) : null}
       </div>
       {body ? <p className="mt-1.5 pl-6 text-xs leading-relaxed text-stone-300">{body}</p> : null}
-      {hasRichLayout && (onRetry || secondaryAction) ? (
+      {hasRichLayout && (effectiveOnRetry || effectiveSecondaryAction) ? (
         <div className="mt-3 flex flex-wrap items-center gap-2 pl-6">
-          {onRetry ? (
+          {effectiveOnRetry ? (
             <Button
               size="sm"
               variant="subtle"
               className="border-rose-500/30 bg-rose-500/10 text-rose-100 hover:bg-rose-500/20"
-              onClick={onRetry}
+              onClick={effectiveOnRetry}
             >
-              {retryLabel}
+              {effectiveRetryLabel}
             </Button>
           ) : null}
-          {secondaryAction ? (
-            <Button size="sm" variant="subtle" onClick={secondaryAction.onClick}>
-              {secondaryAction.label}
+          {effectiveSecondaryAction ? (
+            <Button size="sm" variant="subtle" onClick={effectiveSecondaryAction.onClick}>
+              {effectiveSecondaryAction.label}
             </Button>
           ) : null}
         </div>
@@ -1000,6 +1024,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
   const selectProject = useCallback(
     (projectId: string) => {
       localStorage.setItem(PROJECT_KEY, projectId);
+      replaceRoute(sanitizeRouteForProjectChange(window.location.pathname + window.location.search));
       setSelected(projectId);
       void queryClient.invalidateQueries({
         predicate: (q) => q.queryKey[0] !== "projects",
@@ -1023,6 +1048,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
         return { projects: next };
       });
       localStorage.setItem(PROJECT_KEY, created.id);
+      replaceRoute(sanitizeRouteForProjectChange(window.location.pathname + window.location.search));
       setSelected(created.id);
       void queryClient.invalidateQueries({ queryKey: ["projects", user] });
       void queryClient.invalidateQueries({

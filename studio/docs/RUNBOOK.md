@@ -414,9 +414,25 @@ only verifies contents.
 
 ## Retention
 
-`POST /v1/projects/{id}/storage/retention/preview` is non-destructive.
-Applying retention requires an explicit non-dry-run request and admin role;
-pins protect resources. Review the preview before applying.
+`POST /v1/projects/{id}/storage/retention/preview` is non-destructive and
+available to project `viewer`, `operator`, and `admin` roles. Setting
+`include_cache: true` includes global cache candidates only for deployment-wide
+Studio admins (`principal.is_admin`); for non-deployment admins (including
+project-only admins), `retention/preview` omits global cache candidates.
+
+Applying retention via `POST /v1/projects/{id}/storage/retention/apply` requires
+an explicit `dry_run: false` request and at least a project admin role
+(`AdminProject`) for project-scoped cleanup. Setting `include_cache: true` on
+`retention/apply` additionally requires a deployment-wide Studio admin
+(`principal.is_admin`); project admins without deployment-wide Studio admin
+rights receive `403 FORBIDDEN`. Pins protect resources. Review the preview
+before applying.
+
+### Role-gated host path redaction
+
+Studio omits host filesystem paths for `viewer` and `operator` roles across
+archive, import, resource, and storage responses, and includes them only for
+`admin` roles (`include_paths(role)`).
 
 ## Troubleshooting
 

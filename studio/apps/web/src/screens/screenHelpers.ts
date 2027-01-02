@@ -11,11 +11,54 @@ export interface WindowValues {
 
 export const MAX_DISPLAY = 512;
 
-export const AXES: Record<Plane, { index: number; row: number; col: number; title: string }> = {
-  xy: { index: 0, row: 1, col: 2, title: "Y across · X down at Z" },
-  xz: { index: 1, row: 0, col: 2, title: "Z across · X down at Y" },
-  yz: { index: 2, row: 0, col: 1, title: "Z across · Y down at X" },
+export type AxisName = "Z" | "Y" | "X";
+
+export interface PlaneAxes {
+  index: number;
+  row: number;
+  col: number;
+  indexAxis: AxisName;
+  rowAxis: AxisName;
+  colAxis: AxisName;
+  title: string;
+}
+
+export const AXES: Record<Plane, PlaneAxes> = {
+  xy: { index: 0, row: 1, col: 2, indexAxis: "Z", rowAxis: "Y", colAxis: "X", title: "X across · Y down at Z" },
+  xz: { index: 1, row: 0, col: 2, indexAxis: "Y", rowAxis: "Z", colAxis: "X", title: "X across · Z down at Y" },
+  yz: { index: 2, row: 0, col: 1, indexAxis: "X", rowAxis: "Z", colAxis: "Y", title: "Y across · Z down at X" },
 };
+
+export type WindowKey = keyof WindowValues;
+
+export function windowFieldLabel(plane: Plane, key: WindowKey): string {
+  const axes = AXES[plane];
+  switch (key) {
+    case "row0":
+      return `${axes.rowAxis} start`;
+    case "row1":
+      return `${axes.rowAxis} end`;
+    case "col0":
+      return `${axes.colAxis} start`;
+    case "col1":
+      return `${axes.colAxis} end`;
+  }
+}
+
+export function latestRevisionIdForResource(
+  resource: Pick<Resource, "latest_revision_id"> | undefined,
+  revisions?: ReadonlyArray<{ id: string; revision_no: number }>,
+): string | null {
+  if (resource?.latest_revision_id) return resource.latest_revision_id;
+  if (!revisions?.length) return null;
+  let newest = revisions[0];
+  for (let i = 1; i < revisions.length; i += 1) {
+    if (revisions[i].revision_no > newest.revision_no) {
+      newest = revisions[i];
+    }
+  }
+  return newest.id;
+}
 
 export function initialWindow(shape: number[], plane: Plane): WindowValues {
   const axes = AXES[plane];

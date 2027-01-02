@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { act } from "react";
 import {
   allowZeroInputsForOperation,
+  appendTailEntries,
   assertProductMatchesReceipt,
   autoBindInputFilename,
   buildEngineActionOptions,
@@ -11,11 +13,15 @@ import {
   buildNativeMeshModel,
   buildSimpleModeRecipe,
   canVerifyChunkForOperation,
+  describeActiveLogFilters,
   documentText,
+  fetchAllAttemptLogs,
   filterCompletedWfrowsRuns,
   formatEngineEvent,
+  formatStructuredLogLine,
   GPU_SAMPLE_RECIPE,
   initialFormStateForOperation,
+  LIVE_TAIL_MAX_ITEMS,
   SAMPLE_RECIPE,
   SIMPLE_WORKFLOW_PRESETS,
   sortObjProducts,
@@ -35,7 +41,7 @@ import {
 } from "../src/screens/NativeRuns";
 import { ProjectProvider, setStudioView } from "../src/ui";
 import type { Project, Resource } from "../src/api/types";
-import { installBrowserEnv, makeQueryClient, renderWithQuery } from "./test_env";
+import { installBrowserEnv, makeQueryClient, mountWithQuery, renderWithQuery, stubFetch } from "./test_env";
 
 const PROJECT: Project = {
   id: "proj-1",
@@ -1149,13 +1155,15 @@ test("AttemptHistory renders flat tabs, active attempt highlight, structured rep
     assert.ok(eventsHtml.includes('aria-pressed="true"'));
     assert.ok(eventsHtml.includes("Previous"));
     assert.ok(eventsHtml.includes("Next events"));
-    assert.ok(eventsHtml.includes("Follow output"));
+    assert.ok(eventsHtml.includes("Pause output"));
+    assert.ok(eventsHtml.includes("Streaming tail · 1 events"));
     assert.ok(!eventsHtml.startsWith("<details"));
 
-    // Logs view exposes Download logs, Follow output, Previous, and Next logs
+    // Logs view exposes Download logs, Pause output, Previous, and Next logs
     const logsHtml = renderWithQuery(<AttemptHistory project="proj-1" run={baseRun} initialView="logs" />, qc);
     assert.ok(logsHtml.includes("Download logs"));
-    assert.ok(logsHtml.includes("Follow output"));
+    assert.ok(logsHtml.includes("Pause output"));
+    assert.ok(logsHtml.includes("Streaming tail · 1 lines"));
     assert.ok(logsHtml.includes("Previous"));
     assert.ok(logsHtml.includes("Next logs"));
 
@@ -1168,7 +1176,316 @@ test("AttemptHistory renders flat tabs, active attempt highlight, structured rep
     assert.ok(reportHtml.includes("high residual on block 3"));
     assert.ok(reportHtml.includes("block 4 diverged"));
     assert.ok(reportHtml.includes("Raw report JSON"));
+
+    // Pending loading states across all three tabs
+    const pendingQc = makeQueryClient();
+    assert.ok(
+      renderWithQuery(<AttemptHistory project="proj-1" run={baseRun} initialView="events" />, pendingQc).includes(
+        "Loading events",
+      ),
+    );
+    assert.ok(
+      renderWithQuery(<AttemptHistory project="proj-1" run={baseRun} initialView="logs" />, pendingQc).includes(
+        "Loading structured logs",
+      ),
+    );
+    assert.ok(
+      renderWithQuery(<AttemptHistory project="proj-1" run={baseRun} initialView="report" />, pendingQc).includes(
+        "Loading report",
+      ),
+    );
+
+    // Empty states for Events and Structured logs (running & terminal)
+    const emptyQc = makeQueryClient();
+    emptyQc.setQueryData(["engine-events", "proj-1", "r1", "a2", 0], {
+      status: "RUNNING",
+      terminal: false,
+      events: [],
+      next_cursor: null,
+    });
+    emptyQc.setQueryData(["engine-logs", "proj-1", "r1", "a2", 0, "", "", "", false], {
+      status: "SUCCEEDED",
+      terminal: true,
+      logs: [],
+      next_cursor: null,
+    });
+    assert.ok(
+      renderWithQuery(<AttemptHistory project="proj-1" run={baseRun} initialView="events" />, emptyQc).includes(
+        "No events yet",
+      ),
+    );
+    assert.ok(
+      renderWithQuery(<AttemptHistory project="proj-1" run={baseRun} initialView="logs" />, emptyQc).includes(
+        "No structured logs recorded",
+      ),
+    );
   } finally {
+    env.restore();
+  }
+});
+
+test("engineHelpers tail buffer, active filter summary, and paginated log export", async () => {
+  // appendTailEntries deduplicates by seq and caps at maxItems
+  const initial = [
+    { seq: 1, event: "log", message: "one" },
+    { seq: 2, event: "log", message: "two" },
+  ];
+  assert.equal(appendTailEntries(initial, []), initial);
+  const merged = appendTailEntries(initial, [
+    { seq: 2, event: "log", message: "dup" },
+    { seq: 3, event: "log", message: "three" },
+  ]);
+  assert.deepEqual(
+    merged.map((e) => e.seq),
+    [1, 2, 3],
+  );
+
+  // Bounded at LIVE_TAIL_MAX_ITEMS (500)
+  const batch600 = Array.from({ length: 600 }, (_, i) => ({ seq: i + 1, event: "log", message: `line ${i + 1}` }));
+  const capped = appendTailEntries([], batch600);
+  assert.equal(capped.length, LIVE_TAIL_MAX_ITEMS);
+  assert.equal(capped[0].seq, 101);
+  assert.equal(capped[capped.length - 1].seq, 600);
+
+  // describeActiveLogFilters
+  assert.deepEqual(describeActiveLogFilters({ level: "", stage: "  ", component: "", heartbeats: false }), []);
+  assert.deepEqual(
+    describeActiveLogFilters({ level: "ERROR", stage: " field ", component: "solver", heartbeats: true }),
+    ["level=ERROR", "stage=field", "component=solver", "heartbeats=on"],
+  );
+
+  // formatStructuredLogLine
+  assert.equal(
+    formatStructuredLogLine({ event: "log", ts: "12:00:00", level: "WARN", component: "cg", message: "slow" }),
+    "[12:00:00] [WARN] [cg] slow",
+  );
+
+  // fetchAllAttemptLogs paginates with limit=100 until next_cursor is null
+  const requestedCursors: Array<{ cursor: number; limit: number }> = [];
+  const progressEvents: Array<{ pagesFetched: number; linesFetched: number }> = [];
+  const result = await fetchAllAttemptLogs({
+    onProgress: (p) => progressEvents.push(p),
+    fetchPage: async (cursor, limit) => {
+      requestedCursors.push({ cursor, limit });
+      if (cursor === 0) {
+        return {
+          attempt_id: "a1",
+          status: "SUCCEEDED",
+          terminal: true,
+          logs: [
+            { seq: 1, event: "log", message: "first" },
+            { seq: 2, event: "log", message: "second" },
+          ],
+          next_cursor: 2,
+          diagnostic: null,
+        };
+      }
+      return {
+        attempt_id: "a1",
+        status: "SUCCEEDED",
+        terminal: true,
+        logs: [{ seq: 3, event: "log", message: "third" }],
+        next_cursor: null,
+        diagnostic: null,
+      };
+    },
+  });
+  assert.deepEqual(requestedCursors, [
+    { cursor: 0, limit: 100 },
+    { cursor: 2, limit: 100 },
+  ]);
+  assert.deepEqual(progressEvents, [
+    { pagesFetched: 1, linesFetched: 2 },
+    { pagesFetched: 2, linesFetched: 3 },
+  ]);
+  assert.deepEqual(result, {
+    lines: ["first", "second", "third"],
+    pagesFetched: 2,
+    truncated: false,
+  });
+
+  // Enforces maxPages cap and marks truncated
+  const cappedPages = await fetchAllAttemptLogs({
+    maxPages: 2,
+    fetchPage: async (cursor) => ({
+      attempt_id: "a1",
+      status: "RUNNING",
+      terminal: false,
+      logs: [{ seq: cursor + 1, event: "log", message: `m${cursor + 1}` }],
+      next_cursor: cursor + 1,
+      diagnostic: null,
+    }),
+  });
+  assert.equal(cappedPages.truncated, true);
+  assert.equal(cappedPages.pagesFetched, 2);
+  assert.deepEqual(cappedPages.lines, ["m1", "m2"]);
+
+  // Enforces maxLines cap and marks truncated
+  const cappedLines = await fetchAllAttemptLogs({
+    maxLines: 3,
+    fetchPage: async () => ({
+      attempt_id: "a1",
+      status: "SUCCEEDED",
+      terminal: true,
+      logs: [
+        { seq: 1, event: "log", message: "a" },
+        { seq: 2, event: "log", message: "b" },
+        { seq: 3, event: "log", message: "c" },
+        { seq: 4, event: "log", message: "d" },
+      ],
+      next_cursor: null,
+      diagnostic: null,
+    }),
+  });
+  assert.equal(cappedLines.truncated, true);
+  assert.deepEqual(cappedLines.lines, ["a", "b", "c"]);
+
+  // Supports AbortSignal cancellation mid-export
+  const controller = new AbortController();
+  await assert.rejects(
+    () =>
+      fetchAllAttemptLogs({
+        signal: controller.signal,
+        fetchPage: async (cursor) => {
+          if (cursor === 0) {
+            controller.abort();
+            return {
+              attempt_id: "a1",
+              status: "RUNNING",
+              terminal: false,
+              logs: [{ seq: 1, event: "log", message: "first" }],
+              next_cursor: 1,
+              diagnostic: null,
+            };
+          }
+          throw new Error("should not fetch page 2 after abort");
+        },
+      }),
+    (err: unknown) => err instanceof Error && err.name === "AbortError",
+  );
+});
+
+test("appendTailEntries deduplicates entries with null seq using content fallback", () => {
+  const first = appendTailEntries(
+    [],
+    [
+      { seq: null, ts: "2026-01-01T00:00:01Z", event: "log", stage: "field", message: "hello" },
+      { seq: null, ts: "2026-01-01T00:00:02Z", event: "log", stage: "field", message: "world" },
+    ],
+  );
+  const second = appendTailEntries(first, [
+    { seq: null, ts: "2026-01-01T00:00:01Z", event: "log", stage: "field", message: "hello" },
+    { seq: null, ts: "2026-01-01T00:00:03Z", event: "log", stage: "mesh", message: "done" },
+  ]);
+  assert.equal(second.length, 3);
+  assert.deepEqual(
+    second.map((e) => e.message),
+    ["hello", "world", "done"],
+  );
+});
+
+test("AttemptHistory advances terminal trailing burst and disables Next events at active EOF", async () => {
+  const env = installBrowserEnv("http://localhost:5173/engine?run=run-tail");
+  const run: EngineRun = {
+    run_id: "run-tail",
+    attempt_id: "att-1",
+    operation: "run",
+    command: "sprezzatura run",
+    status: "SUCCEEDED",
+    binary_sha256: "b".repeat(64),
+    products: {},
+  };
+  let mode: "terminal-burst" | "active-eof" = "terminal-burst";
+  const fetchStub = stubFetch((rawUrl) => {
+    const url = new URL(String(rawUrl), "http://localhost:5173");
+    if (url.pathname.endsWith("/attempts")) {
+      return new Response(JSON.stringify({ attempts: [], next_cursor: null }), { status: 200 });
+    }
+    if (url.pathname.endsWith("/events")) {
+      const cursor = url.searchParams.get("cursor") ?? "0";
+      if (mode === "terminal-burst") {
+        if (cursor === "0") {
+          return new Response(
+            JSON.stringify({
+              attempt_id: "att-1",
+              status: "SUCCEEDED",
+              terminal: true,
+              events: [{ seq: 1, event: "log", message: "first event" }],
+              next_cursor: 10,
+              diagnostic: null,
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            attempt_id: "att-1",
+            status: "SUCCEEDED",
+            terminal: true,
+            events: [{ seq: 2, event: "log", message: "trailing burst event" }],
+            next_cursor: null,
+            diagnostic: null,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          attempt_id: "att-1",
+          status: "RUNNING",
+          terminal: false,
+          events: [{ seq: 1, event: "log", message: "only event" }],
+          next_cursor: 42,
+          diagnostic: null,
+        }),
+        { status: 200 },
+      );
+    }
+    return new Response("{}", { status: 200 });
+  });
+
+  try {
+    const qc1 = makeQueryClient();
+    const mounted1 = await mountWithQuery(<AttemptHistory project="proj-1" run={run} />, qc1);
+    try {
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 30));
+      });
+      const text = mounted1.container.textContent ?? "";
+      assert.ok(text.includes("first event"), "expected initial event");
+      assert.ok(text.includes("trailing burst event"), "expected AttemptHistory to follow terminal next_cursor");
+    } finally {
+      await mounted1.unmount();
+    }
+
+    mode = "active-eof";
+    const qc2 = makeQueryClient();
+    const mounted2 = await mountWithQuery(<AttemptHistory project="proj-1" run={{ ...run, status: "RUNNING" }} />, qc2);
+    try {
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 30));
+      });
+      const buttons: Array<{
+        tagName?: string;
+        textContent?: string;
+        disabled?: boolean;
+        childNodes?: unknown[];
+        getAttribute?: (name: string) => string | null;
+      }> = [];
+      const walk = (node: (typeof buttons)[number] | undefined) => {
+        if (!node) return;
+        if (node.tagName === "BUTTON") buttons.push(node);
+        for (const child of node.childNodes ?? []) walk(child as (typeof buttons)[number]);
+      };
+      walk(mounted2.container as unknown as (typeof buttons)[number]);
+      const nextBtn = buttons.find((b) => (b.textContent ?? "").trim() === "Next events");
+      assert.ok(nextBtn, "expected Next events button");
+      assert.equal(Boolean(nextBtn.disabled || nextBtn.getAttribute?.("disabled") !== null), true);
+    } finally {
+      await mounted2.unmount();
+    }
+  } finally {
+    fetchStub.restore();
     env.restore();
   }
 });

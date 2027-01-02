@@ -33,6 +33,7 @@
 #include <thread>
 #include <unistd.h>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #if defined(WF_CURL) && WF_CURL
@@ -127,12 +128,58 @@ File folder(const Path& path) {
     return File(open_folder_fd(path));
 }
 
-std::string contents(const Path& path, std::size_t limit) {
+struct FileStatSig {
+    dev_t dev = 0;
+    ino_t ino = 0;
+    off_t size = 0;
+    std::int64_t mtime_sec = 0;
+    std::int64_t mtime_nsec = 0;
+    bool operator==(const FileStatSig&) const = default;
+};
+
+std::pair<std::int64_t, std::int64_t> stat_mtime_pair(const struct stat& st) noexcept {
+#ifdef __APPLE__
+    return {static_cast<std::int64_t>(st.st_mtimespec.tv_sec),
+            static_cast<std::int64_t>(st.st_mtimespec.tv_nsec)};
+#else
+    return {static_cast<std::int64_t>(st.st_mtim.tv_sec),
+            static_cast<std::int64_t>(st.st_mtim.tv_nsec)};
+#endif
+}
+
+FileStatSig file_stat_sig(const struct stat& st) noexcept {
+    const auto [sec, nsec] = stat_mtime_pair(st);
+    return FileStatSig{st.st_dev, st.st_ino, st.st_size, sec, nsec};
+}
+
+struct LstatInfo {
+    bool exists = false;
+    bool is_reg = false;
+    std::size_t size = 0;
+    FileStatSig sig{};
+};
+
+LstatInfo lstat_path(const Path& path, const char* err_msg) {
+    struct stat st{};
+    if (::lstat(path.c_str(), &st) == 0) {
+        const bool is_reg = S_ISREG(st.st_mode) && st.st_size >= 0;
+        const std::size_t sz = is_reg ? static_cast<std::size_t>(st.st_size) : 0u;
+        return LstatInfo{true, is_reg, sz, is_reg ? file_stat_sig(st) : FileStatSig{}};
+    }
+    if (errno == ENOENT || errno == ENOTDIR) {
+        return LstatInfo{};
+    }
+    wf::sys::require_io(false, err_msg);
+    return LstatInfo{};
+}
+
+std::string contents_with_sig(const Path& path, std::size_t limit, FileStatSig* out_sig) {
     require(path.native().find('\0') == std::string::npos, "invalid fetch input path");
     File file(::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK));
     struct stat info{};
     require(::fstat(file.fd, &info) == 0 && S_ISREG(info.st_mode) && info.st_size > 0
             && static_cast<std::size_t>(info.st_size) <= limit, "invalid or oversized fetch input");
+    if (out_sig) *out_sig = file_stat_sig(info);
     std::string result(static_cast<std::size_t>(info.st_size), '\0');
     for (std::size_t i = 0; i < result.size();) {
         const auto n = ::read(file.fd, result.data() + i, result.size() - i);
@@ -141,6 +188,10 @@ std::string contents(const Path& path, std::size_t limit) {
         i += static_cast<std::size_t>(n);
     }
     return result;
+}
+
+std::string contents(const Path& path, std::size_t limit) {
+    return contents_with_sig(path, limit, nullptr);
 }
 
 void sync(const Path& directory) {
@@ -1395,9 +1446,21 @@ struct ZarrCache::Impl {
     std::size_t shard_index_bytes = 0;
     bool shard_index_at_end = true;
     bool shard_index_crc32c = false;
+    static constexpr std::size_t max_shard_idx_cache_bytes = 32u << 20;
+    struct ShardIdxCacheEntry {
+        std::string key;
+        FileStatSig sig{};
+        std::shared_ptr<const std::string> bytes;
+    };
+    using ShardIdxLruList = std::list<ShardIdxCacheEntry>;
+
     std::mutex shard_idx_mu;
     std::condition_variable shard_idx_cv;
-    std::set<std::string> shard_idx_in_flight;
+    std::unordered_set<std::string> shard_idx_in_flight;
+    std::uint64_t shard_idx_publish_seq_ = 0;
+    ShardIdxLruList shard_idx_lru_; // front = oldest (LRU), back = newest (MRU)
+    std::unordered_map<std::string, ShardIdxLruList::iterator> shard_idx_cache_;
+    std::size_t shard_idx_cache_bytes_ = 0;
     std::unique_ptr<ArrayReader> byte_reader;
 
     struct LruEntry {
@@ -1414,8 +1477,9 @@ struct ZarrCache::Impl {
 
     mutable std::mutex io_mu;
     std::condition_variable io_cv;
-    std::set<std::string> in_flight;
-    std::map<std::string, std::size_t> active_pins;
+    std::unordered_set<std::string> in_flight;
+    std::uint64_t publish_seq_ = 0;
+    std::unordered_map<std::string, std::size_t> active_pins;
     LruList lru_list_; // front = oldest (LRU), back = newest (MRU)
     std::unordered_map<std::string, LruList::iterator> lru_index_;
     std::size_t cached_bytes_ = 0;
@@ -1700,7 +1764,8 @@ struct ZarrCache::Impl {
     void seed_lru_index() {
         if (opt.max_cache_bytes == 0) return;
         struct DiskEntry {
-            std::int64_t mtime_ns = 0;
+            std::int64_t mtime_sec = 0;
+            std::int64_t mtime_nsec = 0;
             std::size_t bytes = 0;
             Path path;
             std::string rel;
@@ -1727,17 +1792,12 @@ struct ZarrCache::Impl {
             struct stat st{};
             if (::lstat(it->path().c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0) continue;
             const std::size_t sz = static_cast<std::size_t>(st.st_size);
-#ifdef __APPLE__
-            const std::int64_t ts = static_cast<std::int64_t>(st.st_mtimespec.tv_sec) * 1'000'000'000LL +
-                                    static_cast<std::int64_t>(st.st_mtimespec.tv_nsec);
-#else
-            const std::int64_t ts = static_cast<std::int64_t>(st.st_mtim.tv_sec) * 1'000'000'000LL +
-                                    static_cast<std::int64_t>(st.st_mtim.tv_nsec);
-#endif
-            entries.push_back({ts, sz, it->path(), rel.generic_string()});
+            const auto [sec, nsec] = stat_mtime_pair(st);
+            entries.push_back({sec, nsec, sz, it->path(), rel.generic_string()});
         }
-        std::sort(entries.begin(), entries.end(),
-                  [](const DiskEntry& a, const DiskEntry& b) { return a.mtime_ns < b.mtime_ns; });
+        std::sort(entries.begin(), entries.end(), [](const DiskEntry& a, const DiskEntry& b) {
+            return (a.mtime_sec != b.mtime_sec) ? (a.mtime_sec < b.mtime_sec) : (a.mtime_nsec < b.mtime_nsec);
+        });
         lru_list_.clear();
         lru_index_.clear();
         lru_index_.reserve(entries.size());
@@ -1749,19 +1809,17 @@ struct ZarrCache::Impl {
         }
     }
 
-    void touch_lru_locked(const std::string& key, const Path& p) {
+    void touch_lru_locked(const std::string& key, std::size_t size, bool is_reg) {
         if (opt.max_cache_bytes == 0) return;
         auto it = lru_index_.find(key);
         if (it != lru_index_.end()) {
             lru_list_.splice(lru_list_.end(), lru_list_, it->second);
             return;
         }
-        struct stat st{};
-        if (::lstat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_size >= 0) {
-            const std::size_t sz = static_cast<std::size_t>(st.st_size);
-            lru_list_.push_back(LruEntry{key, p, sz});
+        if (is_reg) {
+            lru_list_.push_back(LruEntry{key, local_root / Path(key), size});
             lru_index_.emplace(key, std::prev(lru_list_.end()));
-            cached_bytes_ += sz;
+            cached_bytes_ += size;
         }
     }
 
@@ -1791,11 +1849,11 @@ struct ZarrCache::Impl {
         }
     }
 
-    std::vector<EvictVictim> select_eviction_victims_locked(const std::set<std::string>& pinned) {
+    std::vector<EvictVictim> select_eviction_victims_locked() {
         std::vector<EvictVictim> victims;
         if (opt.max_cache_bytes == 0 || cached_bytes_ <= opt.max_cache_bytes) return victims;
         for (auto it = lru_list_.begin(); it != lru_list_.end() && cached_bytes_ > opt.max_cache_bytes; ) {
-            if (pinned.contains(it->key) || in_flight.contains(it->key) || active_pins.contains(it->key)) {
+            if (in_flight.contains(it->key) || active_pins.contains(it->key)) {
                 ++it;
                 continue;
             }
@@ -1814,7 +1872,8 @@ struct ZarrCache::Impl {
         struct EvictFlightGuard {
             std::mutex& mu;
             std::condition_variable& cv;
-            std::set<std::string>& flight;
+            std::unordered_set<std::string>& flight;
+            std::uint64_t& seq;
             const std::vector<EvictVictim>& items;
             bool active = true;
             ~EvictFlightGuard() {
@@ -1822,10 +1881,11 @@ struct ZarrCache::Impl {
                 {
                     std::lock_guard<std::mutex> g(mu);
                     for (const auto& v : items) flight.erase(v.key);
+                    ++seq;
                 }
                 cv.notify_all();
             }
-        } evict_guard{io_mu, io_cv, in_flight, victims, true};
+        } evict_guard{io_mu, io_cv, in_flight, publish_seq_, victims, true};
 
         std::vector<EvictVictim> failed_still_present;
         for (const auto& v : victims) {
@@ -1846,6 +1906,7 @@ struct ZarrCache::Impl {
                 }
             }
             for (const auto& v : victims) in_flight.erase(v.key);
+            ++publish_seq_;
             evict_guard.active = false;
         }
         io_cv.notify_all();
@@ -1863,56 +1924,232 @@ struct ZarrCache::Impl {
         }
     }
 
+    void erase_shard_idx_cache_locked(const std::string& key) {
+        const auto it = shard_idx_cache_.find(key);
+        if (it == shard_idx_cache_.end()) return;
+        const std::size_t sz = it->second->bytes ? it->second->bytes->size() : 0u;
+        shard_idx_cache_bytes_ = (shard_idx_cache_bytes_ >= sz) ? (shard_idx_cache_bytes_ - sz) : 0u;
+        shard_idx_lru_.erase(it->second);
+        shard_idx_cache_.erase(it);
+    }
+
+    void put_shard_idx_cache_locked(const std::string& key, const FileStatSig& sig,
+                                    std::shared_ptr<const std::string> bytes) {
+        if (!bytes || bytes->size() > max_shard_idx_cache_bytes) {
+            erase_shard_idx_cache_locked(key);
+            return;
+        }
+        const std::size_t new_sz = bytes->size();
+        const auto it = shard_idx_cache_.find(key);
+        if (it != shard_idx_cache_.end()) {
+            const std::size_t old_sz = it->second->bytes ? it->second->bytes->size() : 0u;
+            shard_idx_cache_bytes_ = (shard_idx_cache_bytes_ >= old_sz) ? (shard_idx_cache_bytes_ - old_sz) : 0u;
+            it->second->sig = sig;
+            it->second->bytes = std::move(bytes);
+            shard_idx_cache_bytes_ += new_sz;
+            shard_idx_lru_.splice(shard_idx_lru_.end(), shard_idx_lru_, it->second);
+        } else {
+            shard_idx_lru_.push_back(ShardIdxCacheEntry{key, sig, std::move(bytes)});
+            shard_idx_cache_.emplace(key, std::prev(shard_idx_lru_.end()));
+            shard_idx_cache_bytes_ += new_sz;
+        }
+        while (shard_idx_cache_bytes_ > max_shard_idx_cache_bytes && !shard_idx_lru_.empty()) {
+            const auto& front = shard_idx_lru_.front();
+            const std::size_t old_sz = front.bytes ? front.bytes->size() : 0u;
+            shard_idx_cache_bytes_ = (shard_idx_cache_bytes_ >= old_sz) ? (shard_idx_cache_bytes_ - old_sz) : 0u;
+            shard_idx_cache_.erase(front.key);
+            shard_idx_lru_.pop_front();
+        }
+    }
+
+    std::shared_ptr<const std::string> load_shard_index(const std::string& sk) {
+        const Path ip = shard_idx_root / Path(sk);
+        const LstatInfo info = lstat_path(ip, "cannot stat cached remote Zarr shard index");
+        if (!info.exists) {
+            const Path ap = shard_idx_root / ".absent" / Path(sk);
+            const LstatInfo ainfo = lstat_path(ap, "cannot stat absent remote Zarr shard index");
+            require(ainfo.exists && ainfo.is_reg, "missing cached remote Zarr shard index");
+            return nullptr;
+        }
+        if (info.is_reg) {
+            std::lock_guard<std::mutex> lk(shard_idx_mu);
+            const auto it = shard_idx_cache_.find(sk);
+            if (it != shard_idx_cache_.end()) {
+                if (it->second->sig == info.sig && it->second->bytes) {
+                    shard_idx_lru_.splice(shard_idx_lru_.end(), shard_idx_lru_, it->second);
+                    return it->second->bytes;
+                }
+                erase_shard_idx_cache_locked(sk);
+            }
+        }
+        FileStatSig sig{};
+        std::string idx_bytes = contents_with_sig(ip, shard_index_bytes, &sig);
+        validate_shard_index_bytes(idx_bytes);
+        auto ptr = std::make_shared<const std::string>(std::move(idx_bytes));
+        {
+            std::lock_guard<std::mutex> lk(shard_idx_mu);
+            put_shard_idx_cache_locked(sk, sig, ptr);
+        }
+        return ptr;
+    }
+
     void ensure_shard_indices(const std::set<std::string>& shard_keys) {
+        if (shard_keys.empty()) return;
         const std::string idx_range = shard_index_at_end
             ? ("-" + std::to_string(shard_index_bytes))
             : ("0-" + std::to_string(shard_index_bytes - 1));
+        const std::vector<std::string> all_keys(shard_keys.begin(), shard_keys.end());
         std::vector<detail::FetchRequest> needed;
-        std::set<std::string> expected;
+        std::unordered_set<std::string> expected;
         {
+            enum class ProbeState : std::uint8_t { Present, Absent, Missing };
+            struct ProbeResult {
+                std::size_t idx = 0;
+                ProbeState state = ProbeState::Missing;
+            };
+            std::vector<std::size_t> to_probe;
+            std::vector<std::size_t> waiting;
+            std::vector<std::size_t> deferred_missing;
+            std::vector<std::size_t> ready_missing;
+            std::vector<ProbeResult> probes;
+            to_probe.reserve(all_keys.size());
+            probes.reserve(all_keys.size());
+
             std::unique_lock<std::mutex> lk(shard_idx_mu);
-            for (;;) {
-                needed.clear();
-                expected.clear();
-                bool wait_other = false;
-                for (const auto& sk : shard_keys) {
-                    if (fs::exists(fs::symlink_status(shard_idx_root / Path(sk))) ||
-                        fs::exists(fs::symlink_status(shard_idx_root / ".absent" / Path(sk)))) {
-                        continue;
-                    }
-                    if (shard_idx_in_flight.contains(sk)) {
-                        wait_other = true;
-                        break;
-                    }
-                    expected.insert(sk);
-                    needed.push_back(detail::FetchRequest{sk, canonical_url + sk, shard_index_bytes, idx_range});
+            for (std::size_t i = 0; i < all_keys.size(); ++i) {
+                if (shard_idx_in_flight.contains(all_keys[i])) {
+                    waiting.push_back(i);
+                } else {
+                    to_probe.push_back(i);
                 }
-                if (wait_other) {
-                    shard_idx_cv.wait(lk);
+            }
+            std::uint64_t seq = shard_idx_publish_seq_;
+
+            for (;;) {
+                if (!to_probe.empty()) {
+                    lk.unlock();
+                    probes.clear();
+                    for (const std::size_t idx : to_probe) {
+                        const std::string& sk = all_keys[idx];
+                        const LstatInfo info = lstat_path(shard_idx_root / Path(sk),
+                                                          "cannot stat cached remote Zarr shard index");
+                        if (info.exists) {
+                            probes.push_back({idx, ProbeState::Present});
+                        } else {
+                            const LstatInfo ainfo = lstat_path(shard_idx_root / ".absent" / Path(sk),
+                                                               "cannot stat absent remote Zarr shard index");
+                            probes.push_back({idx, ainfo.exists ? ProbeState::Absent : ProbeState::Missing});
+                        }
+                    }
+                    to_probe.clear();
+                    lk.lock();
+
+                    const bool seq_changed = (shard_idx_publish_seq_ != seq);
+                    ready_missing.clear();
+                    for (const auto& pr : probes) {
+                        const std::string& sk = all_keys[pr.idx];
+                        if (shard_idx_in_flight.contains(sk)) {
+                            waiting.push_back(pr.idx);
+                        } else if (pr.state != ProbeState::Missing) {
+                            continue;
+                        } else if (seq_changed) {
+                            to_probe.push_back(pr.idx);
+                        } else {
+                            ready_missing.push_back(pr.idx);
+                        }
+                    }
+                    if (!ready_missing.empty()) {
+                        if (waiting.empty() && to_probe.empty() && deferred_missing.empty()) {
+                            needed.reserve(ready_missing.size());
+                            expected.reserve(ready_missing.size());
+                            for (const std::size_t idx : ready_missing) {
+                                const std::string& sk = all_keys[idx];
+                                shard_idx_in_flight.insert(sk);
+                                expected.insert(sk);
+                                needed.push_back(detail::FetchRequest{sk, canonical_url + sk, shard_index_bytes, idx_range});
+                            }
+                            break;
+                        }
+                        deferred_missing.insert(deferred_missing.end(), ready_missing.begin(), ready_missing.end());
+                    }
+                }
+
+                if (waiting.empty() && to_probe.empty() && deferred_missing.empty()) {
+                    return;
+                }
+                if (!to_probe.empty()) {
+                    seq = shard_idx_publish_seq_;
                     continue;
                 }
-                if (needed.empty()) return;
-                for (const auto& sk : expected) shard_idx_in_flight.insert(sk);
-                break;
+                if (!waiting.empty()) {
+                    auto drain_waiting = [&]() {
+                        std::size_t keep = 0;
+                        for (std::size_t j = 0; j < waiting.size(); ++j) {
+                            const std::size_t idx = waiting[j];
+                            if (shard_idx_in_flight.contains(all_keys[idx])) {
+                                waiting[keep++] = idx;
+                            } else {
+                                to_probe.push_back(idx);
+                            }
+                        }
+                        waiting.resize(keep);
+                    };
+                    drain_waiting();
+                    while (to_probe.empty() && !waiting.empty()) {
+                        shard_idx_cv.wait(lk);
+                        drain_waiting();
+                    }
+                    if (waiting.empty() && !deferred_missing.empty()) {
+                        for (const std::size_t idx : deferred_missing) {
+                            if (shard_idx_in_flight.contains(all_keys[idx])) {
+                                waiting.push_back(idx);
+                            } else {
+                                to_probe.push_back(idx);
+                            }
+                        }
+                        deferred_missing.clear();
+                    }
+                    seq = shard_idx_publish_seq_;
+                    continue;
+                }
+                for (const std::size_t idx : deferred_missing) {
+                    if (shard_idx_in_flight.contains(all_keys[idx])) {
+                        waiting.push_back(idx);
+                    } else {
+                        to_probe.push_back(idx);
+                    }
+                }
+                deferred_missing.clear();
+                seq = shard_idx_publish_seq_;
             }
         }
         struct IdxFlightGuard {
             std::mutex& mu;
             std::condition_variable& cv;
-            std::set<std::string>& flight;
-            const std::set<std::string>& mine;
+            std::unordered_set<std::string>& flight;
+            std::uint64_t& seq;
+            const std::unordered_set<std::string>& mine;
+            bool active = true;
             ~IdxFlightGuard() {
+                if (!active) return;
                 {
                     std::lock_guard<std::mutex> g(mu);
                     for (const auto& k : mine) flight.erase(k);
+                    ++seq;
                 }
                 cv.notify_all();
             }
-        } idx_guard{shard_idx_mu, shard_idx_cv, shard_idx_in_flight, expected};
+        } idx_guard{shard_idx_mu, shard_idx_cv, shard_idx_in_flight, shard_idx_publish_seq_, expected, true};
 
+        struct NewlyCachedIdx {
+            std::string key;
+            FileStatSig sig{};
+            std::shared_ptr<const std::string> bytes;
+        };
         std::mutex cb_mu;
         std::set<Path> touched_dirs;
         std::set<std::string> delivered;
+        std::vector<NewlyCachedIdx> newly_cached;
         std::size_t dl_bytes = 0;
         transport(needed, [&](const std::string& key, detail::FetchResponse&& resp) {
             require(expected.contains(key), "unexpected shard index key in remote Zarr batch");
@@ -1939,13 +2176,31 @@ struct ZarrCache::Impl {
                 ensure_nested_dirs(shard_idx_root, Path(key), touched_dirs);
             }
             publish_replace(staging_dir, dst, resp.bytes, false);
+            const LstatInfo dst_info = lstat_path(dst, "cannot stat published remote Zarr shard index");
+            const std::size_t sz = resp.bytes.size();
+            auto ptr = std::make_shared<const std::string>(std::move(resp.bytes));
             std::lock_guard<std::mutex> g(cb_mu);
-            dl_bytes += resp.bytes.size();
+            dl_bytes += sz;
+            if (dst_info.exists && dst_info.is_reg) {
+                newly_cached.push_back(NewlyCachedIdx{key, dst_info.sig, std::move(ptr)});
+            }
         });
         require(delivered.size() == needed.size(), "incomplete remote Zarr shard index download");
         for (const auto& dir : touched_dirs) sync(dir);
-        std::lock_guard<std::mutex> lk(io_mu);
-        bytes_downloaded += dl_bytes;
+        {
+            std::lock_guard<std::mutex> lk(shard_idx_mu);
+            for (auto& entry : newly_cached) {
+                put_shard_idx_cache_locked(entry.key, entry.sig, std::move(entry.bytes));
+            }
+            for (const auto& k : expected) shard_idx_in_flight.erase(k);
+            ++shard_idx_publish_seq_;
+            idx_guard.active = false;
+        }
+        shard_idx_cv.notify_all();
+        if (dl_bytes > 0) {
+            std::lock_guard<std::mutex> lk(io_mu);
+            bytes_downloaded += dl_bytes;
+        }
     }
 
     void ensure_crop(Shape lo, Shape hi, bool allow_evict = true) {
@@ -1973,54 +2228,173 @@ struct ZarrCache::Impl {
     void ensure_coords(const std::vector<ChunkCoord>& all_coords, bool allow_evict = true) {
         if (all_coords.empty()) return;
 
-        std::set<std::string> pinned;
-        for (const auto& c : all_coords) pinned.insert(c.key);
+        struct EnsurePinGuard {
+            std::mutex& mu;
+            std::unordered_map<std::string, std::size_t>& pins;
+            const std::vector<ChunkCoord>& coords;
+            std::size_t pinned_count = 0;
+            void pin_locked() {
+                for (std::size_t i = 0; i < coords.size(); ++i) {
+                    ++pins[coords[i].key];
+                    pinned_count = i + 1;
+                }
+            }
+            void unpin_locked() {
+                for (std::size_t i = 0; i < pinned_count; ++i) {
+                    const auto it = pins.find(coords[i].key);
+                    if (it != pins.end() && --it->second == 0) pins.erase(it);
+                }
+                pinned_count = 0;
+            }
+            ~EnsurePinGuard() {
+                if (pinned_count == 0) return;
+                std::lock_guard<std::mutex> g(mu);
+                unpin_locked();
+            }
+        } pin_guard{io_mu, active_pins, all_coords, 0};
+
         std::vector<ChunkCoord> missing_coords;
-        std::set<std::string> expected_keys;
+        std::unordered_set<std::string> expected_keys;
         {
+            enum class ProbeState : std::uint8_t { Present, Absent, Missing };
+            struct ProbeResult {
+                std::size_t idx = 0;
+                ProbeState state = ProbeState::Missing;
+                bool is_reg = false;
+                std::size_t size = 0;
+            };
+            std::vector<std::size_t> to_probe;
+            std::vector<std::size_t> waiting;
+            std::vector<std::size_t> deferred_missing;
+            std::vector<std::size_t> ready_missing;
+            std::vector<ProbeResult> probes;
+            to_probe.reserve(all_coords.size());
+            probes.reserve(all_coords.size());
+            std::size_t hits = 0;
+
             std::unique_lock<std::mutex> lk(io_mu);
+            pin_guard.pin_locked();
+            for (std::size_t i = 0; i < all_coords.size(); ++i) {
+                if (in_flight.contains(all_coords[i].key)) {
+                    waiting.push_back(i);
+                } else {
+                    to_probe.push_back(i);
+                }
+            }
+            std::uint64_t seq = publish_seq_;
+
             for (;;) {
-                missing_coords.clear();
-                expected_keys.clear();
-                bool wait_other = false;
-                for (const auto& c : all_coords) {
-                    if (in_flight.contains(c.key)) {
-                        wait_other = true;
-                        break;
+                if (!to_probe.empty()) {
+                    lk.unlock();
+                    probes.clear();
+                    for (const std::size_t idx : to_probe) {
+                        const auto& c = all_coords[idx];
+                        const LstatInfo info = lstat_path(local_root / Path(c.key), "cannot stat cached Zarr chunk");
+                        if (info.exists) {
+                            probes.push_back({idx, ProbeState::Present, info.is_reg, info.size});
+                        } else {
+                            const LstatInfo ainfo = lstat_path(absent_root / Path(c.key),
+                                                               "cannot stat absent Zarr chunk marker");
+                            probes.push_back({idx, ainfo.exists ? ProbeState::Absent : ProbeState::Missing, false, 0u});
+                        }
                     }
-                    const Path p = local_root / Path(c.key);
-                    if (fs::exists(fs::symlink_status(p))) {
-                        touch_lru_locked(c.key, p);
-                        continue;
+                    to_probe.clear();
+                    lk.lock();
+
+                    const bool seq_changed = (publish_seq_ != seq);
+                    ready_missing.clear();
+                    for (const auto& pr : probes) {
+                        const auto& c = all_coords[pr.idx];
+                        if (in_flight.contains(c.key)) {
+                            waiting.push_back(pr.idx);
+                        } else if (pr.state == ProbeState::Present) {
+                            touch_lru_locked(c.key, pr.size, pr.is_reg);
+                            ++hits;
+                        } else if (pr.state == ProbeState::Absent) {
+                            if (opt.max_cache_bytes > 0) erase_lru_locked(c.key);
+                            ++hits;
+                        } else if (seq_changed) {
+                            to_probe.push_back(pr.idx);
+                        } else {
+                            ready_missing.push_back(pr.idx);
+                        }
                     }
-                    if (opt.max_cache_bytes > 0) {
-                        erase_lru_locked(c.key);
+                    if (!ready_missing.empty()) {
+                        if (waiting.empty() && to_probe.empty() && deferred_missing.empty()) {
+                            require(static_cast<bool>(transport),
+                                    "missing cached Zarr chunk(s) in offline mode; set online=true to stream");
+                            missing_coords.reserve(ready_missing.size());
+                            expected_keys.reserve(ready_missing.size());
+                            for (const std::size_t idx : ready_missing) {
+                                const auto& c = all_coords[idx];
+                                if (opt.max_cache_bytes > 0) erase_lru_locked(c.key);
+                                in_flight.insert(c.key);
+                                expected_keys.insert(c.key);
+                                missing_coords.push_back(c);
+                            }
+                            chunks_hit += hits;
+                            break;
+                        }
+                        deferred_missing.insert(deferred_missing.end(), ready_missing.begin(), ready_missing.end());
                     }
-                    const Path ap = absent_root / Path(c.key);
-                    if (fs::exists(fs::symlink_status(ap))) continue;
-                    expected_keys.insert(c.key);
-                    missing_coords.push_back(c);
                 }
-                if (wait_other) {
-                    io_cv.wait(lk);
-                    continue;
-                }
-                if (missing_coords.empty()) {
-                    chunks_hit += all_coords.size();
+
+                if (waiting.empty() && to_probe.empty() && deferred_missing.empty()) {
+                    chunks_hit += hits;
                     std::vector<EvictVictim> victims;
                     if (allow_evict && eviction_pending && opt.online) {
-                        victims = select_eviction_victims_locked(pinned);
+                        victims = select_eviction_victims_locked();
                         eviction_pending = (opt.max_cache_bytes > 0 && cached_bytes_ > opt.max_cache_bytes);
                     }
+                    pin_guard.unpin_locked();
                     lk.unlock();
                     unlink_victims(victims);
                     return;
                 }
-                require(static_cast<bool>(transport),
-                        "missing cached Zarr chunk(s) in offline mode; set online=true to stream");
-                chunks_hit += (all_coords.size() - missing_coords.size());
-                for (const auto& k : expected_keys) in_flight.insert(k);
-                break;
+                if (!to_probe.empty()) {
+                    seq = publish_seq_;
+                    continue;
+                }
+                if (!waiting.empty()) {
+                    auto drain_waiting = [&]() {
+                        std::size_t keep = 0;
+                        for (std::size_t j = 0; j < waiting.size(); ++j) {
+                            const std::size_t idx = waiting[j];
+                            if (in_flight.contains(all_coords[idx].key)) {
+                                waiting[keep++] = idx;
+                            } else {
+                                to_probe.push_back(idx);
+                            }
+                        }
+                        waiting.resize(keep);
+                    };
+                    drain_waiting();
+                    while (to_probe.empty() && !waiting.empty()) {
+                        io_cv.wait(lk);
+                        drain_waiting();
+                    }
+                    if (waiting.empty() && !deferred_missing.empty()) {
+                        for (const std::size_t idx : deferred_missing) {
+                            if (in_flight.contains(all_coords[idx].key)) {
+                                waiting.push_back(idx);
+                            } else {
+                                to_probe.push_back(idx);
+                            }
+                        }
+                        deferred_missing.clear();
+                    }
+                    seq = publish_seq_;
+                    continue;
+                }
+                for (const std::size_t idx : deferred_missing) {
+                    if (in_flight.contains(all_coords[idx].key)) {
+                        waiting.push_back(idx);
+                    } else {
+                        to_probe.push_back(idx);
+                    }
+                }
+                deferred_missing.clear();
+                seq = publish_seq_;
             }
         }
 
@@ -2029,18 +2403,20 @@ struct ZarrCache::Impl {
         struct InFlightGuard {
             std::mutex& mu;
             std::condition_variable& cv;
-            std::set<std::string>& flight;
-            const std::set<std::string>& mine;
+            std::unordered_set<std::string>& flight;
+            std::uint64_t& seq;
+            const std::unordered_set<std::string>& mine;
             bool active = true;
             ~InFlightGuard() {
                 if (!active) return;
                 {
                     std::lock_guard<std::mutex> g(mu);
                     for (const auto& k : mine) flight.erase(k);
+                    ++seq;
                 }
                 cv.notify_all();
             }
-        } flight_guard{io_mu, io_cv, in_flight, expected_keys, true};
+        } flight_guard{io_mu, io_cv, in_flight, publish_seq_, expected_keys, true};
 
         std::vector<detail::FetchRequest> missing;
         std::map<std::string, std::size_t> expected_sizes;
@@ -2058,17 +2434,11 @@ struct ZarrCache::Impl {
             }
             ensure_shard_indices(shard_keys);
 
-            std::map<std::string, std::string> loaded_idx;
+            std::unordered_map<std::string, std::shared_ptr<const std::string>> loaded_idx;
+            loaded_idx.reserve(shard_keys.size());
             for (const auto& sk : shard_keys) {
-                const Path ip = shard_idx_root / Path(sk);
-                if (fs::exists(fs::symlink_status(ip))) {
-                    std::string idx_bytes = contents(ip, shard_index_bytes);
-                    validate_shard_index_bytes(idx_bytes);
-                    loaded_idx.emplace(sk, std::move(idx_bytes));
-                } else {
-                    const Path ap = shard_idx_root / ".absent" / Path(sk);
-                    require(fs::is_regular_file(fs::symlink_status(ap)),
-                            "missing cached remote Zarr shard index");
+                if (auto idx_ptr = load_shard_index(sk)) {
+                    loaded_idx.emplace(sk, std::move(idx_ptr));
                 }
             }
             for (const auto& c : missing_coords) {
@@ -2083,7 +2453,7 @@ struct ZarrCache::Impl {
                     const std::size_t ly = c.cy % chunks_per_shard[1];
                     const std::size_t lx = c.cx % chunks_per_shard[2];
                     const std::size_t linear = ((lz * chunks_per_shard[1]) + ly) * chunks_per_shard[2] + lx;
-                    const auto* raw = reinterpret_cast<const unsigned char*>(it->second.data()) + linear * 16u;
+                    const auto* raw = reinterpret_cast<const unsigned char*>(it->second->data()) + linear * 16u;
                     off = read_le64(raw);
                     nbytes = read_le64(raw + 8u);
                 }
@@ -2178,66 +2548,54 @@ struct ZarrCache::Impl {
                 }
             }
             for (const auto& k : expected_keys) in_flight.erase(k);
+            ++publish_seq_;
             flight_guard.active = false;
             if (dl_ok > 0) {
                 if (allow_evict && opt.online) {
-                    victims = select_eviction_victims_locked(pinned);
+                    victims = select_eviction_victims_locked();
                     eviction_pending = (opt.max_cache_bytes > 0 && cached_bytes_ > opt.max_cache_bytes);
                 } else {
                     eviction_pending = true;
                 }
             } else if (allow_evict && eviction_pending && opt.online) {
-                victims = select_eviction_victims_locked(pinned);
+                victims = select_eviction_victims_locked();
                 eviction_pending = (opt.max_cache_bytes > 0 && cached_bytes_ > opt.max_cache_bytes);
             }
+            pin_guard.unpin_locked();
         }
         io_cv.notify_all();
         unlink_victims(victims);
     }
 
+    struct PinGuard {
+        std::mutex& mu;
+        std::unordered_map<std::string, std::size_t>& pins;
+        const std::vector<std::string>& keys;
+        PinGuard(std::mutex& m, std::unordered_map<std::string, std::size_t>& p, const std::vector<std::string>& k)
+            : mu(m), pins(p), keys(k) {
+            std::lock_guard<std::mutex> lk(mu);
+            for (const auto& s : keys) ++pins[s];
+        }
+        ~PinGuard() {
+            std::lock_guard<std::mutex> lk(mu);
+            for (const auto& s : keys) {
+                const auto it = pins.find(s);
+                if (it != pins.end() && --it->second == 0) pins.erase(it);
+            }
+        }
+    };
+
     void bytes_pinned(Shape lo, Shape hi, unsigned char* output) {
         require(byte_compatible, "expected a C-order rank-three uint8 Zarr array");
         const auto all_keys = keys_for_crop(lo, hi);
-        struct PinGuard {
-            std::mutex& mu;
-            std::map<std::string, std::size_t>& pins;
-            const std::vector<std::string>& keys;
-            PinGuard(std::mutex& m, std::map<std::string, std::size_t>& p, const std::vector<std::string>& k)
-                : mu(m), pins(p), keys(k) {
-                std::lock_guard<std::mutex> lk(mu);
-                for (const auto& s : keys) ++pins[s];
-            }
-            ~PinGuard() {
-                std::lock_guard<std::mutex> lk(mu);
-                for (const auto& s : keys) {
-                    auto it = pins.find(s);
-                    if (it != pins.end() && --it->second == 0) pins.erase(it);
-                }
-            }
-        } pin_guard(io_mu, active_pins, all_keys);
+        PinGuard pin_guard(io_mu, active_pins, all_keys);
         ensure_crop(lo, hi, true);
         byte_reader->bytes(lo, hi, output);
     }
 
     Array crop_pinned(Shape lo, Shape hi, ArrayReader* reader = nullptr) {
         const auto all_keys = keys_for_crop(lo, hi);
-        struct PinGuard {
-            std::mutex& mu;
-            std::map<std::string, std::size_t>& pins;
-            const std::vector<std::string>& keys;
-            PinGuard(std::mutex& m, std::map<std::string, std::size_t>& p, const std::vector<std::string>& k)
-                : mu(m), pins(p), keys(k) {
-                std::lock_guard<std::mutex> lk(mu);
-                for (const auto& s : keys) ++pins[s];
-            }
-            ~PinGuard() {
-                std::lock_guard<std::mutex> lk(mu);
-                for (const auto& s : keys) {
-                    auto it = pins.find(s);
-                    if (it != pins.end() && --it->second == 0) pins.erase(it);
-                }
-            }
-        } pin_guard(io_mu, active_pins, all_keys);
+        PinGuard pin_guard(io_mu, active_pins, all_keys);
         ensure_crop(lo, hi, true);
         if (reader) return reader->crop(lo, hi);
         if (byte_reader) return byte_reader->crop(lo, hi);

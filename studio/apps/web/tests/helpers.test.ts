@@ -54,6 +54,7 @@ import {
 import { coerceParameters, initialValues } from "../src/screens/planHelpers";
 import {
   arrayShapeName,
+  AXES,
   clampInt,
   componentKind,
   defaultRunName,
@@ -67,9 +68,11 @@ import {
   isExperimentActive,
   isTerminalImportState,
   isTerminalRunState,
+  latestRevisionIdForResource,
   parseObject,
   resourcesRefetchInterval,
   runsRefetchInterval,
+  windowFieldLabel,
 } from "../src/screens/screenHelpers";
 import {
   computeSinceSweepSeconds,
@@ -667,6 +670,65 @@ test("screenHelpers handles Explorer, Experiments, Resources, Simple, and Runs h
   assert.match(defaultRunName("Demo"), /^Demo · \d\d:\d\d:\d\d$/);
   assert.equal(displayState("STOP_REQUESTED"), "Stop requested");
   assert.equal(displayState("COMPLETED"), "Completed");
+
+  assert.deepEqual(AXES.xy, {
+    index: 0,
+    row: 1,
+    col: 2,
+    indexAxis: "Z",
+    rowAxis: "Y",
+    colAxis: "X",
+    title: "X across · Y down at Z",
+  });
+  assert.deepEqual(AXES.xz, {
+    index: 1,
+    row: 0,
+    col: 2,
+    indexAxis: "Y",
+    rowAxis: "Z",
+    colAxis: "X",
+    title: "X across · Z down at Y",
+  });
+  assert.deepEqual(AXES.yz, {
+    index: 2,
+    row: 0,
+    col: 1,
+    indexAxis: "X",
+    rowAxis: "Z",
+    colAxis: "Y",
+    title: "Y across · Z down at X",
+  });
+
+  assert.equal(windowFieldLabel("xy", "row0"), "Y start");
+  assert.equal(windowFieldLabel("xy", "row1"), "Y end");
+  assert.equal(windowFieldLabel("xy", "col0"), "X start");
+  assert.equal(windowFieldLabel("xy", "col1"), "X end");
+  assert.equal(windowFieldLabel("xz", "row0"), "Z start");
+  assert.equal(windowFieldLabel("xz", "row1"), "Z end");
+  assert.equal(windowFieldLabel("xz", "col0"), "X start");
+  assert.equal(windowFieldLabel("xz", "col1"), "X end");
+  assert.equal(windowFieldLabel("yz", "row0"), "Z start");
+  assert.equal(windowFieldLabel("yz", "row1"), "Z end");
+  assert.equal(windowFieldLabel("yz", "col0"), "Y start");
+  assert.equal(windowFieldLabel("yz", "col1"), "Y end");
+
+  assert.equal(
+    latestRevisionIdForResource({ latest_revision_id: "rev-3" }, [
+      { id: "rev-1", revision_no: 1 },
+      { id: "rev-2", revision_no: 2 },
+    ]),
+    "rev-3",
+  );
+  assert.equal(
+    latestRevisionIdForResource({ latest_revision_id: null }, [
+      { id: "rev-1", revision_no: 1 },
+      { id: "rev-4", revision_no: 4 },
+      { id: "rev-2", revision_no: 2 },
+    ]),
+    "rev-4",
+  );
+  assert.equal(latestRevisionIdForResource({ latest_revision_id: null }, []), null);
+  assert.equal(latestRevisionIdForResource(undefined), null);
 });
 
 test("screenHelpers polling predicates gate runs, imports, resources, and experiments on active jobs", () => {

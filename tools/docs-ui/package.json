@@ -13,11 +13,11 @@
     "test": "node --test tests/*.test.mjs"
   },
   "dependencies": {
-    "@fontsource-variable/inter": "6.0.1",
-    "@fontsource/ibm-plex-mono": "6.0.1",
-    "fumadocs-core": "17.0.7",
-    "fumadocs-ui": "17.0.7",
-    "lucide-react": "1.96.0",
+    "@fontsource-variable/inter": "6.0.2",
+    "@fontsource/ibm-plex-mono": "6.0.2",
+    "fumadocs-core": "17.0.8",
+    "fumadocs-ui": "17.0.8",
+    "lucide-react": "1.97.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "three": "0.188.0"

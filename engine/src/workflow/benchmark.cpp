@@ -8,6 +8,7 @@
 #include "wf/slim_cpu.hpp"
 #include "wf/solve.hpp"
 #include "wf/winding_stream.hpp"
+#include "checkpoint_pins.hpp"
 #include "subprocess_exec.hpp"
 #include "transactions.hpp"
 
@@ -36,8 +37,6 @@ using Clock = std::chrono::steady_clock;
 using Object = Json::Object;
 using List = Json::List;
 
-constexpr const char* kFibreV2Pin = "b8519a4ce4044c93ed98af0c278628fdcdfdd8808275b3c8becd7211f38b7967";
-constexpr const char* kWsmV3Pin = "f4a8747c12cf499ead3cb25ece58ee812b20f88eb102768046b8b601c720e0d9";
 constexpr double kPi = std::numbers::pi;
 
 std::size_t default_scroll_iterations(const std::string& precond) {
@@ -159,10 +158,6 @@ void check_runtime(bool ok, const std::string& message) {
     if (!ok) throw std::runtime_error("benchmark: " + message);
 }
 
-bool valid_sha256(const std::string& text) {
-    return text.size() == 64 && text.find_first_not_of("0123456789abcdef") == std::string::npos;
-}
-
 double seconds_since(Clock::time_point t0) {
     return std::chrono::duration<double>(Clock::now() - t0).count();
 }
@@ -182,23 +177,6 @@ Json whole(std::uint64_t v) {
 
 Json triple_sz(const std::array<std::size_t, 3>& a) {
     return Json(List{whole(a[0]), whole(a[1]), whole(a[2])});
-}
-
-std::string resolve_pin(const std::string& explicit_pin, const char* alias_name, const char* alias_sha,
-                        bool allow_env) {
-    if (explicit_pin == alias_name) return alias_sha;
-    if (!explicit_pin.empty()) {
-        require(valid_sha256(explicit_pin), "invalid 64-hex checkpoint digest: " + explicit_pin);
-        return explicit_pin;
-    }
-    if (allow_env) {
-        if (const char* env = std::getenv("SPREZZATURA_NN_CHECKPOINT_SHA256"); env && *env) {
-            const std::string text(env);
-            require(valid_sha256(text), "invalid SPREZZATURA_NN_CHECKPOINT_SHA256");
-            return text;
-        }
-    }
-    return alias_sha;
 }
 
 std::string utc_now() {
@@ -1555,8 +1533,8 @@ std::string benchmark(const BenchmarkOptions& o, const RunOptions& run) {
         require(o.ct.empty(), "--ct requires --mode real");
     }
 
-    const std::string wsm_pin = want_wsm ? resolve_pin(o.wsm_sha256, "wsm-v3", kWsmV3Pin, !want_fib) : "";
-    const std::string fib_pin = want_fib ? resolve_pin(o.fibres_sha256, "fibre-v2", kFibreV2Pin, !want_wsm) : "";
+    const std::string wsm_pin = want_wsm ? resolve_pin(o.wsm_sha256, "wsm-v3", kWsmV3Pin, !want_fib, require) : "";
+    const std::string fib_pin = want_fib ? resolve_pin(o.fibres_sha256, "fibre-v2", kFibreV2Pin, !want_wsm, require) : "";
 
     const Path parent = fs::canonical(fs::absolute(run.output).parent_path());
     const Path root = parent / run.output.filename();

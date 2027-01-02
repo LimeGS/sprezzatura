@@ -1323,11 +1323,19 @@ class PreparedAndMigrationTests(unittest.TestCase):
     def test_prepared_helpers_and_run(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             t = Path(td)
-
-            # _sync and _byte_cap active helpers
-            prepared._sync(t)
             self.assertEqual(prepared._byte_cap(False), 24 << 20)
-            self.assertGreater(prepared._byte_cap(True), prepared._byte_cap(False))
+            self.assertEqual(prepared._byte_cap(True), prepared.SPILL_MIB << 20)
+            prepared._sync(t)
+
+            good = io.BytesIO()
+            np.save(good, np.arange(4, dtype=np.float64))
+            good.seek(0)
+            shape, fortran, dtype = prepared._array_header(
+                good, len(good.getvalue()), "test"
+            )
+            self.assertEqual(shape, (4,))
+            self.assertFalse(fortran)
+            self.assertEqual(dtype, np.dtype("float64"))
 
             # _array_header error branches (bad version, oversized header, bad dtype kind)
             with self.assertRaises(ValueError):

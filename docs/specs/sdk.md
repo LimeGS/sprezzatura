@@ -93,11 +93,11 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 **Effects** The adapter stages the initial workspace. A parent lock protects final publication of that workspace. A shared native lock protects verification through product publication. Spill uses temporary files and mapped arrays.
 
-**Implementation** `python/sprezzatura/src/sprezzatura/prepared.py`, `python/sprezzatura/src/sprezzatura/problem.py`, `python/sprezzatura/src/sprezzatura/restrict.py`, `python/sprezzatura/src/sprezzatura/global_residual.py`, `engine/src/solvers/restrict.cpp`
+**Implementation** `python/sprezzatura/src/sprezzatura/prepared.py`, `python/sprezzatura/src/sprezzatura/problem.py`, `python/sprezzatura/src/sprezzatura/restrict.py`, `python/sprezzatura/src/sprezzatura/global_residual.py`, `engine/src/workflow/recipe.cpp`, `engine/src/workflow/pipeline.cpp`, `engine/src/workflow/solve.cpp`, `engine/src/workflow/stream_verify.cpp`, `engine/src/solvers/restrict.cpp`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SDK-009 | `docs/adr/0008-prepared-cpu.md` | IF grid edges exceed the selected row budget, THEN the adapter MUST reject the grid before loading observations. | Present a resident 32 × 32 × 64 grid. Expect rejection of 191,488 edges before the observation reader runs. | TEST | `python/sprezzatura/tests/sdk_without_core.py` |
+| SDK-009 | `docs/adr/0008-prepared-cpu.md` | IF grid edges exceed the selected row budget, THEN the adapter MUST reject the grid before loading observations. | Present a resident 32 × 32 × 64 `sprezzatura-native-v1` session recipe with non-NPY observation files. Expect `prepared session grid exceeds selected storage profile` before any NPY array loads. | TEST | `python/sprezzatura/tests/sdk_without_core.py` |
 | SDK-010 | `docs/adr/0008-prepared-cpu.md` | The adapter MUST preserve the observation mask independently of positive gradient weights. | Resume the 3 × 4 × 6 prepared fixture. Expect the original mask exactly and 71 observed nodes. | TEST | `python/sprezzatura/tests/sdk_without_core.py` |
 | SDK-011 | `docs/adr/0008-prepared-cpu.md` | The adapter MUST preserve finite fixed values exactly. | Verify the resumed cross-frontend fixture. Expect fixed_storage_max_error equal to zero. | TEST | `python/sprezzatura/tests/sdk_without_core.py` |
 | SDK-012 | `docs/adr/0008-prepared-cpu.md` | The adapter MUST verify the decoded field against the original constraints. | Resume the cross-frontend fixture to 128. Expect global_converged=true and an equal independent verification report. | TEST | `python/sprezzatura/tests/sdk_without_core.py` |

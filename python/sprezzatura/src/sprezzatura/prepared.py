@@ -1,9 +1,4 @@
-"""Bridge the scientific NPY recipe to the installed CPU solver.
-
-Only the explicit prepared-data path imports scientific dependencies. Each
-invocation reconstructs the operator from verified inputs and checks the
-decoded field against the original, unexpanded stencil constraints.
-"""
+"""Bridge the scientific NPY recipe to the installed native CPU solver."""
 
 from __future__ import annotations
 

@@ -139,6 +139,19 @@ On the host of the run, `lost` means that the recorded process identifier no lon
 On another host, `lost` means that the last record is older than three heartbeats and 120 s.
 The estimate divides the remaining count by the observed rate of the current progress stage.
 
+### Inspect attempts in Studio
+
+Studio reads `<output>.events.jsonl` when a native run fails to extract the error message, failure class and crash signal.
+For queued worker attempts, Studio reads the worker attempt `.events-*.jsonl` log and strips private host paths before serving records.
+
+Studio exposes three read-only endpoints (also available as MCP tools) over worker attempt event logs:
+
+- `engine_attempt_events` (`GET /v1/projects/{project_id}/engine/runs/{run_id}/attempts/{attempt_id}/events`) pages public progress events.
+- `engine_attempt_logs` (`GET /v1/projects/{project_id}/engine/runs/{run_id}/attempts/{attempt_id}/logs`) filters structured logs by severity level, stage, component and heartbeats.
+- `engine_attempt_report` (`GET /v1/projects/{project_id}/engine/runs/{run_id}/attempts/{attempt_id}/report`) summarizes stage progression, severity counts, warnings and errors.
+
+The Studio Web UI Engine screen polls `engine_attempt_events`, `engine_attempt_logs` and `engine_attempt_report` for live runs across its Events, Logs and Report views.
+
 ## Complete error text
 
 `wf_last_error_v1` in `wf/error.h` returns the complete text of the last failure of a `wf_*` call on the calling thread.
@@ -150,7 +163,8 @@ The standalone command reports the complete text in its `error` record and on st
 Memory counters use `/proc` and exist on Linux only. GPU counters need the NVIDIA management library.
 The CUDA plugin and the cuDSS library still limit their own error text to their buffer size.
 
-The imported Python command and Studio do not write or read this format.
+The imported Python command does not write or read this format.
+Studio reads this format for failure diagnosis and worker attempt inspection, stripping private host paths from served logs.
 A reused process identifier on the same host can hide a `lost` attempt.
 A log that cannot open is reported on standard error. The work continues without a log.
 

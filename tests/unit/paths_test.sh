@@ -88,7 +88,7 @@ scan() {
         if (( workflow )); then
             indent=$((${#line} - ${#stripped}))
             if [[ $indent == 2 && $stripped =~ ^[[:alnum:]_-]+:$ ]]; then
-                job='' step='' subshell='' steps=0 run=-1 prepared=0
+                job='' step='' subshell='' steps=0 run=-1
             elif [[ $indent == 4 && $stripped == steps: ]]; then
                 steps=1
             elif [[ $steps == 1 && $indent == 6 && $stripped == '- '* ]]; then

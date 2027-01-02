@@ -205,7 +205,8 @@ cache_checks() (
     apt-get() { exit 91; }
     cmake() { exit 92; }
     export -f git nvidia-smi apt-get cmake
-    local key=abcdef123456-$(uname -m)-cpu-OFF
+    local key
+    key=abcdef123456-$(uname -m)-cpu-OFF
     local cache=$scratch/runs/_cache/bin/$key build=$scratch/build/colab-$key
     local files=(sprezzatura sprezzatura-native sprezzatura-nn fixtures libsprezzatura.so libwf_{ct,solver,geometry,qual}.so)
     mkdir -p "$cache"

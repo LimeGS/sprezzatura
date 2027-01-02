@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { act } from "react";
 import {
   allowZeroInputsForOperation,
+  appendTailEntries,
   assertProductMatchesReceipt,
   autoBindInputFilename,
   buildEngineActionOptions,
@@ -11,12 +13,17 @@ import {
   buildNativeMeshModel,
   buildSimpleModeRecipe,
   canVerifyChunkForOperation,
+  computeEngineLaunchBlockers,
+  describeActiveLogFilters,
   documentText,
+  fetchAllAttemptLogs,
   filterCompletedWfrowsRuns,
   formatEngineEvent,
+  formatStructuredLogLine,
   GPU_SAMPLE_RECIPE,
   initialFormStateForOperation,
-  needsCapabilitiesForOperation,
+  LIVE_TAIL_MAX_ITEMS,
+  requiresInputForEngineForm,
   SAMPLE_RECIPE,
   SIMPLE_WORKFLOW_PRESETS,
   sortObjProducts,
@@ -27,10 +34,17 @@ import {
   type EngineRun,
 } from "../src/screens/engineHelpers";
 import { AttemptHistory, EngineHistory, EngineProducts, EngineScreen } from "../src/screens/Engine";
-import { filterNativeRuns, NativeRunsScreen, type EngineRunSummary } from "../src/screens/NativeRuns";
+import {
+  filterNativeRuns,
+  formatSubmittedAt,
+  NATIVE_STATUS_OPTIONS,
+  NativeRunsScreen,
+  type EngineRunSummary,
+} from "../src/screens/NativeRuns";
 import { ProjectProvider, setStudioView } from "../src/ui";
+import { ApiError } from "../src/api/client";
 import type { Project, Resource } from "../src/api/types";
-import { installBrowserEnv, makeQueryClient, renderWithQuery } from "./test_env";
+import { installBrowserEnv, makeQueryClient, mountWithQuery, renderWithQuery, stubFetch } from "./test_env";
 
 const PROJECT: Project = {
   id: "proj-1",
@@ -151,22 +165,6 @@ test("engineHelpers validates receipts, capabilities predicates, form state, and
 
   assert.equal(allowZeroInputsForOperation("fetch-zarr"), true);
   assert.equal(allowZeroInputsForOperation("run"), false);
-
-  assert.equal(needsCapabilitiesForOperation("run", { operations: OPERATIONS }), false);
-  assert.equal(
-    needsCapabilitiesForOperation("run", { operations: OPERATIONS, runtime_identity: { cuda_sha256: "c1" } }),
-    true,
-  );
-  assert.equal(
-    needsCapabilitiesForOperation("run", { operations: OPERATIONS, runtime_identity: { surface_cuda_sha256: "s1" } }),
-    true,
-  );
-  assert.equal(
-    needsCapabilitiesForOperation("run", { operations: OPERATIONS, runtime_identity: { cudss_sha256: "d1" } }),
-    true,
-  );
-  assert.equal(needsCapabilitiesForOperation("extract-sheet", { operations: OPERATIONS }), true);
-  assert.equal(needsCapabilitiesForOperation("infer", { operations: OPERATIONS }), true);
 
   assert.deepEqual(initialFormStateForOperation("demo", OPERATIONS), { recipe: "{}", source: "", inputs: [] });
   const scrollInit = initialFormStateForOperation("scroll run", OPERATIONS);
@@ -828,16 +826,17 @@ test("EngineScreen renders form view (capabilities, inline options, CUDA sample)
         queryFn: () => Promise.reject(new Error("run err")),
       })
       .catch(() => {});
-    assert.ok(
-      renderWithQuery(
-        <ProjectProvider>
-          <EngineScreen />
-        </ProjectProvider>,
-        errRunQc,
-      ).includes("run err"),
+    const errRunHtml = renderWithQuery(
+      <ProjectProvider>
+        <EngineScreen />
+      </ProjectProvider>,
+      errRunQc,
     );
+    assert.ok(errRunHtml.includes("run err"));
+    assert.equal(errRunHtml.match(/role="alert"/g)?.length, 1);
+    assert.equal(errRunHtml.match(/>Retry</g)?.length, 1);
 
-    // Run detail view: RUNNING with plugins, result, manifest_sha256 (resume/verify/chunk/stop)
+    // Run detail view: RUNNING shows Request stop and hides Resume, Verify, and continuation options
     env.setUrl("http://localhost:5173/engine?run=run-42");
     qc.setQueryData<EngineRun>(["engine", "proj-1", "run-42"], {
       run_id: "run-42",
@@ -868,10 +867,61 @@ test("EngineScreen renders form view (capabilities, inline options, CUDA sample)
     assert.ok(runningHtml.includes("cuDSS plugin SHA-256 · cudss-sha"));
     assert.ok(runningHtml.includes("Verified result JSON"));
     assert.ok(runningHtml.includes("Request stop"));
-    assert.ok(runningHtml.includes("Continue or verify run"));
-    assert.ok(runningHtml.includes("Verification chunk"));
-    assert.ok(runningHtml.includes("Resume"));
-    assert.ok(runningHtml.includes("Verify"));
+    assert.ok(!runningHtml.includes("Continue or verify run"));
+    assert.ok(!runningHtml.includes("Resume and verify options"));
+    assert.ok(!runningHtml.includes(">Resume<"));
+    assert.ok(!runningHtml.includes(">Verify<"));
+
+    // PAUSED resumable run renders exactly one Resume, one Verify, and one collapsible options disclosure
+    qc.setQueryData<EngineRun>(["engine", "proj-1", "run-42"], {
+      run_id: "run-42",
+      attempt_id: "att-1",
+      operation: "run",
+      command: "sprezzatura run",
+      status: "PAUSED",
+      manifest_sha256: "man-sha",
+      products: { "mesh.obj": "sha-1" },
+      binary_sha256: "bin-sha",
+    });
+    const pausedHtml = renderWithQuery(
+      <ProjectProvider>
+        <EngineScreen />
+      </ProjectProvider>,
+      qc,
+    );
+    assert.ok(!pausedHtml.includes("Request stop"));
+    assert.ok(!pausedHtml.includes("Continue or verify run"));
+    assert.equal(pausedHtml.match(/>Resume</g)?.length, 1);
+    assert.equal(pausedHtml.match(/>Verify</g)?.length, 1);
+    assert.equal(pausedHtml.match(/Resume and verify options/g)?.length, 1);
+    assert.ok(pausedHtml.includes("Stop after stage"));
+    assert.ok(pausedHtml.includes("Absolute iteration or sweep budget (optional)"));
+    assert.ok(pausedHtml.includes("Latest sweep fields to keep (blank keeps all)"));
+    assert.ok(pausedHtml.includes("Verification chunk (optional)"));
+
+    // Viewer role hides all lifecycle buttons and continuation option inputs on /engine?run=<id>
+    const viewerQc = makeQueryClient();
+    viewerQc.setQueryData(["projects", "dev"], { projects: [{ ...PROJECT, role: "viewer" }] });
+    viewerQc.setQueryData(["engine-runtime"], { operations: OPERATIONS, native_operations: OPERATIONS });
+    viewerQc.setQueryData<EngineRun>(["engine", "proj-1", "run-42"], {
+      run_id: "run-42",
+      attempt_id: "att-1",
+      operation: "run",
+      command: "sprezzatura run",
+      status: "PAUSED",
+      manifest_sha256: "man-sha",
+      binary_sha256: "bin-sha",
+    });
+    const viewerPausedHtml = renderWithQuery(
+      <ProjectProvider>
+        <EngineScreen />
+      </ProjectProvider>,
+      viewerQc,
+    );
+    assert.ok(!viewerPausedHtml.includes(">Resume<"));
+    assert.ok(!viewerPausedHtml.includes(">Verify<"));
+    assert.ok(!viewerPausedHtml.includes("Request stop"));
+    assert.ok(!viewerPausedHtml.includes("Resume and verify options"));
 
     // FAILED run with diagnostic
     qc.setQueryData<EngineRun>(["engine", "proj-1", "run-42"], {
@@ -914,20 +964,57 @@ test("EngineScreen renders form view (capabilities, inline options, CUDA sample)
 
 test("NativeRunsScreen and filterNativeRuns render loading, populated, paginated, empty, and error states", () => {
   const sampleRuns: EngineRunSummary[] = [
-    { run_id: "eng_01j9k2m4", attempt_id: "att-1", operation: "run", command: "run", status: "RUNNING" },
+    {
+      run_id: "eng_01j9k2m4",
+      attempt_id: "att-1",
+      operation: "run",
+      command: "run",
+      status: "RUNNING",
+      submitted_at: "2026-11-09T14:20:00Z",
+    },
     {
       run_id: "eng_01j9k1p8",
       attempt_id: "att-2",
       operation: "extract-sheet",
       command: "extract-sheet",
-      status: "COMPLETED",
+      status: "SUCCEEDED",
+      submitted_at: "2026-11-09T14:05:00Z",
     },
-    { run_id: "eng_01j9j4c9", status: "INVALID_RECEIPT" },
+    {
+      run_id: "eng_01j9j4c9",
+      status: "INVALID_RECEIPT",
+      submitted_at: "2026-11-08T17:48:00Z",
+    },
   ];
+
+  // All 11 native statuses + "All states" appear in the filter dropdown, with Completed -> SUCCEEDED.
+  assert.equal(NATIVE_STATUS_OPTIONS.length, 12);
+  assert.deepEqual(
+    NATIVE_STATUS_OPTIONS.find((opt) => opt.label === "Completed"),
+    { value: "SUCCEEDED", label: "Completed" },
+  );
+  for (const requiredStatus of [
+    "QUEUED",
+    "RUNNING",
+    "STOP_REQUESTED",
+    "SUCCEEDED",
+    "PAUSED",
+    "STOPPED",
+    "FAILED",
+    "AUDIT_FAILED",
+    "REJECTED",
+    "RECONCILIATION_REQUIRED",
+    "INVALID_RECEIPT",
+  ]) {
+    assert.ok(
+      NATIVE_STATUS_OPTIONS.some((opt) => opt.value === requiredStatus),
+      `missing status option ${requiredStatus}`,
+    );
+  }
 
   assert.equal(filterNativeRuns(sampleRuns, "", "").length, 3);
   assert.deepEqual(
-    filterNativeRuns(sampleRuns, "COMPLETED", "").map((r) => r.run_id),
+    filterNativeRuns(sampleRuns, "SUCCEEDED", "").map((r) => r.run_id),
     ["eng_01j9k1p8"],
   );
   assert.deepEqual(
@@ -939,6 +1026,11 @@ test("NativeRunsScreen and filterNativeRuns render loading, populated, paginated
     ["eng_01j9k2m4"],
   );
   assert.deepEqual(filterNativeRuns(sampleRuns, "FAILED", ""), []);
+
+  const refNow = new Date("2026-11-09T14:22:00Z");
+  assert.ok(formatSubmittedAt("2026-11-09T14:20:00Z", refNow).startsWith("2 min ago · "));
+  assert.ok(formatSubmittedAt("2026-11-09T13:15:00Z", refNow).startsWith("1 hr ago · "));
+  assert.equal(formatSubmittedAt(undefined, refNow), "—");
 
   const env = installBrowserEnv("http://localhost:5173/runs");
   try {
@@ -958,7 +1050,7 @@ test("NativeRunsScreen and filterNativeRuns render loading, populated, paginated
     // Empty state
     const emptyQc = makeQueryClient();
     emptyQc.setQueryData(["projects", "dev"], { projects: [PROJECT] });
-    emptyQc.setQueryData(["engine-runs", "proj-1", null], { runs: [], next_cursor: null });
+    emptyQc.setQueryData(["engine-runs", "proj-1", null, "", ""], { runs: [], next_cursor: null });
     const emptyHtml = renderWithQuery(
       <ProjectProvider>
         <NativeRunsScreen />
@@ -970,7 +1062,7 @@ test("NativeRunsScreen and filterNativeRuns render loading, populated, paginated
     // Populated + paginated state
     const popQc = makeQueryClient();
     popQc.setQueryData(["projects", "dev"], { projects: [PROJECT] });
-    popQc.setQueryData(["engine-runs", "proj-1", null], { runs: sampleRuns, next_cursor: "cursor-2" });
+    popQc.setQueryData(["engine-runs", "proj-1", null, "", ""], { runs: sampleRuns, next_cursor: "cursor-2" });
     const popHtml = renderWithQuery(
       <ProjectProvider>
         <NativeRunsScreen />
@@ -978,19 +1070,27 @@ test("NativeRunsScreen and filterNativeRuns render loading, populated, paginated
       popQc,
     );
     assert.ok(popHtml.includes("Sprezzatura · C++"));
+    assert.ok(popHtml.includes("Submitted"));
     assert.ok(popHtml.includes("eng_01j9k2m4"));
     assert.ok(popHtml.includes('href="/engine?run=eng_01j9k2m4"'));
     assert.ok(popHtml.includes("extract-sheet"));
+    assert.ok(popHtml.includes("Succeeded"));
     assert.ok(popHtml.includes("Invalid receipt"));
+    assert.ok(popHtml.includes("bg-sky-400"));
+    assert.ok(popHtml.includes("bg-emerald-400"));
+    assert.ok(popHtml.includes("bg-rose-500"));
+    assert.ok(popHtml.includes("Page 1"));
     assert.ok(popHtml.includes("Next page"));
 
     // Error state
     const errQc = makeQueryClient();
     errQc.setQueryData(["projects", "dev"], { projects: [PROJECT] });
-    errQc.setQueryDefaults(["engine-runs", "proj-1", null], { queryFn: () => Promise.reject(new Error("boom")) });
+    errQc.setQueryDefaults(["engine-runs", "proj-1", null, "", ""], {
+      queryFn: () => Promise.reject(new Error("boom")),
+    });
     errQc
       .getQueryCache()
-      .build(errQc, { queryKey: ["engine-runs", "proj-1", null] })
+      .build(errQc, { queryKey: ["engine-runs", "proj-1", null, "", ""] })
       .setState({
         status: "error",
         error: new Error("runs fetch failed"),
@@ -1058,13 +1158,15 @@ test("AttemptHistory renders flat tabs, active attempt highlight, structured rep
     assert.ok(eventsHtml.includes('aria-pressed="true"'));
     assert.ok(eventsHtml.includes("Previous"));
     assert.ok(eventsHtml.includes("Next events"));
-    assert.ok(eventsHtml.includes("Follow output"));
+    assert.ok(eventsHtml.includes("Pause output"));
+    assert.ok(eventsHtml.includes("Streaming tail · 1 events"));
     assert.ok(!eventsHtml.startsWith("<details"));
 
-    // Logs view exposes Download logs, Follow output, Previous, and Next logs
+    // Logs view exposes Download logs, Pause output, Previous, and Next logs
     const logsHtml = renderWithQuery(<AttemptHistory project="proj-1" run={baseRun} initialView="logs" />, qc);
     assert.ok(logsHtml.includes("Download logs"));
-    assert.ok(logsHtml.includes("Follow output"));
+    assert.ok(logsHtml.includes("Pause output"));
+    assert.ok(logsHtml.includes("Streaming tail · 1 lines"));
     assert.ok(logsHtml.includes("Previous"));
     assert.ok(logsHtml.includes("Next logs"));
 
@@ -1077,7 +1179,678 @@ test("AttemptHistory renders flat tabs, active attempt highlight, structured rep
     assert.ok(reportHtml.includes("high residual on block 3"));
     assert.ok(reportHtml.includes("block 4 diverged"));
     assert.ok(reportHtml.includes("Raw report JSON"));
+
+    // Pending loading states across all three tabs
+    const pendingQc = makeQueryClient();
+    assert.ok(
+      renderWithQuery(<AttemptHistory project="proj-1" run={baseRun} initialView="events" />, pendingQc).includes(
+        "Loading events",
+      ),
+    );
+    assert.ok(
+      renderWithQuery(<AttemptHistory project="proj-1" run={baseRun} initialView="logs" />, pendingQc).includes(
+        "Loading structured logs",
+      ),
+    );
+    assert.ok(
+      renderWithQuery(<AttemptHistory project="proj-1" run={baseRun} initialView="report" />, pendingQc).includes(
+        "Loading report",
+      ),
+    );
+
+    // Empty states for Events and Structured logs (running & terminal)
+    const emptyQc = makeQueryClient();
+    emptyQc.setQueryData(["engine-events", "proj-1", "r1", "a2", 0], {
+      status: "RUNNING",
+      terminal: false,
+      events: [],
+      next_cursor: null,
+    });
+    emptyQc.setQueryData(["engine-logs", "proj-1", "r1", "a2", 0, "", "", "", false], {
+      status: "SUCCEEDED",
+      terminal: true,
+      logs: [],
+      next_cursor: null,
+    });
+    assert.ok(
+      renderWithQuery(<AttemptHistory project="proj-1" run={baseRun} initialView="events" />, emptyQc).includes(
+        "No events yet",
+      ),
+    );
+    assert.ok(
+      renderWithQuery(<AttemptHistory project="proj-1" run={baseRun} initialView="logs" />, emptyQc).includes(
+        "No structured logs recorded",
+      ),
+    );
   } finally {
+    env.restore();
+  }
+});
+
+test("engineHelpers tail buffer, active filter summary, and paginated log export", async () => {
+  // appendTailEntries deduplicates by seq and caps at maxItems
+  const initial = [
+    { seq: 1, event: "log", message: "one" },
+    { seq: 2, event: "log", message: "two" },
+  ];
+  assert.equal(appendTailEntries(initial, []), initial);
+  const merged = appendTailEntries(initial, [
+    { seq: 2, event: "log", message: "dup" },
+    { seq: 3, event: "log", message: "three" },
+  ]);
+  assert.deepEqual(
+    merged.map((e) => e.seq),
+    [1, 2, 3],
+  );
+
+  // Bounded at LIVE_TAIL_MAX_ITEMS (500)
+  const batch600 = Array.from({ length: 600 }, (_, i) => ({ seq: i + 1, event: "log", message: `line ${i + 1}` }));
+  const capped = appendTailEntries([], batch600);
+  assert.equal(capped.length, LIVE_TAIL_MAX_ITEMS);
+  assert.equal(capped[0].seq, 101);
+  assert.equal(capped[capped.length - 1].seq, 600);
+
+  // describeActiveLogFilters
+  assert.deepEqual(describeActiveLogFilters({ level: "", stage: "  ", component: "", heartbeats: false }), []);
+  assert.deepEqual(
+    describeActiveLogFilters({ level: "ERROR", stage: " field ", component: "solver", heartbeats: true }),
+    ["level=ERROR", "stage=field", "component=solver", "heartbeats=on"],
+  );
+
+  // formatStructuredLogLine
+  assert.equal(
+    formatStructuredLogLine({ event: "log", ts: "12:00:00", level: "WARN", component: "cg", message: "slow" }),
+    "[12:00:00] [WARN] [cg] slow",
+  );
+
+  // fetchAllAttemptLogs paginates with limit=100 until next_cursor is null
+  const requestedCursors: Array<{ cursor: number; limit: number }> = [];
+  const progressEvents: Array<{ pagesFetched: number; linesFetched: number }> = [];
+  const result = await fetchAllAttemptLogs({
+    onProgress: (p) => progressEvents.push(p),
+    fetchPage: async (cursor, limit) => {
+      requestedCursors.push({ cursor, limit });
+      if (cursor === 0) {
+        return {
+          attempt_id: "a1",
+          status: "SUCCEEDED",
+          terminal: true,
+          logs: [
+            { seq: 1, event: "log", message: "first" },
+            { seq: 2, event: "log", message: "second" },
+          ],
+          next_cursor: 2,
+          diagnostic: null,
+        };
+      }
+      return {
+        attempt_id: "a1",
+        status: "SUCCEEDED",
+        terminal: true,
+        logs: [{ seq: 3, event: "log", message: "third" }],
+        next_cursor: null,
+        diagnostic: null,
+      };
+    },
+  });
+  assert.deepEqual(requestedCursors, [
+    { cursor: 0, limit: 100 },
+    { cursor: 2, limit: 100 },
+  ]);
+  assert.deepEqual(progressEvents, [
+    { pagesFetched: 1, linesFetched: 2 },
+    { pagesFetched: 2, linesFetched: 3 },
+  ]);
+  assert.deepEqual(result, {
+    lines: ["first", "second", "third"],
+    pagesFetched: 2,
+    truncated: false,
+  });
+
+  // Enforces maxPages cap and marks truncated
+  const cappedPages = await fetchAllAttemptLogs({
+    maxPages: 2,
+    fetchPage: async (cursor) => ({
+      attempt_id: "a1",
+      status: "RUNNING",
+      terminal: false,
+      logs: [{ seq: cursor + 1, event: "log", message: `m${cursor + 1}` }],
+      next_cursor: cursor + 1,
+      diagnostic: null,
+    }),
+  });
+  assert.equal(cappedPages.truncated, true);
+  assert.equal(cappedPages.pagesFetched, 2);
+  assert.deepEqual(cappedPages.lines, ["m1", "m2"]);
+
+  // Enforces maxLines cap and marks truncated
+  const cappedLines = await fetchAllAttemptLogs({
+    maxLines: 3,
+    fetchPage: async () => ({
+      attempt_id: "a1",
+      status: "SUCCEEDED",
+      terminal: true,
+      logs: [
+        { seq: 1, event: "log", message: "a" },
+        { seq: 2, event: "log", message: "b" },
+        { seq: 3, event: "log", message: "c" },
+        { seq: 4, event: "log", message: "d" },
+      ],
+      next_cursor: null,
+      diagnostic: null,
+    }),
+  });
+  assert.equal(cappedLines.truncated, true);
+  assert.deepEqual(cappedLines.lines, ["a", "b", "c"]);
+
+  // Supports AbortSignal cancellation mid-export
+  const controller = new AbortController();
+  await assert.rejects(
+    () =>
+      fetchAllAttemptLogs({
+        signal: controller.signal,
+        fetchPage: async (cursor) => {
+          if (cursor === 0) {
+            controller.abort();
+            return {
+              attempt_id: "a1",
+              status: "RUNNING",
+              terminal: false,
+              logs: [{ seq: 1, event: "log", message: "first" }],
+              next_cursor: 1,
+              diagnostic: null,
+            };
+          }
+          throw new Error("should not fetch page 2 after abort");
+        },
+      }),
+    (err: unknown) => err instanceof Error && err.name === "AbortError",
+  );
+});
+
+test("appendTailEntries deduplicates entries with null seq using content fallback", () => {
+  const first = appendTailEntries(
+    [],
+    [
+      { seq: null, ts: "2026-01-01T00:00:01Z", event: "log", stage: "field", message: "hello" },
+      { seq: null, ts: "2026-01-01T00:00:02Z", event: "log", stage: "field", message: "world" },
+    ],
+  );
+  const second = appendTailEntries(first, [
+    { seq: null, ts: "2026-01-01T00:00:01Z", event: "log", stage: "field", message: "hello" },
+    { seq: null, ts: "2026-01-01T00:00:03Z", event: "log", stage: "mesh", message: "done" },
+  ]);
+  assert.equal(second.length, 3);
+  assert.deepEqual(
+    second.map((e) => e.message),
+    ["hello", "world", "done"],
+  );
+});
+
+test("AttemptHistory advances terminal trailing burst and disables Next events at active EOF", async () => {
+  const env = installBrowserEnv("http://localhost:5173/engine?run=run-tail");
+  const run: EngineRun = {
+    run_id: "run-tail",
+    attempt_id: "att-1",
+    operation: "run",
+    command: "sprezzatura run",
+    status: "SUCCEEDED",
+    binary_sha256: "b".repeat(64),
+    products: {},
+  };
+  let mode: "terminal-burst" | "active-eof" = "terminal-burst";
+  const fetchStub = stubFetch((rawUrl) => {
+    const url = new URL(String(rawUrl), "http://localhost:5173");
+    if (url.pathname.endsWith("/attempts")) {
+      return new Response(JSON.stringify({ attempts: [], next_cursor: null }), { status: 200 });
+    }
+    if (url.pathname.endsWith("/events")) {
+      const cursor = url.searchParams.get("cursor") ?? "0";
+      if (mode === "terminal-burst") {
+        if (cursor === "0") {
+          return new Response(
+            JSON.stringify({
+              attempt_id: "att-1",
+              status: "SUCCEEDED",
+              terminal: true,
+              events: [{ seq: 1, event: "log", message: "first event" }],
+              next_cursor: 10,
+              diagnostic: null,
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            attempt_id: "att-1",
+            status: "SUCCEEDED",
+            terminal: true,
+            events: [{ seq: 2, event: "log", message: "trailing burst event" }],
+            next_cursor: null,
+            diagnostic: null,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          attempt_id: "att-1",
+          status: "RUNNING",
+          terminal: false,
+          events: [{ seq: 1, event: "log", message: "only event" }],
+          next_cursor: 42,
+          diagnostic: null,
+        }),
+        { status: 200 },
+      );
+    }
+    return new Response("{}", { status: 200 });
+  });
+
+  try {
+    const qc1 = makeQueryClient();
+    const mounted1 = await mountWithQuery(<AttemptHistory project="proj-1" run={run} />, qc1);
+    try {
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 30));
+      });
+      const text = mounted1.container.textContent ?? "";
+      assert.ok(text.includes("first event"), "expected initial event");
+      assert.ok(text.includes("trailing burst event"), "expected AttemptHistory to follow terminal next_cursor");
+    } finally {
+      await mounted1.unmount();
+    }
+
+    mode = "active-eof";
+    const qc2 = makeQueryClient();
+    const mounted2 = await mountWithQuery(<AttemptHistory project="proj-1" run={{ ...run, status: "RUNNING" }} />, qc2);
+    try {
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 30));
+      });
+      const buttons: Array<{
+        tagName?: string;
+        textContent?: string;
+        disabled?: boolean;
+        childNodes?: unknown[];
+        getAttribute?: (name: string) => string | null;
+      }> = [];
+      const walk = (node: (typeof buttons)[number] | undefined) => {
+        if (!node) return;
+        if (node.tagName === "BUTTON") buttons.push(node);
+        for (const child of node.childNodes ?? []) walk(child as (typeof buttons)[number]);
+      };
+      walk(mounted2.container as unknown as (typeof buttons)[number]);
+      const nextBtn = buttons.find((b) => (b.textContent ?? "").trim() === "Next events");
+      assert.ok(nextBtn, "expected Next events button");
+      assert.equal(Boolean(nextBtn.disabled || nextBtn.getAttribute?.("disabled") !== null), true);
+    } finally {
+      await mounted2.unmount();
+    }
+  } finally {
+    fetchStub.restore();
+    env.restore();
+  }
+});
+
+test("computeEngineLaunchBlockers and requiresInputForEngineForm enforce role, worker, provider, and input rules", () => {
+  assert.equal(requiresInputForEngineForm({ view: "simple", operation: "run" }), true);
+  assert.equal(requiresInputForEngineForm({ view: "simple", operation: "extract-sheet" }), true);
+  assert.equal(requiresInputForEngineForm({ view: "simple", operation: "demo", inputFields: [] }), false);
+  assert.equal(requiresInputForEngineForm({ view: "expert", operation: "extract-sheet" }), false);
+  assert.equal(requiresInputForEngineForm({ view: "expert", operation: "run" }), true);
+
+  const offlineEmpty = computeEngineLaunchBlockers({
+    role: "operator",
+    workerStatus: "UNKNOWN",
+    requiresInput: true,
+    noAvailableRevisions: true,
+    hasMissingInputSelection: true,
+  });
+  assert.equal(offlineEmpty.blocked, true);
+  assert.equal(offlineEmpty.showImportLink, true);
+  assert.equal(
+    offlineEmpty.message,
+    "Run cannot be queued yet: Engine worker is offline and no project assets are available.",
+  );
+
+  const viewerBlocked = computeEngineLaunchBlockers({
+    role: "viewer",
+    workerStatus: "ONLINE",
+    requiresInput: false,
+    noAvailableRevisions: true,
+    hasMissingInputSelection: false,
+  });
+  assert.equal(viewerBlocked.blocked, true);
+  assert.equal(viewerBlocked.showImportLink, false);
+  assert.ok(viewerBlocked.message?.includes("read-only"));
+
+  const demoOnlineEmpty = computeEngineLaunchBlockers({
+    role: "operator",
+    workerStatus: "ONLINE",
+    requiresInput: false,
+    noAvailableRevisions: true,
+    hasMissingInputSelection: false,
+  });
+  assert.equal(demoOnlineEmpty.blocked, false);
+  assert.equal(demoOnlineEmpty.message, null);
+
+  const missingSelection = computeEngineLaunchBlockers({
+    role: "admin",
+    workerStatus: "ONLINE",
+    requiresInput: true,
+    noAvailableRevisions: false,
+    hasMissingInputSelection: true,
+  });
+  assert.equal(missingSelection.blocked, true);
+  assert.equal(missingSelection.showImportLink, false);
+  assert.ok(missingSelection.message?.includes("select a project input revision"));
+
+  const providerBlocked = computeEngineLaunchBlockers({
+    role: "operator",
+    workerStatus: "ONLINE",
+    providerUnavailable: true,
+    requiresInput: false,
+    noAvailableRevisions: false,
+    hasMissingInputSelection: false,
+  });
+  assert.equal(providerBlocked.blocked, true);
+  assert.ok(providerBlocked.message?.includes("no authorized inference provider"));
+});
+
+test("EngineScreen renders mode toggle, hides Compute mode for non-run presets, enforces preflight and viewer guardrails, and exposes Retry in SimpleStatusColumn", () => {
+  const env = installBrowserEnv("http://localhost:5173/engine");
+  try {
+    setStudioView("simple");
+    const ops: EngineOperation[] = [
+      ...OPERATIONS,
+      {
+        invocation: "extract-sheet",
+        summary: "Extract surface sheet",
+        budget: null,
+        stages: false,
+        resume: false,
+        resume_stages: false,
+        keep_sweeps: false,
+        verify: false,
+      },
+    ];
+
+    // 1. Offline/UNKNOWN worker + zero assets + 503 history error in Simple mode
+    const offlineQc = makeQueryClient();
+    offlineQc.setQueryData(["projects", "dev"], { projects: [PROJECT] });
+    offlineQc.setQueryData(["engine-runtime"], { operations: ops, native_operations: ops });
+    offlineQc.setQueryData(["engine-inputs", "proj-1"], { resources: [] });
+    offlineQc.setQueryData(["engine-capabilities"], { engine: { worker_status: "UNKNOWN" } });
+    offlineQc
+      .getQueryCache()
+      .build(offlineQc, { queryKey: ["engine-history", "proj-1", null] })
+      .setState({
+        status: "error",
+        error: new ApiError(503, "ENGINE_UNAVAILABLE", "Engine worker is unavailable"),
+        fetchStatus: "idle",
+      });
+
+    const offlineHtml = renderWithQuery(
+      <ProjectProvider>
+        <EngineScreen />
+      </ProjectProvider>,
+      offlineQc,
+    );
+    assert.ok(offlineHtml.includes('aria-label="Studio view"'));
+    assert.ok(offlineHtml.includes("Simple"));
+    assert.ok(offlineHtml.includes("Expert"));
+    assert.ok(offlineHtml.includes("Worker · UNKNOWN"));
+    assert.ok(offlineHtml.includes("Compute mode"));
+    assert.ok(
+      offlineHtml.includes("Run cannot be queued yet: Engine worker is offline and no project assets are available."),
+    );
+    assert.match(offlineHtml, /<button[^>]*disabled=""[^>]*>Queue native run<\/button>/);
+    assert.ok(offlineHtml.includes("Engine worker is unavailable"));
+    assert.ok(offlineHtml.includes(">Retry</button>"));
+
+    // 2. Extract sheet hides Compute mode in Simple mode
+    const extractHtml = renderWithQuery(
+      <ProjectProvider>
+        <EngineScreen initialOperation="extract-sheet" />
+      </ProjectProvider>,
+      offlineQc,
+    );
+    assert.ok(!extractHtml.includes("Compute mode"));
+    assert.match(extractHtml, /<button[^>]*disabled=""[^>]*>Queue native run<\/button>/);
+
+    // 3. System check (demo) hides Compute mode and is NOT blocked by zero assets when worker is ONLINE
+    const demoOnlineQc = makeQueryClient();
+    demoOnlineQc.setQueryData(["projects", "dev"], { projects: [PROJECT] });
+    demoOnlineQc.setQueryData(["engine-runtime"], { operations: ops, native_operations: ops });
+    demoOnlineQc.setQueryData(["engine-inputs", "proj-1"], { resources: [] });
+    demoOnlineQc.setQueryData(["engine-capabilities"], { engine: { worker_status: "ONLINE" } });
+    demoOnlineQc.setQueryData(["engine-history", "proj-1", null], { runs: [], next_cursor: null });
+
+    const demoOnlineHtml = renderWithQuery(
+      <ProjectProvider>
+        <EngineScreen initialOperation="demo" />
+      </ProjectProvider>,
+      demoOnlineQc,
+    );
+    assert.ok(!demoOnlineHtml.includes("Compute mode"));
+    assert.ok(!demoOnlineHtml.includes("Run cannot be queued yet"));
+    assert.match(demoOnlineHtml, /<button(?![^>]*\sdisabled="")[^>]*>Queue native run<\/button>/);
+
+    // 4. Viewer role disables Queue native run even on demo with ONLINE worker
+    const viewerProject: Project = { ...PROJECT, role: "viewer" };
+    const viewerQc = makeQueryClient();
+    viewerQc.setQueryData(["projects", "dev"], { projects: [viewerProject] });
+    viewerQc.setQueryData(["engine-runtime"], { operations: ops, native_operations: ops });
+    viewerQc.setQueryData(["engine-inputs", "proj-1"], { resources: [] });
+    viewerQc.setQueryData(["engine-capabilities"], { engine: { worker_status: "ONLINE" } });
+    viewerQc.setQueryData(["engine-history", "proj-1", null], { runs: [], next_cursor: null });
+
+    const viewerHtml = renderWithQuery(
+      <ProjectProvider>
+        <EngineScreen initialOperation="demo" />
+      </ProjectProvider>,
+      viewerQc,
+    );
+    assert.ok(viewerHtml.includes("read-only"));
+    assert.match(viewerHtml, /<button[^>]*disabled=""[^>]*>Queue native run<\/button>/);
+
+    // 5. Viewer role on /engine?run=... omits Resume/Verify controls (via NativeRunMonitor) and omits StudioViewToggle
+    env.setUrl("http://localhost:5173/engine?run=run-42");
+    viewerQc.setQueryData<EngineRun>(["engine", "proj-1", "run-42"], {
+      run_id: "run-42",
+      attempt_id: "att-1",
+      operation: "run",
+      command: "sprezzatura run",
+      status: "PAUSED",
+      manifest_sha256: "man-sha",
+      binary_sha256: "bin-sha",
+    });
+    const viewerRunHtml = renderWithQuery(
+      <ProjectProvider>
+        <EngineScreen />
+      </ProjectProvider>,
+      viewerQc,
+    );
+    assert.ok(!viewerRunHtml.includes('aria-label="Studio view"'));
+    assert.ok(!viewerRunHtml.includes(">Resume</button>"));
+    assert.ok(!viewerRunHtml.includes(">Verify</button>"));
+  } finally {
+    env.restore();
+  }
+});
+
+test("computeEngineLaunchBlockers distinguishes capabilitiesError, resourcesPending, and resourcesError", () => {
+  const capErr = computeEngineLaunchBlockers({
+    role: "operator",
+    workerStatus: undefined,
+    capabilitiesError: true,
+    requiresInput: false,
+    noAvailableRevisions: false,
+    hasMissingInputSelection: false,
+  });
+  assert.equal(capErr.blocked, true);
+  assert.ok(capErr.message?.includes("Engine worker capabilities could not be loaded"));
+  assert.ok(!capErr.message?.includes("Engine worker is offline"));
+
+  const resPending = computeEngineLaunchBlockers({
+    role: "operator",
+    workerStatus: "ONLINE",
+    requiresInput: true,
+    resourcesPending: true,
+    noAvailableRevisions: false,
+    hasMissingInputSelection: true,
+  });
+  assert.equal(resPending.blocked, true);
+  assert.ok(resPending.message?.includes("loading project assets"));
+  assert.ok(!resPending.message?.includes("select a project input revision"));
+
+  const resErr = computeEngineLaunchBlockers({
+    role: "operator",
+    workerStatus: "ONLINE",
+    requiresInput: true,
+    resourcesError: true,
+    noAvailableRevisions: false,
+    hasMissingInputSelection: true,
+  });
+  assert.equal(resErr.blocked, true);
+  assert.ok(resErr.message?.includes("project assets could not be loaded"));
+  assert.equal(resErr.showImportLink, false);
+});
+
+test("EngineScreen shows Retry on capabilities error and syncs recipe/preset across Simple and Expert switches", async () => {
+  const env = installBrowserEnv("http://localhost:5173/engine");
+  try {
+    setStudioView("simple");
+    const ops: EngineOperation[] = [
+      ...OPERATIONS,
+      {
+        invocation: "scroll run",
+        summary: "Full scroll run",
+        budget: null,
+        stages: false,
+        resume: false,
+        resume_stages: false,
+        keep_sweeps: false,
+        verify: false,
+      },
+    ];
+    const capErrQc = makeQueryClient();
+    capErrQc.setQueryData(["projects", "dev"], { projects: [PROJECT] });
+    capErrQc.setQueryData(["engine-runtime"], { operations: ops, native_operations: ops });
+    capErrQc.setQueryData(["engine-inputs", "proj-1"], { resources: [] });
+    capErrQc.setQueryData(["engine-history", "proj-1", null], { runs: [], next_cursor: null });
+    capErrQc
+      .getQueryCache()
+      .build(capErrQc, { queryKey: ["engine-capabilities"] })
+      .setState({
+        status: "error",
+        error: new ApiError(503, "CAPABILITIES_DOWN", "Capabilities endpoint failed"),
+        fetchStatus: "idle",
+      });
+    const capErrHtml = renderWithQuery(
+      <ProjectProvider>
+        <EngineScreen />
+      </ProjectProvider>,
+      capErrQc,
+    );
+    assert.ok(capErrHtml.includes("Studio service is temporarily unavailable"));
+    assert.ok(capErrHtml.includes(">Retry</button>"));
+    assert.ok(capErrHtml.includes("Engine worker capabilities could not be loaded"));
+    assert.ok(!capErrHtml.includes("Engine worker is offline"));
+
+    // Simple -> Expert preserves CUDA recipe; Expert -> Simple resets non-preset operation to run
+    const fetchStub = stubFetch((rawUrl) => {
+      const url = String(rawUrl);
+      if (url.includes("/operations")) {
+        return new Response(JSON.stringify({ operations: ops, native_operations: ops }), { status: 200 });
+      }
+      if (url.includes("/capabilities")) {
+        return new Response(JSON.stringify({ engine: { worker_status: "ONLINE", cuda_probe_matches: true } }), {
+          status: 200,
+        });
+      }
+      if (url.includes("/resources")) {
+        return new Response(JSON.stringify({ resources: [], next_cursor: null }), { status: 200 });
+      }
+      if (url.includes("/engine/runs")) {
+        return new Response(JSON.stringify({ runs: [], next_cursor: null }), { status: 200 });
+      }
+      if (url.includes("/projects")) {
+        return new Response(JSON.stringify({ projects: [PROJECT] }), { status: 200 });
+      }
+      return new Response("{}", { status: 200 });
+    });
+    try {
+      const cudaQc = makeQueryClient();
+      cudaQc.setQueryData(["projects", "dev"], { projects: [PROJECT] });
+      cudaQc.setQueryData(["engine-runtime"], { operations: ops, native_operations: ops });
+      cudaQc.setQueryData(["engine-inputs", "proj-1"], { resources: [] });
+      cudaQc.setQueryData(["engine-history", "proj-1", null], { runs: [], next_cursor: null });
+      cudaQc.setQueryData(["engine-capabilities"], {
+        engine: { worker_status: "ONLINE", cuda_probe_matches: true },
+      });
+
+      const mounted = await mountWithQuery(
+        <ProjectProvider>
+          <EngineScreen />
+        </ProjectProvider>,
+        cudaQc,
+      );
+      try {
+        await act(async () => {
+          setStudioView("expert");
+          await new Promise((r) => setTimeout(r, 20));
+        });
+        const textareas: Array<{ tagName?: string; value?: string; childNodes?: unknown[] }> = [];
+        const walk = (n: { tagName?: string; value?: string; childNodes?: unknown[] } | undefined) => {
+          if (!n) return;
+          if (n.tagName === "TEXTAREA") textareas.push(n);
+          for (const c of n.childNodes ?? []) walk(c as { tagName?: string; value?: string; childNodes?: unknown[] });
+        };
+        walk(mounted.container as unknown as { tagName?: string; value?: string; childNodes?: unknown[] });
+        assert.ok(textareas.length >= 1, "expected recipe textarea in Expert mode");
+        assert.ok(
+          (textareas[0].value ?? "").includes("cuda") || (textareas[0].value ?? "").includes("gpu"),
+          `expected CUDA recipe preserved in Expert mode, got: ${textareas[0].value}`,
+        );
+      } finally {
+        await mounted.unmount();
+      }
+
+      setStudioView("expert");
+      const scrollQc = makeQueryClient();
+      scrollQc.setQueryData(["projects", "dev"], { projects: [PROJECT] });
+      scrollQc.setQueryData(["engine-runtime"], { operations: ops, native_operations: ops });
+      scrollQc.setQueryData(["engine-inputs", "proj-1"], { resources: [] });
+      scrollQc.setQueryData(["engine-history", "proj-1", null], { runs: [], next_cursor: null });
+      scrollQc.setQueryData(["engine-capabilities"], {
+        engine: { worker_status: "ONLINE", cuda_probe_matches: true },
+      });
+      const mountedScroll = await mountWithQuery(
+        <ProjectProvider>
+          <EngineScreen initialOperation="scroll run" />
+        </ProjectProvider>,
+        scrollQc,
+      );
+      try {
+        await act(async () => {
+          setStudioView("simple");
+          await new Promise((r) => setTimeout(r, 20));
+        });
+        const text = mountedScroll.container.textContent ?? "";
+        assert.ok(
+          text.includes("Compute mode"),
+          `expected Expert->Simple from scroll run to reset to run preset, got: ${text.slice(0, 300)}`,
+        );
+      } finally {
+        await mountedScroll.unmount();
+      }
+    } finally {
+      fetchStub.restore();
+    }
+  } finally {
+    setStudioView("simple");
     env.restore();
   }
 });

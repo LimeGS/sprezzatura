@@ -74,7 +74,7 @@ test("assets: viewer can inspect but cannot import, rename, archive or verify", 
   const asset = page.getByRole("button", { name: "AFV fibres · PHerc0483B", exact: true });
   await asset.focus();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("region", { name: "Resource detail" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Asset detail" })).toBeVisible();
   await expect(page.getByRole("button", { name: /Verify revision|Archive|Save changes/ })).toHaveCount(0);
   await page.getByRole("button", { name: "Import assets", exact: true }).click();
   await expect(page.getByText("Read-only role")).toBeVisible();

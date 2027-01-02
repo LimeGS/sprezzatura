@@ -560,3 +560,59 @@ test("Scroll3D controller imperative rotate, zoom, and reset clamp bounds and re
     h.restore();
   }
 });
+
+test("Scroll3D invokes onInteract once on pointer drag, redraws when spinning pauses, and does not resume on pointerup", () => {
+  const fixture = makeFixture();
+  const h = createHarness(false);
+  try {
+    let interactCalls = 0;
+    let spinning = true;
+    const state = (): Scroll3DRenderState => ({
+      ...fixture,
+      size: { width: 200, height: 150 },
+      spinning,
+      visibleLayers: 3,
+    });
+    const controller = createScroll3DController({
+      canvas: h.canvas,
+      wrapper: h.wrapper,
+      viewRef: h.viewRef,
+      onReady: () => {
+        h.metrics.readyCalls += 1;
+      },
+      onInteract: () => {
+        interactCalls += 1;
+        spinning = false;
+        controller.update(state());
+      },
+    });
+    controller.update(state());
+    assert.equal(h.pendingFrames.size, 1);
+
+    // Click without dragging does not invoke onInteract
+    h.dispatchCanvasEvent("pointerdown", { clientX: 50, clientY: 50, pointerId: 1 });
+    h.dispatchCanvasEvent("pointermove", { clientX: 50, clientY: 50 });
+    h.dispatchCanvasEvent("pointerup", {});
+    assert.equal(interactCalls, 0);
+    assert.equal(spinning, true);
+
+    // Pointer drag invokes onInteract once, pauses spinning, redraws rotated frame, and stays paused after pointerup
+    const putBeforeDrag = h.metrics.putImageData;
+    const yawBeforeDrag = h.viewRef.current.yaw;
+    h.dispatchCanvasEvent("pointerdown", { clientX: 50, clientY: 50, pointerId: 2 });
+    h.dispatchCanvasEvent("pointermove", { clientX: 80, clientY: 60 });
+    h.dispatchCanvasEvent("pointermove", { clientX: 95, clientY: 65 });
+    assert.equal(interactCalls, 1, "onInteract should fire once per drag");
+    assert.equal(spinning, false, "dragging must pause spinning");
+    assert.ok(h.viewRef.current.yaw > yawBeforeDrag);
+    assert.ok(h.metrics.putImageData > putBeforeDrag, "dirty rotated frame must draw when spinning pauses");
+    h.flushNextFrame(200);
+    h.dispatchCanvasEvent("pointerup", {});
+    assert.equal(h.pendingFrames.size, 0, "pointerup must not resume background rAF");
+    assert.equal(spinning, false);
+
+    controller.dispose();
+  } finally {
+    h.restore();
+  }
+});

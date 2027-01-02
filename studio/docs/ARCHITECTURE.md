@@ -121,7 +121,7 @@ run artifact or a managed revision; a registered non-managed input returns
 
 ## API
 
-All product routes are versioned under `/v1` (103 operations: 5 worker-only and 98 non-worker in full mode, or 90 in native-only mode; `/mcp` exposes all non-worker `/v1` operations plus `/healthz` and `/readyz`, for 100 tools in full mode or 92 in native-only mode):
+All product routes are versioned under `/v1` (105 operations: 5 worker-only and 100 non-worker in full mode, or 92 in native-only mode; `/mcp` exposes all non-worker `/v1` operations plus `/healthz` and `/readyz`, for 102 tools in full mode or 94 in native-only mode):
 
 - projects, capabilities, operations, recipes, memberships
 - imports, resumable uploads, resources, revisions, lineage, verification
@@ -151,8 +151,18 @@ an allowlist is configured) and `upload`. Payload verification distinguishes
 full-file/tree SHA-256 from metadata-only digests. Corrupt bundles are
 quarantined, not published.
 
-Retention is dry-run by default; applying it requires an explicit non-dry-run
-request and an admin role. Pins protect resources from expiry.
+Retention is dry-run by default; `POST /v1/projects/{id}/storage/retention/preview`
+is non-destructive, while `POST /v1/projects/{id}/storage/retention/apply`
+requires an explicit `dry_run: false` request and a project admin role
+(`AdminProject`). The optional `include_cache` flag is restricted to
+deployment-wide Studio admins (`principal.is_admin`): `retention/preview` omits
+global cache candidates for non-deployment admins, and `retention/apply` with
+`include_cache: true` returns `403 FORBIDDEN` for project admins who lack
+deployment-wide Studio admin rights. Pins protect resources from expiry.
+
+Across archive, import, resource, and storage responses, Studio redacts host
+filesystem paths for `viewer` and `operator` roles and includes them only for
+`admin` roles (`include_paths(role)`).
 
 ## Deployment
 

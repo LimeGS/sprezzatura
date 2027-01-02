@@ -204,16 +204,22 @@ export function ExperimentsScreen() {
                 </Field>
                 <Field label="Base parameters" hint="JSON object">
                   <Textarea
+                    monospace
                     rows={3}
                     value={baseParameters}
                     onChange={(event) => setBaseParameters(event.target.value)}
                   />
                 </Field>
                 <Field label="Sweep" hint='JSON object of arrays, e.g. {"level": [0, 1]}'>
-                  <Textarea rows={3} value={sweep} onChange={(event) => setSweep(event.target.value)} />
+                  <Textarea monospace rows={3} value={sweep} onChange={(event) => setSweep(event.target.value)} />
                 </Field>
                 <Field label="Frozen inputs" hint="JSON object of parameter → revision id">
-                  <Textarea rows={3} value={frozenInputs} onChange={(event) => setFrozenInputs(event.target.value)} />
+                  <Textarea
+                    monospace
+                    rows={3}
+                    value={frozenInputs}
+                    onChange={(event) => setFrozenInputs(event.target.value)}
+                  />
                 </Field>
                 <div className="grid gap-5 sm:grid-cols-2">
                   <Field label="Max trials">
@@ -263,7 +269,7 @@ export function ExperimentsScreen() {
                       }}
                       aria-pressed={selected === item.id}
                       className={`w-full rounded-lg border p-4 text-left transition-colors ${
-                        selected === item.id ? "border-stone-500 bg-secondary" : "border-border hover:bg-secondary/50"
+                        selected === item.id ? "border-white bg-secondary" : "border-input hover:bg-secondary/50"
                       }`}
                     >
                       <div className="flex flex-wrap items-center gap-2">

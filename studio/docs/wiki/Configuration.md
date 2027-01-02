@@ -16,7 +16,7 @@ See [API service](../ENVIRONMENT.md#api-service-studio-api) for the full table.
 
 Every CLI job uses the pinned image in `STUDIO_WORKER_CONTAINER_IMAGE` (production requires an `@sha256:` digest).
 
-- `STUDIO_WORKER_CONTAINER_NETWORK`: native jobs always force `--network none`, while non-native jobs fall back to `host` when unset.
+- `STUDIO_WORKER_CONTAINER_NETWORK`: native jobs always force `--network none`, and non-native jobs also default to `--network none` when unset (only non-native jobs allow an override).
 - `STUDIO_WORKER_CONTAINER_GPUS`: unset by default. The launcher passes `--gpus` on non-native jobs only when this variable has a value.
 - `STUDIO_WORKER_CONTAINER_USER` (default `1000:1000`), `STUDIO_WORKER_CONTAINER_MOUNTS`, `STUDIO_WORKER_CONTAINER_MEMORY`, and `STUDIO_WORKER_CONTAINER_MEMORY_SWAP`.
 - Worker agent settings: `STUDIO_API_URL`, `STUDIO_WORKER_NAME`, `STUDIO_WORKER_BOOTSTRAP_TOKEN`, `STUDIO_WORKER_POLL_SECONDS`, `STUDIO_WORKER_HEARTBEAT_SECONDS`, `STUDIO_WORKER_CLAIM_TIMEOUT`, `STUDIO_WORKER_API_LOSS_SECONDS`, `STUDIO_CUDA_AVAILABLE`, and `STUDIO_WORKER_DOCKER`.

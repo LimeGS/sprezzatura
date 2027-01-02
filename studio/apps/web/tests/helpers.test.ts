@@ -18,15 +18,13 @@ import {
   navigate,
   replaceRoute,
   routeTitle,
+  sanitizeRouteForProjectChange,
   subscribe,
   useLocation,
   useSearchParam,
 } from "../src/router";
 import {
   buildNativeExtractionSubmission,
-  EXECUTION_DEFAULTS,
-  EXECUTION_LABELS,
-  expiresAt,
   levelsFor,
   numbers,
   spread,
@@ -34,10 +32,11 @@ import {
 } from "../src/screens/meshExtractorHelpers";
 import {
   extractLatestNativeProgress,
-  formatSpan,
+  isNativeActiveStatus,
   isNativeTerminal,
   nativeStatusTone,
 } from "../src/components/nativeMonitorHelpers";
+import { formatDuration } from "../src/lib/formatDuration";
 import {
   axisRange,
   bandRoi,
@@ -55,6 +54,7 @@ import {
 import { coerceParameters, initialValues } from "../src/screens/planHelpers";
 import {
   arrayShapeName,
+  AXES,
   clampInt,
   componentKind,
   defaultRunName,
@@ -68,13 +68,14 @@ import {
   isExperimentActive,
   isTerminalImportState,
   isTerminalRunState,
+  latestRevisionIdForResource,
   parseObject,
   resourcesRefetchInterval,
   runsRefetchInterval,
+  windowFieldLabel,
 } from "../src/screens/screenHelpers";
 import {
   computeSinceSweepSeconds,
-  duration,
   mergeRunMonitoring,
   metricLabel,
   preparationLabel,
@@ -356,6 +357,20 @@ test("matchRoute matches all Studio screens, decodes runId, and returns null on 
   assert.equal(routeTitle("/admin", { native: false, view: "simple" }), "Admin & library");
 });
 
+test("sanitizeRouteForProjectChange strips project-scoped paths and query params while keeping global params", () => {
+  assert.equal(sanitizeRouteForProjectChange("/runs/run-42"), "/runs");
+  assert.equal(sanitizeRouteForProjectChange("/runs/run%2F42?run=stale&tab=logs"), "/runs?tab=logs");
+  assert.equal(sanitizeRouteForProjectChange("/engine?run=run-123"), "/engine");
+  assert.equal(sanitizeRouteForProjectChange("/resources?resource=res-9"), "/resources");
+  assert.equal(sanitizeRouteForProjectChange("/explorer?artifact=art-7"), "/explorer");
+  assert.equal(sanitizeRouteForProjectChange("/viewer?run=run-1&mesh=mesh-2"), "/viewer");
+  assert.equal(sanitizeRouteForProjectChange("/mesh-flattener?run=run-1"), "/mesh-flattener");
+  assert.equal(sanitizeRouteForProjectChange("/plan?recipe=ct.run.afv&run=old&resource=r1"), "/plan?recipe=ct.run.afv");
+  assert.equal(sanitizeRouteForProjectChange("/plan?recipe=ct.run.afv"), "/plan?recipe=ct.run.afv");
+  assert.equal(sanitizeRouteForProjectChange("/engine?run=run-1#details"), "/engine#details");
+  assert.equal(sanitizeRouteForProjectChange("/missing-screen?artifact=a1"), "/missing-screen");
+});
+
 test("navigate, useLocation, useSearchParam, and Link handle SPA routing and modifier keys", () => {
   const env = installBrowserEnv("http://localhost:5173/engine?run=abc&tab=logs");
   try {
@@ -503,13 +518,6 @@ test("meshExtractorHelpers parses numbers, phi levels, W windings, spreads, and 
     5,
   );
   assert.deepEqual(sampled, [0, 25, 50, 74, 99]);
-
-  assert.equal(EXECUTION_DEFAULTS.tile, "128");
-  assert.equal(EXECUTION_LABELS.mesh_bytes, "Mesh memory bytes");
-
-  assert.equal(expiresAt({ expires_at: "2026-01-01T00:00:00Z" }), Date.parse("2026-01-01T00:00:00Z"));
-  assert.equal(expiresAt({ expires_at: "2026-01-01T00:00:00" }), Date.parse("2026-01-01T00:00:00Z"));
-  assert.equal(expiresAt({ expires_at: "2026-01-01T02:00:00+02:00" }), Date.parse("2026-01-01T00:00:00Z"));
 });
 
 /* ------------------------------------------------------------ roiHelpers.ts */
@@ -662,6 +670,65 @@ test("screenHelpers handles Explorer, Experiments, Resources, Simple, and Runs h
   assert.match(defaultRunName("Demo"), /^Demo · \d\d:\d\d:\d\d$/);
   assert.equal(displayState("STOP_REQUESTED"), "Stop requested");
   assert.equal(displayState("COMPLETED"), "Completed");
+
+  assert.deepEqual(AXES.xy, {
+    index: 0,
+    row: 1,
+    col: 2,
+    indexAxis: "Z",
+    rowAxis: "Y",
+    colAxis: "X",
+    title: "X across · Y down at Z",
+  });
+  assert.deepEqual(AXES.xz, {
+    index: 1,
+    row: 0,
+    col: 2,
+    indexAxis: "Y",
+    rowAxis: "Z",
+    colAxis: "X",
+    title: "X across · Z down at Y",
+  });
+  assert.deepEqual(AXES.yz, {
+    index: 2,
+    row: 0,
+    col: 1,
+    indexAxis: "X",
+    rowAxis: "Z",
+    colAxis: "Y",
+    title: "Y across · Z down at X",
+  });
+
+  assert.equal(windowFieldLabel("xy", "row0"), "Y start");
+  assert.equal(windowFieldLabel("xy", "row1"), "Y end");
+  assert.equal(windowFieldLabel("xy", "col0"), "X start");
+  assert.equal(windowFieldLabel("xy", "col1"), "X end");
+  assert.equal(windowFieldLabel("xz", "row0"), "Z start");
+  assert.equal(windowFieldLabel("xz", "row1"), "Z end");
+  assert.equal(windowFieldLabel("xz", "col0"), "X start");
+  assert.equal(windowFieldLabel("xz", "col1"), "X end");
+  assert.equal(windowFieldLabel("yz", "row0"), "Z start");
+  assert.equal(windowFieldLabel("yz", "row1"), "Z end");
+  assert.equal(windowFieldLabel("yz", "col0"), "Y start");
+  assert.equal(windowFieldLabel("yz", "col1"), "Y end");
+
+  assert.equal(
+    latestRevisionIdForResource({ latest_revision_id: "rev-3" }, [
+      { id: "rev-1", revision_no: 1 },
+      { id: "rev-2", revision_no: 2 },
+    ]),
+    "rev-3",
+  );
+  assert.equal(
+    latestRevisionIdForResource({ latest_revision_id: null }, [
+      { id: "rev-1", revision_no: 1 },
+      { id: "rev-4", revision_no: 4 },
+      { id: "rev-2", revision_no: 2 },
+    ]),
+    "rev-4",
+  );
+  assert.equal(latestRevisionIdForResource({ latest_revision_id: null }, []), null);
+  assert.equal(latestRevisionIdForResource(undefined), null);
 });
 
 test("screenHelpers polling predicates gate runs, imports, resources, and experiments on active jobs", () => {
@@ -807,16 +874,21 @@ test("screenHelpers polling predicates gate runs, imports, resources, and experi
   );
 });
 
+/* -------------------------------------------------------- formatDuration.ts */
+
+test("formatDuration formats null, non-finite, negative, second, minute, and hour spans", () => {
+  assert.equal(formatDuration(null), "Unavailable");
+  assert.equal(formatDuration(undefined), "Unavailable");
+  assert.equal(formatDuration(Number.NaN), "Unavailable");
+  assert.equal(formatDuration(-5), "0s");
+  assert.equal(formatDuration(45.8), "45s");
+  assert.equal(formatDuration(125), "2m 5s");
+  assert.equal(formatDuration(3665), "1h 1m");
+});
+
 /* -------------------------------------------------------- monitorHelpers.ts */
 
-test("monitorHelpers formats durations/labels and merges/retains field monitoring history", () => {
-  assert.equal(duration(null), "Unavailable");
-  assert.equal(duration(Number.NaN), "Unavailable");
-  assert.equal(duration(-5), "0s");
-  assert.equal(duration(45.8), "45s");
-  assert.equal(duration(125), "2m 5s");
-  assert.equal(duration(3665), "1h 1m");
-
+test("monitorHelpers formats labels and merges/retains field monitoring history", () => {
   assert.equal(metricLabel("blocks_in_sweep"), "Blocks in current sweep");
   assert.equal(metricLabel("custom_metric_name"), "custom metric name");
 
@@ -1005,18 +1077,24 @@ test("nativeMonitorHelpers extracts progress, ETA, tones, terminal flags, and sp
   assert.equal(isNativeTerminal("FAILED"), true);
   assert.equal(isNativeTerminal("PAUSED"), false);
   assert.equal(isNativeTerminal("RUNNING"), false);
+  assert.equal(isNativeActiveStatus("QUEUED"), true);
+  assert.equal(isNativeActiveStatus("RUNNING"), true);
+  assert.equal(isNativeActiveStatus("STOP_REQUESTED"), true);
+  assert.equal(isNativeActiveStatus("SUCCEEDED"), false);
+  assert.equal(isNativeActiveStatus("PAUSED"), false);
   assert.equal(nativeStatusTone("SUCCEEDED"), "good");
+  assert.equal(nativeStatusTone("QUEUED"), "info");
   assert.equal(nativeStatusTone("RUNNING"), "info");
+  assert.equal(nativeStatusTone("STOP_REQUESTED"), "info");
   assert.equal(nativeStatusTone("PAUSED"), "warn");
   assert.equal(nativeStatusTone("STOPPED"), "warn");
   assert.equal(nativeStatusTone("CANCELLED"), "warn");
   assert.equal(nativeStatusTone("FAILED"), "bad");
+  assert.equal(nativeStatusTone("REJECTED"), "bad");
+  assert.equal(nativeStatusTone("RECONCILIATION_REQUIRED"), "bad");
+  assert.equal(nativeStatusTone("AUDIT_FAILED"), "bad");
+  assert.equal(nativeStatusTone("INVALID_RECEIPT"), "bad");
   assert.equal(nativeStatusTone("UNKNOWN"), "neutral");
-
-  assert.equal(formatSpan(null), "Unavailable");
-  assert.equal(formatSpan(42.9), "42s");
-  assert.equal(formatSpan(125), "2m 5s");
-  assert.equal(formatSpan(3665), "1h 1m");
 });
 
 /* ------------------------------------------- buildNativeExtractionSubmission */

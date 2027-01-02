@@ -1,10 +1,11 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { CheckCircle2, Download, FileText, Pause, Play, Sparkles } from "lucide-react";
-import { api, apiJson, apiUrl, downloadBlob, downloadBoundFile } from "../api/client";
+import { ArrowDown, CheckCircle2, Download, FileText, Pause, Play, Sparkles } from "lucide-react";
+import { api, apiJson, apiUrl, downloadBlob, downloadBoundFile, isAbortError } from "../api/client";
 import type {
   EngineAttemptReport,
   EngineAttempts,
+  EngineEvent,
   EngineEvents,
   EngineLogs,
   EngineProducts as ProductPage,
@@ -13,8 +14,13 @@ import { newIdempotencyKey } from "../api/idempotency";
 import { listResources } from "../api/resources";
 import { ActivityInspector } from "../components/ActivityInspector";
 import { NativeRunMonitor } from "../components/NativeRunMonitor";
-import { extractLatestNativeProgress, formatSpan, nativeStatusTone } from "../components/nativeMonitorHelpers";
-import { navigate, useSearchParam, Link } from "../router";
+import {
+  extractLatestNativeProgress,
+  isNativeActiveStatus,
+  nativeStatusTone,
+} from "../components/nativeMonitorHelpers";
+import { formatDuration } from "../lib/formatDuration";
+import { isNativeEngine, navigate, useSearchParam, Link } from "../router";
 import {
   Badge,
   Button,
@@ -25,10 +31,12 @@ import {
   InlineNotice,
   Input,
   KeyValue,
+  Loading,
   PageHeader,
   Panel,
   RuntimeVerificationDisclosure,
   Select,
+  StudioViewToggle,
   Textarea,
   stateTone,
   useProject,
@@ -36,22 +44,31 @@ import {
 } from "../ui";
 
 import { ModelView } from "./Viewer";
+import type { MeshModel } from "../mesh/geometry";
 import {
   allowZeroInputsForOperation,
+  appendTailEntries,
   assertProductMatchesReceipt,
   autoBindInputFilename,
   buildEngineActionOptions,
-  buildEngineContinueBody,
   buildEngineStartPayload,
   buildInlineRecipe,
   buildNativeMeshModel,
   buildSimpleModeRecipe,
-  canVerifyChunkForOperation,
+  computeEngineLaunchBlockers,
+  describeActiveLogFilters,
+  fetchAllAttemptLogs,
   filterCompletedWfrowsRuns,
   formatEngineEvent,
+  formatStructuredLogLine,
   GPU_SAMPLE_RECIPE as gpuSample,
   initialFormStateForOperation,
+  LIVE_TAIL_MAX_ITEMS,
+  LOG_EXPORT_MAX_LINES,
+  LOG_EXPORT_MAX_PAGES,
+  LOG_EXPORT_PAGE_LIMIT,
   PRODUCT_ENDPOINT as productEndpoint,
+  requiresInputForEngineForm,
   SAMPLE_RECIPE as sample,
   SIMPLE_WORKFLOW_PRESETS,
   sortObjProducts,
@@ -59,6 +76,7 @@ import {
   type ComputeMode,
   type EngineOperation as Operation,
   type EngineRun,
+  type LogExportProgress,
 } from "./engineHelpers";
 
 const PRESET_ICONS = {
@@ -86,7 +104,21 @@ export function EngineProducts({ project, run }: { project: string; run: EngineR
     retry: false,
   });
   const binding = activeMesh ? run.products?.[activeMesh] : undefined;
-  const model = useMemo(() => buildNativeMeshModel(activeMesh, binding), [binding, activeMesh]);
+  const fallbackModel = useMemo(() => buildNativeMeshModel(activeMesh, binding), [binding, activeMesh]);
+  const catalog = useQuery({
+    queryKey: ["engine-mesh-models", project, run.run_id, run.attempt_id, activeMesh],
+    enabled: expanded && objNames.length > 0 && Boolean(activeMesh),
+    queryFn: () =>
+      api<{ models: MeshModel[] }>("list_mesh_models_v1_projects__project_id__runs__run_id__mesh_models_get", {
+        path: { project_id: project, run_id: run.run_id },
+        query: { mesh: activeMesh, limit: 10 },
+      }),
+    retry: false,
+  });
+  const catalogModel = catalog.data?.models.find(
+    (m) => m.id === activeMesh || m.name === activeMesh || m.path === activeMesh,
+  );
+  const model = catalogModel ?? fallbackModel;
   const url = (name: string) => apiUrl(productEndpoint, { path: { project_id: project, run_id: run.run_id, name } });
   const download = async (name: string, sha256: string, bytes: number) => {
     setLastDownload({ name, sha256, bytes });
@@ -144,34 +176,46 @@ export function EngineProducts({ project, run }: { project: string; run: EngineR
           summary={`Mesh viewer (${activeMesh})`}
           variant="bordered"
         >
-          {objNames.length > 1 && (
-            <div className="mb-3 max-w-xs">
-              <Field label="Mesh product">
-                <Select aria-label="Mesh product" value={activeMesh} onChange={(e) => setChosenMesh(e.target.value)}>
-                  {objNames.map((name) => (
-                    <option key={name} value={name}>
-                      {name}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-            </div>
-          )}
-          {expanded && (
-            <ModelView
-              key={`${activeMesh}:${binding}`}
-              projectId={project}
-              runId={run.run_id}
-              model={model}
-              initiallyFlat={false}
-              nativeUrl={url(activeMesh)}
-            />
-          )}
+          <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+            {objNames.length > 1 ? (
+              <div className="min-w-48 max-w-xs flex-1">
+                <Field label="Mesh product">
+                  <Select aria-label="Mesh product" value={activeMesh} onChange={(e) => setChosenMesh(e.target.value)}>
+                    {objNames.map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              </div>
+            ) : null}
+            <Button asChild size="sm" variant="subtle">
+              <Link to={`/viewer?run=${encodeURIComponent(run.run_id)}&mesh=${encodeURIComponent(activeMesh)}`}>
+                Open in Mesh viewer
+              </Link>
+            </Button>
+          </div>
+          {expanded &&
+            (catalog.isPending ? (
+              <Loading label="Loading mesh metadata" />
+            ) : (
+              <ModelView
+                key={`${activeMesh}:${binding}:${catalogModel ? "catalog" : "fallback"}`}
+                projectId={project}
+                runId={run.run_id}
+                model={model}
+                initiallyFlat={false}
+                nativeUrl={catalogModel ? undefined : url(activeMesh)}
+              />
+            ))}
         </Disclosure>
       )}
     </section>
   );
 }
+
+const ATTEMPT_PAGE_LIMIT = 50;
 
 export function AttemptHistory({
   project,
@@ -188,29 +232,148 @@ export function AttemptHistory({
   const [offset, setOffset] = useState(0);
   const [offsetHistory, setOffsetHistory] = useState<number[]>([]);
   const [autoFollow, setAutoFollow] = useState(true);
+  const [isManualPage, setIsManualPage] = useState(false);
+  const [isPinnedToBottom, setIsPinnedToBottom] = useState(true);
+  const [eventTail, setEventTail] = useState<EngineEvent[]>([]);
+  const [logTail, setLogTail] = useState<EngineEvent[]>([]);
+  const [eventTailCursor, setEventTailCursor] = useState(0);
+  const [logTailCursor, setLogTailCursor] = useState(0);
+  const [lastEventPage, setLastEventPage] = useState<EngineEvents | null>(null);
+  const [lastLogPage, setLastLogPage] = useState<EngineLogs | null>(null);
   const [logLevel, setLogLevel] = useState("");
   const [logStage, setLogStage] = useState("");
   const [logComponent, setLogComponent] = useState("");
   const [includeHeartbeats, setIncludeHeartbeats] = useState(false);
-  const path = { project_id: project, run_id: run.run_id };
+  const [exportProgress, setExportProgress] = useState<LogExportProgress | null>(null);
+  const [exportTruncated, setExportTruncated] = useState(false);
+  const [exportError, setExportError] = useState<unknown>(null);
 
-  const resetPagination = () => {
+  const eventListRef = useRef<HTMLOListElement | null>(null);
+  const logListRef = useRef<HTMLOListElement | null>(null);
+  const lastIngestedEventsRef = useRef<EngineEvents | undefined>(undefined);
+  const lastIngestedLogsRef = useRef<EngineLogs | undefined>(undefined);
+  const exportAbortRef = useRef<AbortController | null>(null);
+  const attemptIdentityRef = useRef(`${project}:${run.run_id}`);
+  const path = { project_id: project, run_id: run.run_id };
+  const trimmedLogStage = logStage.trim();
+  const trimmedLogComponent = logComponent.trim();
+
+  const cancelLogExport = () => {
+    exportAbortRef.current?.abort();
+    exportAbortRef.current = null;
+    setExportProgress(null);
+  };
+
+  useEffect(() => {
+    return () => {
+      exportAbortRef.current?.abort();
+      exportAbortRef.current = null;
+    };
+  }, []);
+
+  const resetPagination = (options?: { cancelExport?: boolean }) => {
     setOffset(0);
     setOffsetHistory([]);
+    setIsManualPage(false);
+    setIsPinnedToBottom(true);
+    setEventTail([]);
+    setLogTail([]);
+    setEventTailCursor(0);
+    setLogTailCursor(0);
+    setLastEventPage(null);
+    setLastLogPage(null);
+    lastIngestedEventsRef.current = undefined;
+    lastIngestedLogsRef.current = undefined;
+    if (options?.cancelExport) {
+      cancelLogExport();
+      setExportTruncated(false);
+      setExportError(null);
+    }
+  };
+
+  useEffect(() => {
+    const nextIdentity = `${project}:${run.run_id}`;
+    if (attemptIdentityRef.current === nextIdentity) return;
+    attemptIdentityRef.current = nextIdentity;
+    setAttempt(run.attempt_id);
+    setCursor(null);
+    setLogLevel("");
+    setLogStage("");
+    setLogComponent("");
+    setIncludeHeartbeats(false);
+    resetPagination({ cancelExport: true });
+  }, [project, run.run_id, run.attempt_id]);
+
+  const clearLogFilters = () => {
+    setLogLevel("");
+    setLogStage("");
+    setLogComponent("");
+    setIncludeHeartbeats(false);
+    resetPagination({ cancelExport: true });
   };
 
   const goNext = (nextCursor: number) => {
-    setOffsetHistory((prev) => [...prev, offset]);
+    setAutoFollow(false);
+    setIsManualPage(true);
+    setIsPinnedToBottom(true);
+    setOffsetHistory((prev) => [...prev.slice(-99), offset]);
     setOffset(nextCursor);
   };
 
   const goPrevious = () => {
+    setAutoFollow(false);
+    setIsManualPage(true);
+    setIsPinnedToBottom(true);
     setOffsetHistory((prev) => {
       if (!prev.length) return prev;
       const previousOffset = prev[prev.length - 1];
       setOffset(previousOffset);
       return prev.slice(0, -1);
     });
+  };
+
+  const scrollActiveListToBottom = () => {
+    const el = view === "events" ? eventListRef.current : view === "logs" ? logListRef.current : null;
+    if (el) el.scrollTop = el.scrollHeight;
+  };
+
+  const resumeLiveTail = () => {
+    const tailCursor = view === "events" ? eventTailCursor : view === "logs" ? logTailCursor : offset;
+    const resumeCursor = Math.max(tailCursor, offset);
+    if (isManualPage && offset > tailCursor) {
+      if (view === "events") {
+        if (events.data?.events?.length) {
+          setEventTail((prev) => appendTailEntries(prev, events.data.events, LIVE_TAIL_MAX_ITEMS));
+        }
+        setEventTailCursor(resumeCursor);
+      } else if (view === "logs") {
+        if (logs.data?.logs?.length) {
+          setLogTail((prev) => appendTailEntries(prev, logs.data.logs, LIVE_TAIL_MAX_ITEMS));
+        }
+        setLogTailCursor(resumeCursor);
+      }
+    }
+    setAutoFollow(true);
+    setIsManualPage(false);
+    setIsPinnedToBottom(true);
+    if (isManualPage && resumeCursor !== offset) {
+      setOffset(resumeCursor);
+    }
+    scrollActiveListToBottom();
+  };
+
+  const toggleAutoFollow = () => {
+    if (autoFollow) {
+      setAutoFollow(false);
+    } else {
+      resumeLiveTail();
+    }
+  };
+
+  const handleTailScroll = (el: HTMLOListElement) => {
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const atBottom = distanceFromBottom <= 24;
+    setIsPinnedToBottom((prev) => (prev === atBottom ? prev : atBottom));
   };
 
   const history = useQuery({
@@ -228,7 +391,7 @@ export function AttemptHistory({
     queryFn: () =>
       api<EngineEvents>(
         "engine_attempt_events_v1_projects__project_id__engine_runs__run_id__attempts__attempt_id__events_get",
-        { path: { ...path, attempt_id: attempt }, query: { cursor: offset } },
+        { path: { ...path, attempt_id: attempt }, query: { cursor: offset, limit: ATTEMPT_PAGE_LIMIT } },
       ),
     refetchInterval: (q) => (autoFollow && q.state.data?.terminal === false ? 2500 : false),
     retry: false,
@@ -241,8 +404,8 @@ export function AttemptHistory({
       attempt,
       offset,
       logLevel,
-      logStage,
-      logComponent,
+      trimmedLogStage,
+      trimmedLogComponent,
       includeHeartbeats,
     ],
     enabled: view === "logs",
@@ -253,9 +416,10 @@ export function AttemptHistory({
           path: { ...path, attempt_id: attempt },
           query: {
             cursor: offset,
+            limit: ATTEMPT_PAGE_LIMIT,
             ...(logLevel ? { level: logLevel } : {}),
-            ...(logStage ? { stage: logStage } : {}),
-            ...(logComponent ? { component: logComponent } : {}),
+            ...(trimmedLogStage ? { stage: trimmedLogStage } : {}),
+            ...(trimmedLogComponent ? { component: trimmedLogComponent } : {}),
             heartbeats: includeHeartbeats,
           },
         },
@@ -274,37 +438,161 @@ export function AttemptHistory({
     refetchInterval: (q) => (autoFollow && q.state.data?.terminal === false ? 2500 : false),
     retry: false,
   });
-  const page = events.data;
-  const logPage = logs.data;
+
+  useEffect(() => {
+    const data = events.data;
+    if (!data || view !== "events") return;
+    setLastEventPage(data);
+    if (isManualPage) return;
+    if (lastIngestedEventsRef.current !== data) {
+      lastIngestedEventsRef.current = data;
+      if (data.events.length) {
+        setEventTail((prev) => appendTailEntries(prev, data.events, LIVE_TAIL_MAX_ITEMS));
+      }
+    }
+    const next = data.next_cursor;
+    if (autoFollow && next != null && next > offset) {
+      setEventTailCursor(next);
+      setOffsetHistory((prev) => (prev[prev.length - 1] === offset ? prev : [...prev.slice(-99), offset]));
+      setOffset(next);
+    } else if (offset > eventTailCursor) {
+      setEventTailCursor(offset);
+    }
+  }, [events.data, view, autoFollow, isManualPage, offset, eventTailCursor]);
+
+  useEffect(() => {
+    const data = logs.data;
+    if (!data || view !== "logs") return;
+    setLastLogPage(data);
+    if (isManualPage) return;
+    if (lastIngestedLogsRef.current !== data) {
+      lastIngestedLogsRef.current = data;
+      if (data.logs.length) {
+        setLogTail((prev) => appendTailEntries(prev, data.logs, LIVE_TAIL_MAX_ITEMS));
+      }
+    }
+    const next = data.next_cursor;
+    if (autoFollow && next != null && next > offset) {
+      setLogTailCursor(next);
+      setOffsetHistory((prev) => (prev[prev.length - 1] === offset ? prev : [...prev.slice(-99), offset]));
+      setOffset(next);
+    } else if (offset > logTailCursor) {
+      setLogTailCursor(offset);
+    }
+  }, [logs.data, view, autoFollow, isManualPage, offset, logTailCursor]);
+
+  const page = isManualPage ? events.data : (events.data ?? lastEventPage ?? undefined);
+  const logPage = isManualPage ? logs.data : (logs.data ?? lastLogPage ?? undefined);
   const rep = report.data;
 
-  const formatLogLine = (item: EngineLogs["logs"][number]) =>
-    `${item.ts ? `[${item.ts}] ` : ""}${item.level ? `[${item.level}] ` : ""}${item.component ? `[${item.component}] ` : ""}${item.message ?? formatEngineEvent(item).message}`;
+  const displayedEvents = isManualPage
+    ? (events.data?.events ?? [])
+    : eventTail.length > 0
+      ? eventTail
+      : (page?.events ?? []);
 
-  const downloadLoadedLogs = () => {
-    const lines = (logPage?.logs ?? []).map(formatLogLine).join("\n");
-    downloadBlob(new Blob([lines], { type: "text/plain" }), `${run.run_id}-${attempt}-logs.log`);
+  const displayedLogs = isManualPage ? (logs.data?.logs ?? []) : logTail.length > 0 ? logTail : (logPage?.logs ?? []);
+
+  useEffect(() => {
+    if (!autoFollow || isManualPage || !isPinnedToBottom) return;
+    const el = view === "events" ? eventListRef.current : view === "logs" ? logListRef.current : null;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [view, autoFollow, isManualPage, isPinnedToBottom, displayedEvents, displayedLogs]);
+
+  const activeLogFilters = describeActiveLogFilters({
+    level: logLevel,
+    stage: logStage,
+    component: logComponent,
+    heartbeats: includeHeartbeats,
+  });
+  const hasActiveLogFilters = activeLogFilters.length > 0;
+
+  const downloadAllLogs = async () => {
+    if (exportProgress) return;
+    cancelLogExport();
+    const controller = new AbortController();
+    exportAbortRef.current = controller;
+    setExportError(null);
+    setExportTruncated(false);
+    setExportProgress({ pagesFetched: 0, linesFetched: 0 });
+    try {
+      const result = await fetchAllAttemptLogs({
+        signal: controller.signal,
+        pageLimit: LOG_EXPORT_PAGE_LIMIT,
+        maxPages: LOG_EXPORT_MAX_PAGES,
+        maxLines: LOG_EXPORT_MAX_LINES,
+        onProgress: (progress) => {
+          if (exportAbortRef.current === controller) {
+            setExportProgress(progress);
+          }
+        },
+        fetchPage: (pageCursor, limit, signal) =>
+          api<EngineLogs>(
+            "engine_attempt_logs_v1_projects__project_id__engine_runs__run_id__attempts__attempt_id__logs_get",
+            {
+              path: { ...path, attempt_id: attempt },
+              query: {
+                cursor: pageCursor,
+                limit,
+                ...(logLevel ? { level: logLevel } : {}),
+                ...(trimmedLogStage ? { stage: trimmedLogStage } : {}),
+                ...(trimmedLogComponent ? { component: trimmedLogComponent } : {}),
+                heartbeats: includeHeartbeats,
+              },
+              signal,
+            },
+          ),
+      });
+      if (exportAbortRef.current !== controller || controller.signal.aborted) return;
+      setExportTruncated(result.truncated);
+      downloadBlob(new Blob([result.lines.join("\n")], { type: "text/plain" }), `${run.run_id}-${attempt}-logs.log`);
+    } catch (reason) {
+      if (!isAbortError(reason) && exportAbortRef.current === controller) {
+        setExportError(reason);
+      }
+    } finally {
+      if (exportAbortRef.current === controller) {
+        exportAbortRef.current = null;
+        setExportProgress(null);
+      }
+    }
   };
 
   const hasPrevious = offsetHistory.length > 0;
-  const hasNextEvents = Boolean(page && page.next_cursor !== null && page.next_cursor > offset);
-  const hasNextLogs = Boolean(logPage && logPage.next_cursor !== null && logPage.next_cursor > offset);
+  const hasNextEvents = Boolean(
+    page &&
+    page.next_cursor !== null &&
+    page.next_cursor > offset &&
+    (page.terminal || page.events.length >= ATTEMPT_PAGE_LIMIT),
+  );
+  const hasNextLogs = Boolean(
+    logPage &&
+    logPage.next_cursor !== null &&
+    logPage.next_cursor > offset &&
+    (logPage.terminal || logPage.logs.length >= ATTEMPT_PAGE_LIMIT),
+  );
 
   const followToggle = (
-    <Button
-      size="sm"
-      variant={autoFollow ? "primary" : "subtle"}
-      aria-pressed={autoFollow}
-      onClick={() => setAutoFollow((value) => !value)}
-    >
+    <Button size="sm" variant={autoFollow ? "primary" : "subtle"} aria-pressed={autoFollow} onClick={toggleAutoFollow}>
       {autoFollow ? (
         <Pause className="size-3.5" aria-hidden="true" />
       ) : (
         <Play className="size-3.5" aria-hidden="true" />
       )}
-      {autoFollow ? "Follow output" : "Paused"}
+      {autoFollow ? "Pause output" : "Follow output"}
     </Button>
   );
+
+  const jumpToLatestButton = !isPinnedToBottom ? (
+    <button
+      type="button"
+      onClick={resumeLiveTail}
+      className="absolute right-3 bottom-3 z-10 inline-flex items-center gap-1.5 rounded-full border border-border bg-card/95 px-3 py-1.5 text-xs font-medium text-stone-200 shadow-lg backdrop-blur-sm transition-colors hover:bg-stone-800 hover:text-white"
+    >
+      <ArrowDown className="size-3.5 text-stone-400" aria-hidden="true" />
+      Jump to latest
+    </button>
+  ) : null;
 
   const attemptBar = (
     <div className="space-y-2">
@@ -336,7 +624,7 @@ export function AttemptHistory({
                 aria-pressed={activeAttempt}
                 onClick={() => {
                   setAttempt(item.attempt_id);
-                  resetPagination();
+                  resetPagination({ cancelExport: true });
                 }}
               >
                 {item.command} · {item.submitted_at} · {item.attempt_id}
@@ -360,7 +648,7 @@ export function AttemptHistory({
       onValueChange={(next) => {
         if (next === "events" || next === "logs" || next === "report") {
           setView(next);
-          resetPagination();
+          resetPagination({ cancelExport: true });
         }
       }}
       headerExtra={<span className="break-all font-mono text-xs text-muted-foreground">{attempt}</span>}
@@ -372,11 +660,19 @@ export function AttemptHistory({
           content: (
             <div className="space-y-3">
               {events.error ? <ErrorNotice error={events.error} onRetry={() => void events.refetch()} /> : null}
+              {events.isPending && !page ? <Loading label="Loading events" /> : null}
               {page ? (
                 <>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                       <Badge tone={nativeStatusTone(page.status)}>{page.status}</Badge>
+                      {displayedEvents.length > 0 ? (
+                        <span className="font-mono tabular-nums">
+                          {!isManualPage && autoFollow && page.terminal === false
+                            ? `Streaming tail · ${displayedEvents.length} events`
+                            : `${displayedEvents.length} events`}
+                        </span>
+                      ) : null}
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       {followToggle}
@@ -400,27 +696,44 @@ export function AttemptHistory({
                       {page.diagnostic.field}: {page.diagnostic.hint}
                     </p>
                   ) : null}
-                  <ol className="divide-y divide-border/50 overflow-auto rounded-md border border-border/60 bg-black/20 font-mono text-xs">
-                    {page.events.map((item, index) => {
-                      const formatted = formatEngineEvent(item);
-                      const levelTone =
-                        formatted.level === "ERROR" || formatted.level === "CRITICAL"
-                          ? "bad"
-                          : formatted.level === "WARN"
-                            ? "warn"
-                            : "neutral";
-                      return (
-                        <li key={item.seq ?? index} className="flex flex-wrap items-center gap-2 px-3 py-1.5">
-                          {formatted.timestamp ? (
-                            <span className="shrink-0 text-muted-foreground tabular-nums">{formatted.timestamp}</span>
-                          ) : null}
-                          {formatted.stage ? <Badge tone="neutral">{formatted.stage}</Badge> : null}
-                          {formatted.level ? <Badge tone={levelTone}>{formatted.level}</Badge> : null}
-                          <span className="min-w-0 break-words text-stone-200">{formatted.message}</span>
-                        </li>
-                      );
-                    })}
-                  </ol>
+                  {displayedEvents.length > 0 ? (
+                    <div className="relative">
+                      <ol
+                        ref={eventListRef}
+                        onScroll={(e) => handleTailScroll(e.currentTarget)}
+                        className="max-h-[480px] divide-y divide-border/50 overflow-y-auto rounded-md border border-border/60 bg-black/20 font-mono text-xs"
+                      >
+                        {displayedEvents.map((item, index) => {
+                          const formatted = formatEngineEvent(item);
+                          const levelTone =
+                            formatted.level === "ERROR" || formatted.level === "CRITICAL"
+                              ? "bad"
+                              : formatted.level === "WARN"
+                                ? "warn"
+                                : "neutral";
+                          return (
+                            <li key={item.seq ?? index} className="flex flex-wrap items-center gap-2 px-3 py-1.5">
+                              {formatted.timestamp ? (
+                                <span className="shrink-0 text-muted-foreground tabular-nums">
+                                  {formatted.timestamp}
+                                </span>
+                              ) : null}
+                              {formatted.stage ? <Badge tone="neutral">{formatted.stage}</Badge> : null}
+                              {formatted.level ? <Badge tone={levelTone}>{formatted.level}</Badge> : null}
+                              <span className="min-w-0 break-words text-stone-200">{formatted.message}</span>
+                            </li>
+                          );
+                        })}
+                      </ol>
+                      {jumpToLatestButton}
+                    </div>
+                  ) : (
+                    <Empty title={page.terminal ? "No events recorded" : "No events yet"}>
+                      {page.terminal
+                        ? "This attempt did not emit any events."
+                        : "Events will appear here as this attempt progresses."}
+                    </Empty>
+                  )}
                 </>
               ) : null}
             </div>
@@ -438,7 +751,7 @@ export function AttemptHistory({
                     value={logLevel}
                     onChange={(e) => {
                       setLogLevel(e.target.value);
-                      resetPagination();
+                      resetPagination({ cancelExport: true });
                     }}
                   >
                     <option value="">All</option>
@@ -456,7 +769,7 @@ export function AttemptHistory({
                     value={logStage}
                     onChange={(e) => {
                       setLogStage(e.target.value);
-                      resetPagination();
+                      resetPagination({ cancelExport: true });
                     }}
                   />
                 </Field>
@@ -467,7 +780,7 @@ export function AttemptHistory({
                     value={logComponent}
                     onChange={(e) => {
                       setLogComponent(e.target.value);
-                      resetPagination();
+                      resetPagination({ cancelExport: true });
                     }}
                   />
                 </Field>
@@ -477,17 +790,34 @@ export function AttemptHistory({
                     checked={includeHeartbeats}
                     onChange={(e) => {
                       setIncludeHeartbeats(e.target.checked);
-                      resetPagination();
+                      resetPagination({ cancelExport: true });
                     }}
                   />
                   Heartbeats
                 </label>
               </div>
               {logs.error ? <ErrorNotice error={logs.error} onRetry={() => void logs.refetch()} /> : null}
+              {exportError ? <ErrorNotice error={exportError} onRetry={() => void downloadAllLogs()} /> : null}
+              {exportTruncated ? (
+                <InlineNotice tone="warning">
+                  Export reached the client limit ({LOG_EXPORT_MAX_LINES.toLocaleString()} lines /{" "}
+                  {LOG_EXPORT_MAX_PAGES} pages). Narrow the filters to export a specific subset.
+                </InlineNotice>
+              ) : null}
+              {logs.isPending && !logPage ? <Loading label="Loading structured logs" /> : null}
               {logPage ? (
                 <>
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <Badge tone={nativeStatusTone(logPage.status)}>{logPage.status}</Badge>
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                      <Badge tone={nativeStatusTone(logPage.status)}>{logPage.status}</Badge>
+                      {displayedLogs.length > 0 ? (
+                        <span className="font-mono tabular-nums">
+                          {!isManualPage && autoFollow && logPage.terminal === false
+                            ? `Streaming tail · ${displayedLogs.length} lines`
+                            : `${displayedLogs.length} lines`}
+                        </span>
+                      ) : null}
+                    </div>
                     <div className="flex flex-wrap items-center gap-2">
                       {followToggle}
                       <Button size="sm" variant="subtle" disabled={!hasPrevious} onClick={goPrevious}>
@@ -503,19 +833,56 @@ export function AttemptHistory({
                       >
                         Next logs
                       </Button>
-                      <Button size="sm" variant="ghost" disabled={!logPage.logs.length} onClick={downloadLoadedLogs}>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={!displayedLogs.length || Boolean(exportProgress)}
+                        onClick={() => void downloadAllLogs()}
+                      >
                         <Download className="size-3.5" aria-hidden="true" />
-                        Download logs
+                        {exportProgress ? `Exporting… (${exportProgress.linesFetched} lines)` : "Download logs"}
                       </Button>
                     </div>
                   </div>
-                  <ol className="overflow-auto rounded-md border border-border/60 bg-black/20 p-2 font-mono text-xs">
-                    {logPage.logs.map((item, index) => (
-                      <li key={item.seq ?? index} className="py-0.5">
-                        {formatLogLine(item)}
-                      </li>
-                    ))}
-                  </ol>
+                  {displayedLogs.length > 0 ? (
+                    <div className="relative">
+                      <ol
+                        ref={logListRef}
+                        onScroll={(e) => handleTailScroll(e.currentTarget)}
+                        className="max-h-[480px] space-y-0.5 overflow-y-auto rounded-md border border-border/60 bg-black/20 p-2 font-mono text-xs tabular-nums"
+                      >
+                        {displayedLogs.map((item, index) => (
+                          <li
+                            key={item.seq ?? index}
+                            className="flex items-start gap-3 rounded px-2 py-0.5 hover:bg-white/[0.04]"
+                          >
+                            {item.seq != null ? (
+                              <span className="w-8 shrink-0 select-none text-right text-stone-500">{item.seq}</span>
+                            ) : null}
+                            <span className="min-w-0 break-words text-stone-200">{formatStructuredLogLine(item)}</span>
+                          </li>
+                        ))}
+                      </ol>
+                      {jumpToLatestButton}
+                    </div>
+                  ) : hasActiveLogFilters ? (
+                    <Empty
+                      title="No matching structured logs"
+                      action={
+                        <Button size="sm" variant="subtle" onClick={clearLogFilters}>
+                          Clear filters
+                        </Button>
+                      }
+                    >
+                      No log lines matched the active filters ({activeLogFilters.join(", ")}).
+                    </Empty>
+                  ) : (
+                    <Empty title={logPage.terminal ? "No structured logs recorded" : "No structured logs yet"}>
+                      {logPage.terminal
+                        ? "This attempt did not emit any structured logs."
+                        : "Structured log lines will appear here as this attempt runs."}
+                    </Empty>
+                  )}
                 </>
               ) : null}
             </div>
@@ -527,12 +894,13 @@ export function AttemptHistory({
           content: (
             <div className="space-y-3">
               {report.error ? <ErrorNotice error={report.error} onRetry={() => void report.refetch()} /> : null}
+              {report.isPending && !rep ? <Loading label="Loading report" /> : null}
               {rep ? (
                 <div className="space-y-3">
                   <KeyValue
                     rows={[
                       ["Status", rep.status ? <Badge tone={nativeStatusTone(rep.status)}>{rep.status}</Badge> : "—"],
-                      ["Elapsed", rep.elapsed_s != null ? formatSpan(rep.elapsed_s) : "—"],
+                      ["Elapsed", rep.elapsed_s != null ? formatDuration(rep.elapsed_s) : "—"],
                       ["Exit code", rep.exit_code != null ? String(rep.exit_code) : "—"],
                       ["Events", rep.event_count != null ? String(rep.event_count) : "—"],
                     ]}
@@ -580,15 +948,19 @@ export function AttemptHistory({
                       </ul>
                     </div>
                   ) : null}
-                  <details className="rounded-md border border-border/60 bg-black/20 px-3 py-2 text-xs">
-                    <summary className="cursor-pointer font-medium text-muted-foreground hover:text-stone-200">
-                      Raw report JSON
-                    </summary>
-                    <pre className="mt-2 max-h-64 overflow-auto font-mono text-xs text-stone-300">
+                  <Disclosure
+                    summary="Raw report JSON"
+                    variant="bordered"
+                    triggerClassName="min-h-9 px-3 py-2 text-xs font-medium text-muted-foreground hover:text-stone-200"
+                    contentClassName="p-3"
+                  >
+                    <pre className="max-h-64 overflow-auto font-mono text-xs text-stone-300">
                       {JSON.stringify(rep, null, 2)}
                     </pre>
-                  </details>
+                  </Disclosure>
                 </div>
+              ) : !report.isPending && !report.error ? (
+                <Empty title="No report available">Attempt report data is not available yet.</Empty>
               ) : null}
             </div>
           ),
@@ -607,7 +979,7 @@ export function EngineHistory({ project }: { project: string }) {
         "list_engine_runs_v1_projects__project_id__engine_runs_get",
         { path: { project_id: project }, query: { cursor } },
       ),
-    refetchInterval: (q) => (q.state.data?.runs.some((r) => ["QUEUED", "RUNNING"].includes(r.status)) ? 2500 : false),
+    refetchInterval: (q) => (q.state.data?.runs.some((r) => isNativeActiveStatus(r.status)) ? 2500 : false),
     retry: false,
   });
   if (history.error) return <ErrorNotice error={history.error} onRetry={() => void history.refetch()} />;
@@ -662,7 +1034,7 @@ function SimpleStatusColumn({ project }: { project: string }) {
         "list_engine_runs_v1_projects__project_id__engine_runs_get",
         { path: { project_id: project }, query: { cursor: null } },
       ),
-    refetchInterval: (q) => (q.state.data?.runs.some((r) => ["QUEUED", "RUNNING"].includes(r.status)) ? 2500 : false),
+    refetchInterval: (q) => (q.state.data?.runs.some((r) => isNativeActiveStatus(r.status)) ? 2500 : false),
     retry: false,
   });
   const runs = history.data?.runs ?? [];
@@ -706,7 +1078,7 @@ function SimpleStatusColumn({ project }: { project: string }) {
           latest ? (
             <Badge tone={nativeStatusTone(latest.status)}>
               <span className="inline-flex items-center gap-1.5">
-                {["QUEUED", "RUNNING"].includes(latest.status) ? (
+                {isNativeActiveStatus(latest.status) ? (
                   <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-400" />
                 ) : null}
                 {latest.operation} · {latest.status}
@@ -716,7 +1088,7 @@ function SimpleStatusColumn({ project }: { project: string }) {
         }
       >
         {history.error ? (
-          <ErrorNotice error={history.error} />
+          <ErrorNotice error={history.error} onRetry={() => void history.refetch()} />
         ) : latest ? (
           <div className="space-y-4">
             {progress ? (
@@ -797,7 +1169,8 @@ function SimpleStatusColumn({ project }: { project: string }) {
 }
 
 export function EngineScreen({ initialOperation = "run" }: { initialOperation?: string } = {}) {
-  const { project } = useProject();
+  const { project, role } = useProject();
+  const native = isNativeEngine();
   const view = useStudioView();
   const path = { project_id: project.id };
   const runId = useSearchParam("run");
@@ -809,7 +1182,6 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
   const [source, setSource] = useState(initialForm.source);
   const [budget, setBudget] = useState("");
   const [keep, setKeep] = useState("");
-  const [chunk, setChunk] = useState("");
   const [computeMode, setComputeMode] = useState<ComputeMode>("auto");
   const [inputs, setInputs] = useState(initialForm.inputs);
   const runtime = useQuery({
@@ -860,22 +1232,10 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
       }>("capabilities_v1_capabilities_get"),
     retry: false,
   });
-  const run = useQuery({
-    queryKey: ["engine", project.id, runId],
-    enabled: !!runId,
-    retry: false,
-    queryFn: () =>
-      api<EngineRun>("get_engine_run_v1_projects__project_id__engine_runs__run_id__get", {
-        path: { ...path, run_id: runId! },
-      }),
-    refetchInterval: (q) => (["QUEUED", "RUNNING"].includes(q.state.data?.status ?? "") ? 1200 : false),
-  });
 
-  const data = run.data;
   const operations = runtime.data?.native_operations ?? runtime.data?.operations ?? [];
-  const selected = operations.find((op) => op.invocation === (data?.operation ?? operation));
+  const selected = operations.find((op) => op.invocation === operation);
   const unavailable = selected?.requires_provider && !capabilities.data?.engine?.inference_authorized;
-  const canChunk = canVerifyChunkForOperation(data?.operation);
   const allowZeroInputs = allowZeroInputsForOperation(operation);
   const wfrowsSessions = filterCompletedWfrowsRuns(priorRuns.data?.runs);
   const availableResources = (resources.data?.resources ?? []).filter(
@@ -903,52 +1263,75 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
   );
   const simpleRecipeJson =
     Object.keys(simpleRecipeObject).length === 0 ? "{}" : JSON.stringify(simpleRecipeObject, null, 2);
+  const inputRequired = requiresInputForEngineForm({
+    view,
+    operation,
+    inputFields: selected?.input_fields,
+  });
+  const noAvailableInputsForOp =
+    noAvailableRevisions && !(view === "expert" && operation === "wfrows" && wfrowsSessions.length > 0);
+  const hasMissingInputSelection =
+    view === "simple"
+      ? inputRequired && !primaryInput.id.trim()
+      : inputRequired
+        ? inputs.length === 0 || inputs.some((item) => !item.id.trim() || !item.name.trim())
+        : inputs.some((item) => !item.id.trim() || !item.name.trim());
+  const preflight = computeEngineLaunchBlockers({
+    role,
+    workerStatus,
+    capabilitiesPending: capabilities.isPending,
+    capabilitiesError: Boolean(capabilities.error),
+    resourcesPending: resources.isPending,
+    resourcesError: Boolean(resources.error),
+    providerUnavailable: Boolean(unavailable),
+    requiresInput: inputRequired,
+    noAvailableRevisions: noAvailableInputsForOp,
+    hasMissingInputSelection,
+  });
+  const showSimpleStages = Boolean(selected?.stages || operation === "run");
+  const showSimpleComputeMode = operation === "run";
+  const showSimpleOptionsGrid = showSimpleStages || showSimpleComputeMode || Boolean(selected?.budget);
+  const preflightNotice = preflight.message ? (
+    <InlineNotice
+      tone="warning"
+      className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-950/30 px-3.5 py-2.5 text-xs text-amber-200/90"
+      actions={
+        preflight.showImportLink ? (
+          <Link
+            to="/resources"
+            className="shrink-0 font-medium text-amber-300 underline underline-offset-2 hover:text-amber-200"
+          >
+            Import assets
+          </Link>
+        ) : undefined
+      }
+    >
+      <span>{preflight.message}</span>
+    </InlineNotice>
+  ) : null;
 
   const submit = useMutation({
-    mutationFn: async (action: "start" | "verify" | "resume" | "stop") => {
-      const options = buildEngineActionOptions(selected, { budget, keep, until, isRunView: Boolean(runId) });
+    mutationFn: async () => {
+      const options = buildEngineActionOptions(selected, { budget, keep, until, isRunView: false });
       const activeRecipe = view === "simple" ? simpleRecipeJson : recipe;
-      const fingerprint = JSON.stringify([
-        project.id,
-        runId,
-        run.data?.attempt_id,
-        action,
-        operation,
-        activeRecipe,
-        inputs,
-        source,
-        options,
-        chunk,
-      ]);
+      const fingerprint = JSON.stringify([project.id, operation, activeRecipe, inputs, source, options]);
       if (retry.current?.fingerprint !== fingerprint) retry.current = { fingerprint, key: newIdempotencyKey() };
       const headers = { "Idempotency-Key": retry.current.key };
-      if (action !== "start")
-        return api<EngineRun>("continue_engine_run_v1_projects__project_id__engine_runs__run_id__post", {
-          path: { ...path, run_id: runId! },
-          headers,
-          body: buildEngineContinueBody(action, {
-            expectedAttemptId: run.data?.attempt_id,
-            canChunk,
-            chunk,
-            options,
-          }),
-        });
       return apiJson<EngineRun>(
         "start_engine_run_v1_projects__project_id__engine_runs_post",
         { path, headers },
         buildEngineStartPayload(operation, inputs, options, activeRecipe, source),
       );
     },
-    onSuccess: async (result) => {
+    onSuccess: (result) => {
       retry.current = null;
       setBudget("");
       setKeep("");
       setUntil("");
-      setChunk("");
-      if (!runId) navigate("/engine?run=" + result.run_id);
-      else await run.refetch();
+      navigate("/engine?run=" + result.run_id);
     },
   });
+  const submitDisabled = submit.isPending || !selected || preflight.blocked;
 
   const selectOperation = (nextOp: string) => {
     setUntil("");
@@ -986,6 +1369,24 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
     });
     setRecipe(Object.keys(nextRecipe).length === 0 ? "{}" : JSON.stringify(nextRecipe, null, 2));
   };
+
+  const prevViewRef = useRef(view);
+  useEffect(() => {
+    const previous = prevViewRef.current;
+    if (previous === view) return;
+    prevViewRef.current = view;
+    if (previous === "simple" && view === "expert") {
+      if (operation === "run") {
+        setRecipe(simpleRecipeJson);
+      }
+      return;
+    }
+    if (previous === "expert" && view === "simple") {
+      if (!SIMPLE_WORKFLOW_PRESETS.some((p) => p.operation === operation)) {
+        selectSimplePreset("run");
+      }
+    }
+  });
 
   const selectSimpleRevision = (revisionId: string) => {
     const resource = availableResources.find((r) => r.latest_revision_id === revisionId);
@@ -1036,27 +1437,26 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
               : "The Engine worker reads a private copy of each selected project asset revision. Use local filenames in the recipe."
         }
         actions={
-          !runId && workerStatus ? (
-            <Badge tone={stateTone(workerStatus)} title="Native worker readiness">
-              Worker · {workerStatus}
-            </Badge>
+          !runId && (native || workerStatus) ? (
+            <>
+              {native ? <StudioViewToggle /> : null}
+              {workerStatus ? (
+                <Badge tone={stateTone(workerStatus)} title="Native worker readiness">
+                  Worker · {workerStatus}
+                </Badge>
+              ) : null}
+            </>
           ) : undefined
         }
       />
       {resources.error && <ErrorNotice error={resources.error} onRetry={() => void resources.refetch()} />}
+      {capabilities.error && <ErrorNotice error={capabilities.error} onRetry={() => void capabilities.refetch()} />}
       {runtime.error && <ErrorNotice error={runtime.error} onRetry={() => void runtime.refetch()} />}
-      {submit.error && (
-        <ErrorNotice
-          error={submit.error}
-          onRetry={() => {
-            if (submit.variables) submit.mutate(submit.variables);
-          }}
-        />
-      )}
-      {run.error && <ErrorNotice error={run.error} onRetry={() => void run.refetch()} />}
+      {submit.error && <ErrorNotice error={submit.error} onRetry={() => submit.mutate()} />}
       {runId ? (
         <section className="space-y-5">
           <NativeRunMonitor
+            key={`${project.id}:${runId}`}
             projectId={project.id}
             runId={runId}
             title="Engine run"
@@ -1066,51 +1466,6 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
               </Link>
             }
           />
-          {data &&
-            submit.data?.status === "STOP_REQUESTED" &&
-            submit.data.attempt_id === data.attempt_id &&
-            ["RUNNING", "QUEUED"].includes(data.status) && (
-              <p role="status" className="text-sm text-amber-200">
-                Stop requested. Waiting for the worker.
-              </p>
-            )}
-          {data && !data.diagnostic && ["FAILED", "REJECTED", "RECONCILIATION_REQUIRED"].includes(data.status) && (
-            <InlineNotice as="p" tone="error" className="text-sm text-amber-200">
-              Check the input revisions and recipe. The worker log contains the diagnostic.
-            </InlineNotice>
-          )}
-          {data?.manifest_sha256 && selected?.resume && (
-            <Panel title="Continue or verify run">
-              <div className="space-y-4">
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  {selected?.budget && iterations}
-                  {retention}
-                  {selected?.resume_stages && stages}
-                  {canChunk && (
-                    <Field label="Verification chunk (optional)">
-                      <Input
-                        type="number"
-                        min={1}
-                        max={65536}
-                        value={chunk}
-                        onChange={(e) => setChunk(e.target.value)}
-                      />
-                    </Field>
-                  )}
-                </div>
-                <div className="flex flex-wrap gap-3">
-                  <Button variant="primary" disabled={submit.isPending} onClick={() => submit.mutate("resume")}>
-                    Resume
-                  </Button>
-                  {selected?.verify && (
-                    <Button variant="subtle" disabled={submit.isPending} onClick={() => submit.mutate("verify")}>
-                      Verify
-                    </Button>
-                  )}
-                </div>
-              </div>
-            </Panel>
-          )}
         </section>
       ) : view === "simple" ? (
         <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
@@ -1118,7 +1473,8 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
             className="space-y-5 lg:col-span-8"
             onSubmit={(e) => {
               e.preventDefault();
-              submit.mutate("start");
+              if (submitDisabled) return;
+              submit.mutate();
             }}
           >
             <Panel title="1. Workflow">
@@ -1135,7 +1491,7 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
                       className={`rounded-lg border p-4 text-left transition-colors ${
                         active
                           ? "border-white bg-white/[0.04] text-white"
-                          : "border-border bg-black/20 text-stone-200 hover:border-white/30"
+                          : "border-input bg-black/20 text-stone-200 hover:border-white/60"
                       }`}
                     >
                       <div
@@ -1219,36 +1575,42 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
 
             <Panel title="3. Options">
               <div className="space-y-4">
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  {(selected?.stages || operation === "run") && stages}
-                  <Field label="Compute mode">
-                    <Select
-                      aria-label="Compute mode"
-                      value={computeMode}
-                      onChange={(e) => {
-                        const nextMode = e.target.value as ComputeMode;
-                        setComputeMode(nextMode);
-                        const nextRecipe = buildSimpleModeRecipe({
-                          operation,
-                          inputName: primaryInput.name || activePreset?.defaultFilename || "ct.npy",
-                          computeMode: nextMode,
-                          cudaAvailable,
-                        });
-                        setRecipe(Object.keys(nextRecipe).length === 0 ? "{}" : JSON.stringify(nextRecipe, null, 2));
-                      }}
-                    >
-                      <option value="auto">Auto GPU / CPU</option>
-                      <option value="gpu">GPU only (CUDA)</option>
-                      <option value="cpu">CPU only</option>
-                    </Select>
-                  </Field>
-                  {selected?.budget && iterations}
-                </div>
+                {showSimpleOptionsGrid ? (
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    {showSimpleStages && stages}
+                    {showSimpleComputeMode && (
+                      <Field label="Compute mode">
+                        <Select
+                          aria-label="Compute mode"
+                          value={computeMode}
+                          onChange={(e) => {
+                            const nextMode = e.target.value as ComputeMode;
+                            setComputeMode(nextMode);
+                            const nextRecipe = buildSimpleModeRecipe({
+                              operation,
+                              inputName: primaryInput.name || activePreset?.defaultFilename || "ct.npy",
+                              computeMode: nextMode,
+                              cudaAvailable,
+                            });
+                            setRecipe(
+                              Object.keys(nextRecipe).length === 0 ? "{}" : JSON.stringify(nextRecipe, null, 2),
+                            );
+                          }}
+                        >
+                          <option value="auto">Auto GPU / CPU</option>
+                          <option value="gpu">GPU only (CUDA)</option>
+                          <option value="cpu">CPU only</option>
+                        </Select>
+                      </Field>
+                    )}
+                    {selected?.budget && iterations}
+                  </div>
+                ) : null}
 
                 <Disclosure
                   summary="Inspect generated JSON"
                   variant="subtle"
-                  className="border-t border-border/70 pt-3"
+                  className={showSimpleOptionsGrid ? "border-t border-border/70 pt-3" : undefined}
                   triggerClassName="font-medium"
                 >
                   <pre className="max-h-64 overflow-auto rounded-md border border-border bg-black/30 p-3 font-mono text-xs text-stone-300">
@@ -1256,8 +1618,10 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
                   </pre>
                 </Disclosure>
 
+                {preflightNotice}
+
                 <div className="flex justify-end">
-                  <Button type="submit" variant="primary" disabled={submit.isPending || !selected || unavailable}>
+                  <Button type="submit" variant="primary" disabled={submitDisabled}>
                     Queue native run
                   </Button>
                 </div>
@@ -1272,7 +1636,8 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
           className="space-y-5"
           onSubmit={(e) => {
             e.preventDefault();
-            submit.mutate("start");
+            if (submitDisabled) return;
+            submit.mutate();
           }}
         >
           <Panel title="Operation">
@@ -1443,20 +1808,22 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
                 label="Recipe JSON"
                 hint="Enter a JSON recipe (up to 1 MiB), or reference a saved project JSON asset."
               >
-                <Textarea required rows={12} value={recipe} onChange={(e) => setRecipe(e.target.value)} />
+                <Textarea monospace required rows={12} value={recipe} onChange={(e) => setRecipe(e.target.value)} />
               </Field>
-              <details className="text-xs text-muted-foreground">
-                <summary className="cursor-pointer select-none font-medium hover:text-stone-200">
-                  Reference a saved JSON asset
-                </summary>
-                <p className="mt-2 leading-relaxed">
+              <Disclosure
+                summary="Reference a saved JSON asset"
+                variant="subtle"
+                className="text-xs text-muted-foreground"
+                triggerClassName="font-medium"
+              >
+                <p className="leading-relaxed">
                   To load a verified project JSON file (up to 1 MiB) as the recipe or source, enter{" "}
                   <code className="font-mono text-stone-300">
                     {`{"schema":"sprezzatura-revision-v1","revision_id":"…"}`}
                   </code>
                   .
                 </p>
-              </details>
+              </Disclosure>
               <div className="flex flex-wrap gap-2">
                 {operation === "run" && (
                   <Button
@@ -1504,7 +1871,7 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
               )}
               {operation === "scroll run" && (
                 <Field label="source.json">
-                  <Textarea required rows={8} value={source} onChange={(e) => setSource(e.target.value)} />
+                  <Textarea monospace required rows={8} value={source} onChange={(e) => setSource(e.target.value)} />
                 </Field>
               )}
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -1512,7 +1879,8 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
                 {selected?.budget && iterations}
                 {retention}
               </div>
-              <Button type="submit" variant="primary" disabled={submit.isPending || !selected || unavailable}>
+              {preflightNotice}
+              <Button type="submit" variant="primary" disabled={submitDisabled}>
                 Queue native run
               </Button>
             </div>

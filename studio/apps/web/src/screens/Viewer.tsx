@@ -12,8 +12,11 @@ import {
   collectModeReasons,
   formatDownloadBusyLabel,
   formatTransferReadout,
+  formatViewerMeshOption,
+  formatViewerRunOption,
   mergeAvailableModels,
   mergeAvailableRuns,
+  modeReason,
   normalizeLinkedMeshPath,
   progressPercent,
   refreshViewerQueries,
@@ -24,6 +27,8 @@ import {
   viewerLinkedRunQueryOptions,
   viewerModelsFirstPageQueryOptions,
   viewerModelsQueryOptions,
+  viewerRunSource,
+  viewerRunStatus,
   viewerRunsFirstPageQueryOptions,
   viewerRunsQueryOptions,
 } from "./viewerHelpers";
@@ -65,6 +70,9 @@ function MeshViewer({ projectId }: { projectId: string }) {
   );
   const availableRuns = mergeAvailableRuns(projectId, effectiveRuns, linkedRun.data);
   const runId = resolveActiveRunId(pickedRun, linkedRunId, availableRuns);
+  const activeRun = availableRuns.find((run) => run.id === runId);
+  const activeSource = activeRun ? viewerRunSource(activeRun) : null;
+  const activeStatus = activeRun ? viewerRunStatus(activeRun) : null;
   const modelsFirstPage = useQuery(viewerModelsFirstPageQueryOptions(projectId, runId));
   const models = useQuery(
     viewerModelsQueryOptions(queryClient, projectId, runId, Boolean(runId && modelsFirstPage.data)),
@@ -134,24 +142,33 @@ function MeshViewer({ projectId }: { projectId: string }) {
       ) : null}
       {availableRuns.length ? (
         <Panel title="Saved mesh models">
-          <div className="grid gap-5 lg:grid-cols-[280px_minmax(0,1fr)]">
-            <div className="space-y-4">
-              <Field label="Run">
-                <Select
-                  aria-label="Run"
-                  value={runId}
-                  onChange={(event) => {
-                    setPickedRun(event.target.value);
-                    setPickedModel("");
-                  }}
-                >
-                  {availableRuns.map((run) => (
-                    <option key={run.id} value={run.id}>
-                      {run.name}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
+          <div className="grid gap-5 lg:grid-cols-[270px_minmax(0,1fr)]">
+            <aside className="flex flex-col gap-4 rounded-lg border border-border/80 bg-background/60 p-4">
+              <div className="space-y-2">
+                <Field label="Run">
+                  <Select
+                    aria-label="Run"
+                    value={runId}
+                    onChange={(event) => {
+                      setPickedRun(event.target.value);
+                      setPickedModel("");
+                    }}
+                  >
+                    {availableRuns.map((run) => (
+                      <option key={run.id} value={run.id}>
+                        {formatViewerRunOption(run)}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+                {activeRun && activeSource && activeStatus ? (
+                  <div>
+                    <Badge tone="neutral">
+                      {activeSource === "native" ? "Native C++" : "Legacy"} · {activeStatus}
+                    </Badge>
+                  </div>
+                ) : null}
+              </div>
               <Field label="Mesh">
                 <Select
                   aria-label="Mesh"
@@ -164,7 +181,7 @@ function MeshViewer({ projectId }: { projectId: string }) {
                   ) : (
                     availableModels.map((item) => (
                       <option key={item.id} value={item.id}>
-                        {item.name}
+                        {formatViewerMeshOption(item)}
                       </option>
                     ))
                   )}
@@ -172,18 +189,49 @@ function MeshViewer({ projectId }: { projectId: string }) {
               </Field>
               <Button
                 variant="subtle"
+                className="w-full"
                 onClick={() => {
                   void refreshViewerQueries(queryClient, projectId, runId, linkedRunId, linkedPath);
                 }}
               >
                 Refresh models
               </Button>
+              {runId && activeSource ? (
+                <>
+                  <hr className="border-border/80" />
+                  <div className="flex flex-col gap-2 text-xs">
+                    {activeSource === "native" ? (
+                      <>
+                        <Link
+                          className="text-muted-foreground transition-colors hover:text-foreground"
+                          to={`/mesh-flattener?run=${encodeURIComponent(runId)}`}
+                        >
+                          Open in Mesh flattener
+                        </Link>
+                        <Link
+                          className="text-muted-foreground transition-colors hover:text-foreground"
+                          to={`/engine?run=${encodeURIComponent(runId)}`}
+                        >
+                          Open in C++ engine
+                        </Link>
+                      </>
+                    ) : (
+                      <Link
+                        className="text-muted-foreground transition-colors hover:text-foreground"
+                        to={`/runs/${encodeURIComponent(runId)}`}
+                      >
+                        Open run details
+                      </Link>
+                    )}
+                  </div>
+                </>
+              ) : null}
               {legacyView === "sheets" ? (
                 <p className="text-xs text-muted-foreground">
                   Rendered images remain in Run outputs. Mesh viewer displays saved geometry, not screenshots.
                 </p>
               ) : null}
-            </div>
+            </aside>
             <div className="min-w-0">
               {modelsLoading ? <Loading label="Loading mesh models" /> : null}
               {modelsError ? (
@@ -507,23 +555,26 @@ export function ModelView({
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div role="group" aria-label="Mesh display mode" className="flex flex-wrap gap-2">
-          {(Object.keys(names) as ViewMode[]).map((value) => (
-            <Button
-              key={value}
-              size="sm"
-              variant={mode === value ? "primary" : "subtle"}
-              aria-pressed={mode === value}
-              disabled={!model.modes[value].available}
-              title={model.modes[value].reason ?? undefined}
-              onClick={() => {
-                setError(null);
-                setErrorSource(null);
-                setMode(value);
-              }}
-            >
-              {names[value]}
-            </Button>
-          ))}
+          {(Object.keys(names) as ViewMode[]).map((value) => {
+            const disabledReason = modeReason(model, value);
+            return (
+              <Button
+                key={value}
+                size="sm"
+                variant={mode === value ? "primary" : "subtle"}
+                aria-pressed={mode === value}
+                disabled={!model.modes[value].available}
+                title={disabledReason ?? undefined}
+                onClick={() => {
+                  setError(null);
+                  setErrorSource(null);
+                  setMode(value);
+                }}
+              >
+                {names[value]}
+              </Button>
+            );
+          })}
         </div>
         <Button
           size="sm"
@@ -568,10 +619,14 @@ export function ModelView({
             overlay={stageOverlay}
             footerExtra={<Badge>{(geometry.indices.length / 3).toLocaleString()} faces</Badge>}
           />
-          <p className="text-xs text-muted-foreground">
-            {!graphicsError && !contextLost ? "All admitted faces shown. " : ""}CT is saved texture, not ink or physical
-            validation; unsupported pixels are neutral grey.
-          </p>
+          {model.modes["3d-ct"].available || model.modes["flat-ct"].available ? (
+            <p className="text-xs text-muted-foreground">
+              {!graphicsError && !contextLost ? "All admitted faces shown. " : ""}CT is saved texture, not ink or
+              physical validation; unsupported pixels are neutral grey.
+            </p>
+          ) : !graphicsError && !contextLost ? (
+            <p className="text-xs text-muted-foreground">All admitted faces shown.</p>
+          ) : null}
         </>
       ) : model.modes["3d"].available ? (
         <div

@@ -2,6 +2,7 @@
 // Search internal cuts of an audited atlas (or a post-tracking filtered mask).
 // The physical turn numbers, source W, XYZ and calibrated phase stay in the +X convention.
 #include "wf/arrays.hpp"
+#include "wf/multi_turn/raster_topology.hpp"
 #include "wf/render.hpp"
 #include "wf/json.hpp"
 
@@ -359,43 +360,11 @@ inline PostTrackCut evaluate_on_final_mask(const Json& m, const Array& xyz, cons
     const Index pairs = static_cast<Index>(axis.last - axis.first);
 
     // Build triangle-connected components on the delivered raster (matching save_distortion).
-    std::vector<Index> parent(n);
-    std::vector<bool> in_face(n, false);
-    for (Index i = 0; i < n; ++i) parent[i] = i;
-    auto find_r = [&](Index x) {
-        while (parent[x] != x) {
-            parent[x] = parent[parent[x]];
-            x = parent[x];
-        }
-        return x;
-    };
-    auto unite = [&](Index a, Index b) {
-        a = find_r(a);
-        b = find_r(b);
-        if (a != b) parent[b] = a;
-    };
-    auto add_tri = [&](Index i, Index j, Index k) {
-        if (code.data[i] != 1 || code.data[j] != 1 || code.data[k] != 1) return;
-        in_face[i] = in_face[j] = in_face[k] = true;
-        unite(i, j);
-        unite(j, k);
-    };
-    for (Index r = 0; r + 1 < rows; ++r) {
-        for (Index c = 0; c + 1 < cols; ++c) {
-            const Index a = r * cols + c, b = a + 1, d = a + cols, e = d + 1;
-            if (code.data[a] == 1 && code.data[e] == 1) {
-                add_tri(b, a, e);
-                add_tri(d, a, e);
-            } else {
-                add_tri(a, b, d);
-                add_tri(e, b, d);
-            }
-        }
-    }
+    auto comp = raster_topology::build_triangle_components(rows, cols, [&](Index i) { return code.data[i] == 1; });
 
     std::vector<Sample> samples(n);
     for (Index i = 0; i < n; ++i) {
-        if (!in_face[i] || !std::isfinite(turn_index_global.data[i])) continue;
+        if (!comp.in_face[i] || !std::isfinite(turn_index_global.data[i])) continue;
         const Vec p{xyz.data[3 * i], xyz.data[3 * i + 1], xyz.data[3 * i + 2]};
         if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) continue;
         samples[i] = {p, static_cast<Id>(std::llround(turn_index_global.data[i])),
@@ -416,7 +385,7 @@ inline PostTrackCut evaluate_on_final_mask(const Json& m, const Array& xyz, cons
                 if (!samples[i].valid()) continue;
                 const Id pc = axis.piece(samples[i], angle);
                 spans[pc].include({r, r + 1});
-                if (c > 0 && samples[i - 1].valid() && find_r(i) == find_r(i - 1)) {
+                if (c > 0 && samples[i - 1].valid() && comp.find(i) == comp.find(i - 1)) {
                     const Id pl = axis.piece(samples[i - 1], angle);
                     const Id diff = std::abs(pc - pl);
                     if (diff > 1) {
@@ -427,10 +396,10 @@ inline PostTrackCut evaluate_on_final_mask(const Json& m, const Array& xyz, cons
                         const Id pair_k = std::min(pl, pc);
                         join_rows_map[pair_k].insert(r);
                         join_steps[pair_k].push_back(axis.error(samples[i - 1], samples[i]));
-                        comp_join_rows[find_r(i)][pair_k].insert(r);
+                        comp_join_rows[comp.find(i)][pair_k].insert(r);
                     }
                 }
-                if (r > 0 && samples[i - cols].valid() && find_r(i) == find_r(i - cols)) {
+                if (r > 0 && samples[i - cols].valid() && comp.find(i) == comp.find(i - cols)) {
                     const Id pu = axis.piece(samples[i - cols], angle);
                     if (std::abs(pc - pu) > 1) {
                         bad_jump = true;

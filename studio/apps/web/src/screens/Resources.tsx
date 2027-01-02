@@ -16,6 +16,15 @@ import {
   isTerminalImportState,
   resourcesRefetchInterval,
 } from "./screenHelpers";
+import {
+  ALL_ASSETS_TAB,
+  ASSET_TABS,
+  countResourcesByTab,
+  isMetadataDirty,
+  matchesResourceQuery,
+  normalizeTagsInput,
+  resourceHandoffActions,
+} from "./resourceHelpers";
 import type { ImportJob, Resource, ResourceDetail } from "../api/types";
 import {
   Badge,
@@ -31,6 +40,7 @@ import {
   PageHeader,
   Panel,
   Select,
+  SplitLayout,
   Stat,
   StudioViewToggle,
   formatBytes,
@@ -45,6 +55,7 @@ import {
 import { Table, TableHeader, TableHead, TableBody, TableRow, TableCell } from "../components/ui/table";
 import {
   Box,
+  Check,
   Layers,
   Waves,
   Network,
@@ -56,6 +67,7 @@ import {
   RefreshCw,
   Search,
   Loader2,
+  X,
 } from "lucide-react";
 
 function FieldFileInput(props: InputHTMLAttributes<HTMLInputElement>) {
@@ -93,29 +105,6 @@ const KINDS = [
   "directory_bundle",
 ];
 const KIND_LABELS = ASSET_KIND_LABELS;
-const ASSET_TABS = [
-  ["fibres_afv", "Fibers"],
-  ["lasagna", "Lasagna"],
-  ["ct", "CT"],
-  ["field_array", "Fields"],
-  ["mesh", "Meshes"],
-  ["tifxyz_tiff", "Flattened sheets"],
-  ["render", "Renders"],
-  ["other", "Other"],
-];
-
-export const UPLOAD_PROGRESS_ANNOUNCE_MS = 1500;
-
-export function shouldAnnounceUploadProgress(
-  nextMessage: string,
-  now: number,
-  lastAnnouncedAt: number,
-  minIntervalMs = UPLOAD_PROGRESS_ANNOUNCE_MS,
-): boolean {
-  if (!nextMessage.startsWith("Uploading ")) return true;
-  if (lastAnnouncedAt === 0) return true;
-  return now - lastAnnouncedAt >= minIntervalMs;
-}
 
 export function ResourcesScreen() {
   const { project, role } = useProject();
@@ -133,6 +122,9 @@ export function ResourcesScreen() {
   const [selected, setSelected] = useState<string | null>(() => resourceParam);
   const [detailError, setDetailError] = useState<unknown>(null);
   const [verifyResult, setVerifyResult] = useState<Record<string, unknown> | null>(null);
+  const [savedResourceId, setSavedResourceId] = useState<string | null>(null);
+  const detailRef = useRef<HTMLDivElement>(null);
+  const rowButtonRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
   const [name, setName] = useState("");
   const [kind, setKind] = useState("");
   const [tags, setTags] = useState("");
@@ -253,28 +245,22 @@ export function ResourcesScreen() {
     setSelected(resourceParam);
     setVerifyResult(null);
     setDetailError(null);
+    setSavedResourceId(null);
   }, [resourceParam]);
   useEffect(() => {
     if (!targetedResource) return;
-    setKindFilter(componentKind(targetedResource));
-  }, [targetedResource?.id, targetedResource?.kind, targetedResource?.component_kind]);
+    if (kindFilter && kindFilter !== ALL_ASSETS_TAB && kindFilter !== componentKind(targetedResource)) {
+      setKindFilter(componentKind(targetedResource));
+    }
+  }, [targetedResource?.id, targetedResource?.kind, targetedResource?.component_kind, kindFilter]);
   const query = search.trim().toLowerCase();
-  const activeKind =
-    kindFilter ||
-    (targetedResource ? componentKind(targetedResource) : undefined) ||
-    ASSET_TABS.find(([value]) => registered.some((item) => componentKind(item) === value))?.[0] ||
-    "fibres_afv";
-  const visible = registered.filter(
-    (resource) =>
-      componentKind(resource) === activeKind &&
-      [
-        resource.name,
-        resource.id,
-        resource.kind,
-        KIND_LABELS[componentKind(resource)] ?? "Other",
-        ...resource.tags,
-      ].some((value) => value.toLowerCase().includes(query)),
-  );
+  const activeKind = kindFilter || ALL_ASSETS_TAB;
+  const matchedResources = registered.filter((resource) => matchesResourceQuery(resource, query));
+  const tabCounts = countResourcesByTab(matchedResources);
+  const visible =
+    activeKind === ALL_ASSETS_TAB
+      ? matchedResources
+      : matchedResources.filter((resource) => componentKind(resource) === activeKind);
 
   const invalidate = () => {
     void client.invalidateQueries({ queryKey: ["resources", project.id] });
@@ -456,6 +442,8 @@ export function ResourcesScreen() {
       }),
     onSuccess: () => {
       setSelected(null);
+      setSavedResourceId(null);
+      if (resourceParam) replaceRoute("/resources");
       invalidate();
     },
   });
@@ -466,341 +454,453 @@ export function ResourcesScreen() {
         path: { project_id: project.id, resource_id: payload.id },
         body: { name: payload.name, tags: payload.tags },
       }),
-    onSuccess: invalidate,
+    onMutate: () => {
+      setSavedResourceId(null);
+    },
+    onSuccess: (_data, payload) => {
+      setSavedResourceId(payload.id);
+      invalidate();
+    },
   });
 
-  const ingest = (
-    <Panel title="Import assets">
-      {canOperate ? (
-        <form
-          className="space-y-3"
-          onSubmit={(event) => {
-            event.preventDefault();
-            setMessage(null);
-            setUploadError(null);
-            setDuplicateConfirm(null);
-            createImport.mutate({ allowDuplicate: false });
-          }}
-        >
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Source">
-              <Select
-                value={mode}
-                onChange={(event) => {
-                  clearUploadState();
-                  setMode(event.target.value as typeof mode);
-                  setConfirmBinding(false);
-                  setBindLocalCt(false);
-                  setStreamCt("");
-                }}
-              >
-                <option value="upload">{IMPORT_MODE_LABELS.upload}</option>
-                <option value="register">{IMPORT_MODE_LABELS.register}</option>
-                <option value="copy">{IMPORT_MODE_LABELS.copy}</option>
-                <option value="remote">{IMPORT_MODE_LABELS.remote}</option>
-                <option value="lasagna_stream">{IMPORT_MODE_LABELS.lasagna_stream}</option>
-                {capabilities.data && capabilities.data.engine?.queue !== "native" ? (
-                  <option value="prepared_assets">{IMPORT_MODE_LABELS.prepared_assets}</option>
-                ) : null}
-              </Select>
-            </Field>
-            <Field label="Name" hint="defaults to filename">
-              <Input
-                ref={importNameInputRef}
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                placeholder="Volume 04"
-              />
-            </Field>
-          </div>
+  const ingestBody = canOperate ? (
+    <form
+      className="space-y-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        setMessage(null);
+        setUploadError(null);
+        setDuplicateConfirm(null);
+        createImport.mutate({ allowDuplicate: false });
+      }}
+    >
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Source">
+          <Select
+            value={mode}
+            onChange={(event) => {
+              clearUploadState();
+              setMode(event.target.value as typeof mode);
+              setConfirmBinding(false);
+              setBindLocalCt(false);
+              setStreamCt("");
+            }}
+          >
+            <option value="upload">{IMPORT_MODE_LABELS.upload}</option>
+            <option value="register">{IMPORT_MODE_LABELS.register}</option>
+            <option value="copy">{IMPORT_MODE_LABELS.copy}</option>
+            <option value="remote">{IMPORT_MODE_LABELS.remote}</option>
+            <option value="lasagna_stream">{IMPORT_MODE_LABELS.lasagna_stream}</option>
+            {capabilities.data && capabilities.data.engine?.queue !== "native" ? (
+              <option value="prepared_assets">{IMPORT_MODE_LABELS.prepared_assets}</option>
+            ) : null}
+          </Select>
+        </Field>
+        <Field label="Name" hint="defaults to filename">
+          <Input
+            ref={importNameInputRef}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            placeholder="Volume 04"
+          />
+        </Field>
+      </div>
 
-          {mode === "prepared_assets" ? (
-            <div className="space-y-3">
-              <p className="text-sm text-muted-foreground">
-                Optional advance preparation. You can also select AFV + Lasagna directly in Start; preparation runs
-                automatically. This reusable result binds the pair, ROI and field spacing.
-              </p>
-              <Field label="AFV asset">
-                <Select
-                  aria-label="AFV asset"
-                  value={preparedFibres}
-                  onChange={(event) => setPreparedFibres(event.target.value)}
-                >
-                  <option value="">Select AFV</option>
-                  {(bindings.data?.resources ?? registered)
-                    .filter((item) => item.kind === "fibres_afv" && item.status === "AVAILABLE")
-                    .map((item) => (
-                      <option key={item.id} value={item.latest_revision_id ?? ""}>
-                        {item.name}
-                      </option>
-                    ))}
-                </Select>
-              </Field>
-              <Field label="Lasagna asset">
-                <Select
-                  aria-label="Lasagna asset"
-                  value={preparedLasagna}
-                  onChange={(event) => setPreparedLasagna(event.target.value)}
-                >
-                  <option value="">Select Lasagna</option>
-                  {(bindings.data?.resources ?? registered)
-                    .filter((item) => componentKind(item) === "lasagna" && item.status === "AVAILABLE")
-                    .map((item) => (
-                      <option key={item.id} value={item.latest_revision_id ?? ""}>
-                        {item.name}
-                      </option>
-                    ))}
-                </Select>
-              </Field>
-              <Field label="Preparation ROI" hint="Z start, Z end, Y start, Y end, X start, X end">
-                <Input
-                  aria-label="Preparation ROI"
-                  value={preparedRoi}
-                  onChange={(event) => setPreparedRoi(event.target.value)}
-                />
-              </Field>
-              <Field label="Prepared field spacing (µm)">
-                <Input
-                  aria-label="Prepared field spacing (µm)"
-                  value={preparedSpacing}
-                  onChange={(event) => setPreparedSpacing(event.target.value)}
-                />
-              </Field>
-            </div>
-          ) : null}
-          {mode === "upload" ? (
-            <Field label="File" hint="Large files upload in resumable parts and are verified automatically.">
-              <FieldFileInput
-                disabled={createImport.isPending}
-                onChange={(event) => {
-                  clearUploadState();
-                  setFile(event.target.files?.[0] ?? null);
-                }}
-                className="block w-full cursor-pointer rounded-md border border-white/10 bg-black/30 px-3 py-2 text-xs text-stone-400 file:mr-3 file:rounded file:border-0 file:bg-white/10 file:px-2 file:py-1 file:text-xs file:text-stone-200 disabled:cursor-not-allowed disabled:opacity-60"
-              />
-            </Field>
-          ) : null}
-          {mode === "register" || mode === "copy" ? (
-            <Field
-              label={mode === "register" ? "Server path" : "Source path"}
-              hint="absolute file or directory path on the Studio server, inside an authorized import root"
+      {mode === "prepared_assets" ? (
+        <div className="space-y-3">
+          <p className="text-sm text-muted-foreground">
+            Optional advance preparation. You can also select AFV + Lasagna directly in Start; preparation runs
+            automatically. This reusable result binds the pair, ROI and field spacing.
+          </p>
+          <Field label="AFV asset">
+            <Select
+              aria-label="AFV asset"
+              value={preparedFibres}
+              onChange={(event) => setPreparedFibres(event.target.value)}
             >
-              <Input
-                aria-label={mode === "register" ? "Server path" : "Source path"}
-                value={sourcePath}
-                onChange={(event) => {
-                  setSourcePath(event.target.value);
-                  setConfirmBinding(false);
-                  setFolderPath(null);
-                }}
-                placeholder="/data/incoming/field.npy"
-              />
-            </Field>
-          ) : null}
-          {mode === "register" && importRoots.data?.authorization_root !== null ? (
-            <div className="space-y-3 rounded-md border border-border p-3">
-              <p className="text-sm font-medium">Read-only folder access</p>
-              <p className="text-xs text-muted-foreground">
-                Authorize a dataset folder inside{" "}
-                {importRoots.data?.authorization_root ?? "the configured dataset root"}. This does not change Linux
-                permissions or give access to the entire disk.
-              </p>
-              <Field label="Folder to authorize">
-                <Input
-                  aria-label="Folder to authorize"
-                  value={folderToAuthorize}
-                  onChange={(event) => setFolderPath(event.target.value)}
-                  placeholder={`${importRoots.data?.authorization_root ?? "/data"}/my-dataset`}
-                />
-              </Field>
-              <Button
-                type="button"
-                disabled={!folderToAuthorize.trim().startsWith("/") || authorizeFolder.isPending}
-                onClick={() => authorizeFolder.mutate()}
-              >
-                {authorizeFolder.isPending ? "Authorizing…" : "Authorize folder"}
-              </Button>
-              {authorizeFolder.error ? <ErrorNotice error={authorizeFolder.error} /> : null}
-              {importRoots.error ? (
-                <p className="text-xs text-muted-foreground">
-                  Could not load authorized folders. You can retry authorizing the required folder.
-                </p>
-              ) : null}
-              {importRoots.data?.roots.map((root) => (
-                <p key={root.id} className="break-all text-xs text-muted-foreground">
-                  Read-only: {root.path}
-                </p>
-              ))}
-            </div>
-          ) : null}
-          {mode === "register" ? (
-            <p className="text-xs leading-5 text-muted-foreground">
-              Files stay at their original server location: nothing is copied or moved. Import a Lasagna manifest, AFV
-              fibres, a winding-field array or a run directory. Keep the source and its dependencies available and
-              unchanged; changed or missing files block use. Archiving the asset does not delete the originals.
+              <option value="">Select AFV</option>
+              {(bindings.data?.resources ?? registered)
+                .filter((item) => item.kind === "fibres_afv" && item.status === "AVAILABLE")
+                .map((item) => (
+                  <option key={item.id} value={item.latest_revision_id ?? ""}>
+                    {item.name}
+                  </option>
+                ))}
+            </Select>
+          </Field>
+          <Field label="Lasagna asset">
+            <Select
+              aria-label="Lasagna asset"
+              value={preparedLasagna}
+              onChange={(event) => setPreparedLasagna(event.target.value)}
+            >
+              <option value="">Select Lasagna</option>
+              {(bindings.data?.resources ?? registered)
+                .filter((item) => componentKind(item) === "lasagna" && item.status === "AVAILABLE")
+                .map((item) => (
+                  <option key={item.id} value={item.latest_revision_id ?? ""}>
+                    {item.name}
+                  </option>
+                ))}
+            </Select>
+          </Field>
+          <Field label="Preparation ROI" hint="Z start, Z end, Y start, Y end, X start, X end">
+            <Input
+              aria-label="Preparation ROI"
+              value={preparedRoi}
+              onChange={(event) => setPreparedRoi(event.target.value)}
+            />
+          </Field>
+          <Field label="Prepared field spacing (µm)">
+            <Input
+              aria-label="Prepared field spacing (µm)"
+              value={preparedSpacing}
+              onChange={(event) => setPreparedSpacing(event.target.value)}
+            />
+          </Field>
+        </div>
+      ) : null}
+      {mode === "upload" ? (
+        <Field label="File" hint="Large files upload in resumable parts and are verified automatically.">
+          <FieldFileInput
+            disabled={createImport.isPending}
+            onChange={(event) => {
+              clearUploadState();
+              setFile(event.target.files?.[0] ?? null);
+            }}
+            className="block w-full cursor-pointer rounded-md border border-input bg-ink-900 px-3 py-2 text-xs text-stone-400 focus-visible:border-ring file:mr-3 file:rounded file:border-0 file:bg-white/10 file:px-2 file:py-1 file:text-xs file:text-stone-200 disabled:cursor-not-allowed disabled:opacity-60"
+          />
+        </Field>
+      ) : null}
+      {mode === "register" || mode === "copy" ? (
+        <Field
+          label={mode === "register" ? "Server path" : "Source path"}
+          hint="absolute file or directory path on the Studio server, inside an authorized import root"
+        >
+          <Input
+            aria-label={mode === "register" ? "Server path" : "Source path"}
+            value={sourcePath}
+            onChange={(event) => {
+              setSourcePath(event.target.value);
+              setConfirmBinding(false);
+              setFolderPath(null);
+            }}
+            placeholder="/data/incoming/field.npy"
+          />
+        </Field>
+      ) : null}
+      {mode === "register" && importRoots.data?.authorization_root !== null ? (
+        <div className="space-y-3 rounded-md border border-border p-3">
+          <p className="text-sm font-medium">Read-only folder access</p>
+          <p className="text-xs text-muted-foreground">
+            Authorize a dataset folder inside {importRoots.data?.authorization_root ?? "the configured dataset root"}.
+            This does not change Linux permissions or give access to the entire disk.
+          </p>
+          <Field label="Folder to authorize">
+            <Input
+              aria-label="Folder to authorize"
+              value={folderToAuthorize}
+              onChange={(event) => setFolderPath(event.target.value)}
+              placeholder={`${importRoots.data?.authorization_root ?? "/data"}/my-dataset`}
+            />
+          </Field>
+          <Button
+            type="button"
+            disabled={!folderToAuthorize.trim().startsWith("/") || authorizeFolder.isPending}
+            onClick={() => authorizeFolder.mutate()}
+          >
+            {authorizeFolder.isPending ? "Authorizing…" : "Authorize folder"}
+          </Button>
+          {authorizeFolder.error ? <ErrorNotice error={authorizeFolder.error} /> : null}
+          {importRoots.error ? (
+            <p className="text-xs text-muted-foreground">
+              Could not load authorized folders. You can retry authorizing the required folder.
             </p>
           ) : null}
-          {mode === "register" ? (
+          {importRoots.data?.roots.map((root) => (
+            <p key={root.id} className="break-all text-xs text-muted-foreground">
+              Read-only: {root.path}
+            </p>
+          ))}
+        </div>
+      ) : null}
+      {mode === "register" ? (
+        <p className="text-xs leading-5 text-muted-foreground">
+          Files stay at their original server location: nothing is copied or moved. Import a Lasagna manifest, AFV
+          fibres, a winding-field array or a run directory. Keep the source and its dependencies available and
+          unchanged; changed or missing files block use. Archiving the asset does not delete the originals.
+        </p>
+      ) : null}
+      {mode === "register" ? (
+        <label className="flex items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={bindLocalCt}
+            onChange={(event) => {
+              setBindLocalCt(event.target.checked);
+              setConfirmBinding(false);
+            }}
+          />
+          Bind local Lasagna to a CT
+        </label>
+      ) : null}
+      {mode === "remote" || mode === "lasagna_stream" ? (
+        <fieldset className="space-y-3">
+          <legend className="text-sm font-medium text-stone-200">
+            {mode === "lasagna_stream" ? "Lasagna stream source" : "Remote source"}
+          </legend>
+          <Field
+            label="Source URL"
+            hint={
+              mode === "lasagna_stream"
+                ? "public Lasagna Fields .lasagna.json manifest"
+                : "remote imports are disabled unless an admin allowlists the host"
+            }
+          >
+            <Input
+              value={sourceUrl}
+              onChange={(event) => {
+                setSourceUrl(event.target.value);
+                setMetadataOnly(false);
+                setConfirmBinding(false);
+              }}
+              placeholder="https://example.org/volume.zarr"
+            />
+          </Field>
+          {mode === "remote" ? (
             <label className="flex items-start gap-2 text-sm">
               <input
                 type="checkbox"
-                checked={bindLocalCt}
-                onChange={(event) => {
-                  setBindLocalCt(event.target.checked);
-                  setConfirmBinding(false);
-                }}
+                checked={metadataOnly}
+                onChange={(event) => setMetadataOnly(event.target.checked)}
               />
-              Bind local Lasagna to a CT
+              Register metadata only. Studio will not download or verify the remote bytes.
             </label>
           ) : null}
-          {mode === "remote" || mode === "lasagna_stream" ? (
-            <fieldset className="space-y-3">
-              <legend className="text-sm font-medium text-stone-200">
-                {mode === "lasagna_stream" ? "Lasagna stream source" : "Remote source"}
-              </legend>
-              <Field
-                label="Source URL"
-                hint={
-                  mode === "lasagna_stream"
-                    ? "public Lasagna Fields .lasagna.json manifest"
-                    : "remote imports are disabled unless an admin allowlists the host"
-                }
-              >
-                <Input
-                  value={sourceUrl}
-                  onChange={(event) => {
-                    setSourceUrl(event.target.value);
-                    setMetadataOnly(false);
-                    setConfirmBinding(false);
-                  }}
-                  placeholder="https://example.org/volume.zarr"
-                />
-              </Field>
-              {mode === "remote" ? (
-                <label className="flex items-start gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={metadataOnly}
-                    onChange={(event) => setMetadataOnly(event.target.checked)}
-                  />
-                  Register metadata only. Studio will not download or verify the remote bytes.
-                </label>
-              ) : null}
-            </fieldset>
-          ) : null}
-          {needsCtBinding ? (
-            <>
-              <Field label="Source CT" hint="exact acquisition and native grid">
-                <Select
-                  value={streamCt}
-                  onChange={(event) => {
-                    setStreamCt(event.target.value);
-                    setConfirmBinding(false);
-                  }}
-                >
-                  <option value="">select the CT used by this Lasagna…</option>
-                  {(bindings.data?.resources ?? registered)
-                    .filter((resource) => resource.kind === "ct" && resource.status === "AVAILABLE")
-                    .map((resource) => (
-                      <option key={resource.id} value={`r:${resource.latest_revision_id}`}>
-                        {resource.name}
-                      </option>
-                    ))}
-                  {PUBLIC_SCANS.map((scan) => (
-                    <option key={publicScanKey(scan)} value={publicScanKey(scan)}>
-                      {scan.scroll} · {scan.volume}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <label className="flex items-start gap-2 text-xs text-stone-400">
-                <input
-                  type="checkbox"
-                  checked={confirmBinding}
-                  onChange={(event) => setConfirmBinding(event.target.checked)}
-                />
-                I confirm this Lasagna volume aligns with the selected CT scan&apos;s native grid.
-              </label>
-              <p className="text-xs text-muted-foreground">
-                {mode === "lasagna_stream"
-                  ? "Only volume metadata is imported now. Scan data streams on demand using a shared local cache without downloading the full archive."
-                  : "Studio keeps the original files in place, saves a separate CT-linked manifest, and checks that all linked files remain available. Wait until your download finishes before importing."}
-              </p>
-            </>
-          ) : null}
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Asset type (optional)">
-              <Select value={kind} onChange={(event) => setKind(event.target.value)}>
-                {KINDS.map((item) => (
-                  <option key={item} value={item}>
-                    {assetKindLabel(item)}
+        </fieldset>
+      ) : null}
+      {needsCtBinding ? (
+        <>
+          <Field label="Source CT" hint="exact acquisition and native grid">
+            <Select
+              value={streamCt}
+              onChange={(event) => {
+                setStreamCt(event.target.value);
+                setConfirmBinding(false);
+              }}
+            >
+              <option value="">select the CT used by this Lasagna…</option>
+              {(bindings.data?.resources ?? registered)
+                .filter((resource) => resource.kind === "ct" && resource.status === "AVAILABLE")
+                .map((resource) => (
+                  <option key={resource.id} value={`r:${resource.latest_revision_id}`}>
+                    {resource.name}
                   </option>
                 ))}
-              </Select>
-            </Field>
-            <Field label="Tags (optional)" hint="comma separated">
-              <Input value={tags} onChange={(event) => setTags(event.target.value)} placeholder="calibration, ct" />
-            </Field>
-          </div>
-
-          {mode === "upload" ? (
-            <UploadStatusCard
-              progress={uploadProgress}
-              active={createImport.isPending}
-              error={uploadError}
-              duplicateConfirm={duplicateConfirm}
-              onCancel={clearUploadState}
-              onRetry={handleRetryUpload}
-              onConfirmDuplicate={() => {
-                setMessage(null);
-                setDuplicateConfirm(null);
-                createImport.mutate({ allowDuplicate: true });
-              }}
-              onCancelDuplicate={clearUploadState}
+              {PUBLIC_SCANS.map((scan) => (
+                <option key={publicScanKey(scan)} value={publicScanKey(scan)}>
+                  {scan.scroll} · {scan.volume}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <label className="flex items-start gap-2 text-xs text-stone-400">
+            <input
+              type="checkbox"
+              checked={confirmBinding}
+              onChange={(event) => setConfirmBinding(event.target.checked)}
             />
-          ) : null}
+            I confirm this Lasagna volume aligns with the selected CT scan&apos;s native grid.
+          </label>
+          <p className="text-xs text-muted-foreground">
+            {mode === "lasagna_stream"
+              ? "Only volume metadata is imported now. Scan data streams on demand using a shared local cache without downloading the full archive."
+              : "Studio keeps the original files in place, saves a separate CT-linked manifest, and checks that all linked files remain available. Wait until your download finishes before importing."}
+          </p>
+        </>
+      ) : null}
 
-          <div className="flex flex-wrap items-center gap-3">
-            <Button
-              type="submit"
-              variant="primary"
-              disabled={
-                createImport.isPending ||
-                Boolean(duplicateConfirm) ||
-                (mode === "remote" && (!metadataOnly || !sourceUrl.trim())) ||
-                (mode === "register" && !sourcePath.trim().startsWith("/")) ||
-                (mode === "lasagna_stream" && !sourceUrl.trim()) ||
-                (needsCtBinding && (!streamCt || !confirmBinding))
-              }
-            >
-              {createImport.isPending && mode === "upload" ? (
-                <>
-                  <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                  Uploading…
-                </>
-              ) : createImport.isPending ? (
-                "Working…"
-              ) : mode === "upload" ? (
-                "Upload and import"
-              ) : (
-                "Register import"
-              )}
-            </Button>
-            <InlineNotice as="span" tone="status" className="sr-only">
-              {uploadProgress?.detail ?? ""}
-            </InlineNotice>
-            <InlineNotice as="span" tone="status" className={message ? "text-xs text-teal-200/80" : "sr-only"}>
-              {message ?? ""}
-            </InlineNotice>
-          </div>
-          {uploadError ? <ErrorNotice error={uploadError} onRetry={() => createImport.mutate()} /> : null}
-        </form>
-      ) : (
-        <Empty title="Read-only role">Only operators and admins can import assets.</Empty>
-      )}
-    </Panel>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Asset type (optional)">
+          <Select value={kind} onChange={(event) => setKind(event.target.value)}>
+            {KINDS.map((item) => (
+              <option key={item} value={item}>
+                {assetKindLabel(item)}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Tags (optional)" hint="comma separated">
+          <Input value={tags} onChange={(event) => setTags(event.target.value)} placeholder="calibration, ct" />
+        </Field>
+      </div>
+
+      {mode === "upload" ? (
+        <UploadStatusCard
+          progress={uploadProgress}
+          active={createImport.isPending}
+          error={uploadError}
+          duplicateConfirm={duplicateConfirm}
+          onCancel={clearUploadState}
+          onRetry={handleRetryUpload}
+          onConfirmDuplicate={() => {
+            setMessage(null);
+            setDuplicateConfirm(null);
+            createImport.mutate({ allowDuplicate: true });
+          }}
+          onCancelDuplicate={clearUploadState}
+        />
+      ) : null}
+
+      <div className="flex flex-wrap items-center gap-3">
+        <Button
+          type="submit"
+          variant="primary"
+          disabled={
+            createImport.isPending ||
+            Boolean(duplicateConfirm) ||
+            (mode === "remote" && (!metadataOnly || !sourceUrl.trim())) ||
+            (mode === "register" && !sourcePath.trim().startsWith("/")) ||
+            (mode === "lasagna_stream" && !sourceUrl.trim()) ||
+            (needsCtBinding && (!streamCt || !confirmBinding))
+          }
+        >
+          {createImport.isPending && mode === "upload" ? (
+            <>
+              <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+              Uploading…
+            </>
+          ) : createImport.isPending ? (
+            "Working…"
+          ) : mode === "upload" ? (
+            "Upload and import"
+          ) : (
+            "Register import"
+          )}
+        </Button>
+        <InlineNotice as="span" tone="status" className="sr-only">
+          {uploadProgress?.detail ?? ""}
+        </InlineNotice>
+        <InlineNotice as="span" tone="status" className={message ? "text-xs text-teal-200/80" : "sr-only"}>
+          {message ?? ""}
+        </InlineNotice>
+      </div>
+      {uploadError ? <ErrorNotice error={uploadError} onRetry={() => createImport.mutate()} /> : null}
+    </form>
+  ) : (
+    <Empty title="Read-only role">Only operators and admins can import assets.</Empty>
   );
+  const ingest = <Panel title="Import assets">{ingestBody}</Panel>;
+
+  const selectedRow = selected ? registered.find((item) => item.id === selected) : undefined;
+  const detailTarget = detail.data ?? selectedRow;
+  const handoffActions = detailTarget ? resourceHandoffActions(detailTarget, { nativeEngine: isNativeEngine() }) : [];
+  const detailDrawer = selected ? (
+    <div
+      ref={detailRef}
+      id="resource-detail"
+      role="region"
+      aria-label="Asset detail"
+      tabIndex={-1}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        const closedId = selected;
+        setSelected(null);
+        setSavedResourceId(null);
+        if (resourceParam) replaceRoute("/resources");
+        requestAnimationFrame(() => {
+          rowButtonRefs.current.get(closedId)?.focus?.();
+        });
+      }}
+      className="min-w-0 rounded-lg border border-border bg-black/20 p-4 outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60"
+    >
+      <div className="space-y-3 border-b border-border pb-4">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-[11px] font-medium tracking-wider text-muted-foreground uppercase">Asset detail</p>
+            <h3 className="mt-0.5 truncate text-sm font-semibold text-stone-100">
+              {detailTarget?.name ?? "Asset detail"}
+            </h3>
+          </div>
+          <Button
+            size="sm"
+            variant="subtle"
+            onClick={() => {
+              setSelected(null);
+              setSavedResourceId(null);
+              if (resourceParam) replaceRoute("/resources");
+            }}
+          >
+            Close
+          </Button>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {handoffActions.map((action) => (
+            <Button key={action.label} asChild size="sm" variant={action.primary ? "primary" : "subtle"}>
+              <Link to={action.to}>{action.label}</Link>
+            </Button>
+          ))}
+          {canOperate && detail.data?.latest_revision ? (
+            <Button
+              size="sm"
+              variant="subtle"
+              onClick={() => verify.mutate(detail.data!.latest_revision!.id)}
+              disabled={verify.isPending}
+            >
+              Verify revision
+            </Button>
+          ) : null}
+          {canOperate && detail.data && detail.data.kind !== "run_bundle" ? (
+            <Button
+              size="sm"
+              variant="danger"
+              disabled={archive.isPending}
+              onClick={async () => {
+                const ok = await confirm({
+                  title: "Archive resource?",
+                  description: `Archive "${detail.data?.name ?? "this resource"}"? The payload remains on disk, but the resource will no longer be available for new runs.`,
+                  confirmLabel: "Archive",
+                  tone: "danger",
+                });
+                if (ok) {
+                  archive.mutate(selected);
+                }
+              }}
+            >
+              Archive
+            </Button>
+          ) : null}
+        </div>
+      </div>
+      <div className="mt-4 space-y-3">
+        {detail.isPending ? <Loading /> : null}
+        {detail.error ? <ErrorNotice error={detail.error} onRetry={() => void detail.refetch()} /> : null}
+        {detailError ? <ErrorNotice error={detailError} /> : null}
+        {verify.error ? <ErrorNotice error={verify.error} /> : null}
+        {archive.error ? <ErrorNotice error={archive.error} /> : null}
+        {rename.error ? <ErrorNotice error={rename.error} /> : null}
+        {detail.data ? (
+          <ResourceBody
+            key={detail.data.id}
+            detail={detail.data}
+            role={role}
+            onRename={(payload) => rename.mutate(payload)}
+            renaming={rename.isPending}
+            saved={savedResourceId === detail.data.id}
+            onDirtyChange={() => {
+              if (savedResourceId === detail.data?.id) setSavedResourceId(null);
+            }}
+          />
+        ) : null}
+        {verifyResult ? (
+          <pre className="mt-3 max-h-64 overflow-auto rounded bg-black/30 p-3 font-mono text-[11px] text-teal-100/80">
+            {pretty(verifyResult)}
+          </pre>
+        ) : null}
+      </div>
+    </div>
+  ) : null;
+
   const resourceList = (
     <Tabs.Root
       className="min-w-0"
@@ -810,6 +910,7 @@ export function ResourcesScreen() {
         setSelected(null);
         setDetailError(null);
         setVerifyResult(null);
+        setSavedResourceId(null);
         if (resourceParam) replaceRoute("/resources");
       }}
     >
@@ -817,7 +918,7 @@ export function ResourcesScreen() {
         title={
           <span className="flex items-center gap-3">
             Registered assets
-            <span className="rounded-md bg-secondary px-2.5 py-1 text-sm font-medium">{registered.length}</span>
+            <span className="rounded-md bg-secondary px-2.5 py-1 text-sm font-medium">{matchedResources.length}</span>
           </span>
         }
         actions={
@@ -830,14 +931,19 @@ export function ResourcesScreen() {
         <Tabs.List aria-label="Asset kinds" className="mb-4 flex flex-wrap gap-1 border-b border-border pb-3">
           {ASSET_TABS.filter(
             ([value], index) =>
-              index < 5 || value === activeKind || registered.some((item) => componentKind(item) === value),
+              index < 6 || value === activeKind || registered.some((item) => componentKind(item) === value),
           ).map(([value, label]) => (
             <Tabs.Trigger
               key={value}
               value={value}
-              className="rounded-md px-3 py-1.5 text-sm text-stone-300 hover:bg-white/5 data-[state=active]:bg-stone-100 data-[state=active]:text-stone-950"
+              className="inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm text-stone-300 hover:bg-white/5 data-[state=active]:bg-stone-100 data-[state=active]:text-stone-950"
             >
-              {label}
+              <span>{label}</span>
+              <span
+                className={activeKind === value ? "text-xs font-semibold text-stone-600" : "text-xs text-stone-500"}
+              >
+                {tabCounts[value] ?? 0}
+              </span>
             </Tabs.Trigger>
           ))}
         </Tabs.List>
@@ -848,7 +954,7 @@ export function ResourcesScreen() {
                 <span className="relative block">
                   <Search className="absolute top-3 left-3 size-4 text-muted-foreground" aria-hidden="true" />
                   <Input
-                    className="pl-10"
+                    className={search ? "pr-9 pl-10" : "pl-10"}
                     aria-label="Search assets"
                     type="search"
                     value={search}
@@ -858,135 +964,201 @@ export function ResourcesScreen() {
                     }}
                     placeholder="Name, kind or tag"
                   />
+                  {search ? (
+                    <button
+                      type="button"
+                      aria-label="Clear search input"
+                      onClick={() => {
+                        setCursor(null);
+                        setSearch("");
+                      }}
+                      className="absolute top-2.5 right-2.5 rounded p-0.5 text-muted-foreground hover:text-stone-200"
+                    >
+                      <X className="size-4" aria-hidden="true" />
+                    </button>
+                  ) : null}
                 </span>
               </Field>
             </div>
           </div>
           {resources.isPending ? <Loading /> : null}
           {resources.error ? <ErrorNotice error={resources.error} onRetry={() => void resources.refetch()} /> : null}
-          {visible.length ? (
-            <Table
-              aria-label="Assets"
-              stickyHeader={!simple}
-              containerClassName={simple ? undefined : "max-h-[28rem] overflow-auto"}
-            >
-              <TableHeader className={simple ? undefined : "sticky top-0 z-10 bg-card"}>
-                <TableRow>
-                  <TableHead className="py-3 text-stone-300">Name</TableHead>
-                  <TableHead className="py-3 text-stone-300">{simple ? "Component" : "Kind"}</TableHead>
-                  <TableHead className="py-3 text-stone-300">Source</TableHead>
-                  <TableHead className="py-3 text-stone-300">Status</TableHead>
-                  <TableHead className="py-3 text-stone-300">Revision</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {visible.map((resource) => {
-                  const Icon = COMPONENT_ICONS[componentKind(resource) as keyof typeof COMPONENT_ICONS] ?? Box;
-                  return (
-                    <TableRow
-                      key={resource.id}
-                      onClick={() => {
-                        setSelected(resource.id);
-                        setVerifyResult(null);
-                        setDetailError(null);
-                        if (resourceParam && resourceParam !== resource.id) {
-                          replaceRoute(`/resources?resource=${encodeURIComponent(resource.id)}`);
-                        }
-                      }}
-                      className={`cursor-pointer ${selected === resource.id ? "bg-secondary" : ""}`}
-                    >
-                      <TableCell className="py-3 pr-4 whitespace-normal">
-                        <div className="flex items-center gap-5">
-                          <Icon className="size-6 shrink-0 text-stone-300" strokeWidth={1.5} aria-hidden="true" />
-                          <div>
-                            <button
-                              type="button"
-                              aria-expanded={selected === resource.id}
-                              aria-controls={selected === resource.id ? "resource-detail" : undefined}
-                              className="rounded text-left text-stone-200 underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-amber-300"
-                            >
-                              {resource.name}
-                            </button>
-                            <div className="mt-1 font-mono text-[11px] text-muted-foreground">
-                              {resource.id.slice(0, 8)}
-                            </div>
-                          </div>
-                        </div>
-                      </TableCell>
-                      <TableCell className="py-3 pr-4 text-sm text-stone-300">
-                        {simple ? (KIND_LABELS[componentKind(resource)] ?? "Other") : resource.kind}
-                      </TableCell>
-                      <TableCell className="max-w-xs py-3 pr-4 whitespace-normal text-sm text-stone-300">
-                        <span>
-                          {
-                            { local: "Local", remote: "Remote", mixed: "Local + remote", unknown: "Unknown" }[
-                              resource.source?.kind ?? "unknown"
-                            ]
-                          }
-                        </span>
-                        {resource.source?.uri ? (
-                          <code
-                            className="mt-1 block break-all text-xs text-muted-foreground"
-                            title={resource.source.uri}
-                          >
-                            {resource.source.uri}
-                          </code>
-                        ) : null}
-                      </TableCell>
-                      <TableCell className="py-3 pr-4">
-                        <Badge tone={stateTone(resource.status)} title={resource.status}>
-                          {simple && resource.status === "AVAILABLE" ? (
-                            <>
-                              <span className="size-1.5 rounded-full bg-teal-200" />
-                              Available
-                            </>
-                          ) : (
-                            resource.status
-                          )}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="py-3 text-sm text-stone-300">
-                        {resource.latest_revision_no ?? "—"}
-                      </TableCell>
+          <SplitLayout ratio="preview-left" singleColumn={!selected || !simple} className="items-start">
+            <div className="min-w-0 space-y-3">
+              {visible.length ? (
+                <Table
+                  aria-label="Assets"
+                  stickyHeader={!simple}
+                  containerClassName={simple ? undefined : "max-h-[28rem] overflow-auto"}
+                >
+                  <TableHeader className={simple ? undefined : "sticky top-0 z-10 bg-card"}>
+                    <TableRow>
+                      <TableHead className="py-3 text-stone-300">Name</TableHead>
+                      <TableHead className="py-3 text-stone-300">{simple ? "Component" : "Kind"}</TableHead>
+                      <TableHead className="py-3 text-stone-300">Source</TableHead>
+                      <TableHead className="py-3 text-stone-300">Status</TableHead>
+                      <TableHead className="py-3 text-stone-300">Revision</TableHead>
                     </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          ) : registered.length || query ? (
-            <Empty title="No matching assets">Try another asset type or search term.</Empty>
-          ) : !resources.isPending && !resources.error ? (
-            <Empty
-              title="No assets yet"
-              action={
-                canOperate ? (
-                  <Button variant="primary" size="sm" onClick={focusImportForm}>
-                    <Upload className="size-4" aria-hidden="true" />
-                    Import first asset
-                  </Button>
-                ) : undefined
-              }
-            >
-              Upload a file or link a remote scan volume below to start.
-            </Empty>
-          ) : null}
-          {cursor && <Button onClick={() => setCursor(null)}>First page</Button>}
-          {resources.data?.next_cursor && (
-            <Button onClick={() => setCursor(resources.data!.next_cursor)}>Next page</Button>
-          )}
+                  </TableHeader>
+                  <TableBody>
+                    {visible.map((resource) => {
+                      const Icon = COMPONENT_ICONS[componentKind(resource) as keyof typeof COMPONENT_ICONS] ?? Box;
+                      return (
+                        <TableRow
+                          key={resource.id}
+                          onClick={() => {
+                            setSelected(resource.id);
+                            setVerifyResult(null);
+                            setDetailError(null);
+                            setSavedResourceId(null);
+                            replaceRoute(`/resources?resource=${encodeURIComponent(resource.id)}`);
+                            const isNarrow =
+                              typeof window !== "undefined" &&
+                              typeof window.matchMedia === "function" &&
+                              window.matchMedia("(max-width: 1023px)").matches;
+                            if (isNarrow || !simple) {
+                              requestAnimationFrame(() => {
+                                detailRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+                                detailRef.current?.focus?.({ preventScroll: true });
+                              });
+                            }
+                          }}
+                          className={`cursor-pointer ${selected === resource.id ? "bg-secondary" : ""}`}
+                        >
+                          <TableCell className="py-3 pr-4 whitespace-normal">
+                            <div className="flex items-center gap-5">
+                              <Icon className="size-6 shrink-0 text-stone-300" strokeWidth={1.5} aria-hidden="true" />
+                              <div>
+                                <button
+                                  ref={(el) => {
+                                    if (el) rowButtonRefs.current.set(resource.id, el);
+                                    else rowButtonRefs.current.delete(resource.id);
+                                  }}
+                                  type="button"
+                                  aria-expanded={selected === resource.id}
+                                  aria-controls={selected === resource.id ? "resource-detail" : undefined}
+                                  className="rounded text-left text-stone-200 underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-amber-300"
+                                >
+                                  {resource.name}
+                                </button>
+                                <div className="mt-1 font-mono text-[11px] text-muted-foreground">
+                                  {resource.id.slice(0, 8)}
+                                </div>
+                              </div>
+                            </div>
+                          </TableCell>
+                          <TableCell className="py-3 pr-4 text-sm text-stone-300">
+                            {simple ? (KIND_LABELS[componentKind(resource)] ?? "Other") : resource.kind}
+                          </TableCell>
+                          <TableCell className="max-w-xs py-3 pr-4 whitespace-normal text-sm text-stone-300">
+                            <span>
+                              {
+                                { local: "Local", remote: "Remote", mixed: "Local + remote", unknown: "Unknown" }[
+                                  resource.source?.kind ?? "unknown"
+                                ]
+                              }
+                            </span>
+                            {resource.source?.uri ? (
+                              <code
+                                className="mt-1 block break-all text-xs text-muted-foreground"
+                                title={resource.source.uri}
+                              >
+                                {resource.source.uri}
+                              </code>
+                            ) : null}
+                          </TableCell>
+                          <TableCell className="py-3 pr-4">
+                            <Badge tone={stateTone(resource.status)} title={resource.status}>
+                              {simple && resource.status === "AVAILABLE" ? (
+                                <>
+                                  <span className="size-1.5 rounded-full bg-teal-200" />
+                                  Available
+                                </>
+                              ) : (
+                                resource.status
+                              )}
+                            </Badge>
+                          </TableCell>
+                          <TableCell className="py-3 text-sm text-stone-300">
+                            {resource.latest_revision_no ?? "—"}
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              ) : registered.length || query ? (
+                <Empty
+                  title="No matching assets"
+                  action={
+                    activeKind !== ALL_ASSETS_TAB && matchedResources.length > 0 ? (
+                      <>
+                        <Button size="sm" variant="primary" onClick={() => setKindFilter(ALL_ASSETS_TAB)}>
+                          Show all matches
+                        </Button>
+                        {query ? (
+                          <Button
+                            size="sm"
+                            variant="subtle"
+                            onClick={() => {
+                              setCursor(null);
+                              setSearch("");
+                            }}
+                          >
+                            Clear search
+                          </Button>
+                        ) : null}
+                      </>
+                    ) : query ? (
+                      <Button
+                        size="sm"
+                        variant="subtle"
+                        onClick={() => {
+                          setCursor(null);
+                          setSearch("");
+                        }}
+                      >
+                        Clear search
+                      </Button>
+                    ) : undefined
+                  }
+                >
+                  {activeKind !== ALL_ASSETS_TAB && matchedResources.length > 0
+                    ? `${matchedResources.length} matching ${matchedResources.length === 1 ? "asset is" : "assets are"} available in other tabs.`
+                    : "Try another asset type or search term."}
+                </Empty>
+              ) : !resources.isPending && !resources.error ? (
+                <Empty
+                  title="No assets yet"
+                  action={
+                    canOperate ? (
+                      <Button variant="primary" size="sm" onClick={focusImportForm}>
+                        <Upload className="size-4" aria-hidden="true" />
+                        Import first asset
+                      </Button>
+                    ) : undefined
+                  }
+                >
+                  Upload a file or link a remote scan volume below to start.
+                </Empty>
+              ) : null}
+              {cursor || resources.data?.next_cursor ? (
+                <div className="flex flex-wrap gap-2">
+                  {cursor && <Button onClick={() => setCursor(null)}>First page</Button>}
+                  {resources.data?.next_cursor && (
+                    <Button onClick={() => setCursor(resources.data!.next_cursor)}>Next page</Button>
+                  )}
+                </div>
+              ) : null}
+            </div>
+            {detailDrawer}
+          </SplitLayout>
         </Tabs.Content>
       </Panel>
     </Tabs.Root>
   );
-  const importHistory = (
-    <Panel
-      title={`Import jobs · ${imports.data?.imports.length ?? 0}`}
-      actions={
-        <Button size="sm" variant="ghost" onClick={() => void imports.refetch()}>
-          Refresh
-        </Button>
-      }
-    >
+  const importHistoryBody = (
+    <>
       {imports.isPending ? <Loading /> : null}
       {imports.error ? <ErrorNotice error={imports.error} /> : null}
       {imports.data?.imports.length ? (
@@ -1044,6 +1216,18 @@ export function ResourcesScreen() {
       ) : !imports.isPending ? (
         <Empty title="No imports yet" />
       ) : null}
+    </>
+  );
+  const importHistory = (
+    <Panel
+      title={`Import jobs · ${imports.data?.imports.length ?? 0}`}
+      actions={
+        <Button size="sm" variant="ghost" onClick={() => void imports.refetch()}>
+          Refresh
+        </Button>
+      }
+    >
+      {importHistoryBody}
     </Panel>
   );
   const importOpen = importOpenOverride ?? Boolean(resources.data && registered.length === 0);
@@ -1091,79 +1275,6 @@ export function ResourcesScreen() {
         </div>
       )}
 
-      {selected ? (
-        <div id="resource-detail" role="region" aria-label="Asset detail">
-          <Panel
-            title="Asset detail"
-            actions={
-              <div className="flex gap-2">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    setSelected(null);
-                    if (resourceParam) replaceRoute("/resources");
-                  }}
-                >
-                  Close
-                </Button>
-                {canOperate && detail.data?.latest_revision ? (
-                  <Button
-                    size="sm"
-                    variant="subtle"
-                    onClick={() => verify.mutate(detail.data!.latest_revision!.id)}
-                    disabled={verify.isPending}
-                  >
-                    Verify revision
-                  </Button>
-                ) : null}
-                {canOperate && detail.data && detail.data.kind !== "run_bundle" ? (
-                  <Button
-                    size="sm"
-                    variant="danger"
-                    disabled={archive.isPending}
-                    onClick={async () => {
-                      const ok = await confirm({
-                        title: "Archive resource?",
-                        description: `Archive "${detail.data?.name ?? "this resource"}"? The payload remains on disk, but the resource will no longer be available for new runs.`,
-                        confirmLabel: "Archive",
-                        tone: "danger",
-                      });
-                      if (ok) {
-                        archive.mutate(selected);
-                      }
-                    }}
-                  >
-                    Archive
-                  </Button>
-                ) : null}
-              </div>
-            }
-          >
-            {detail.isPending ? <Loading /> : null}
-            {detail.error ? <ErrorNotice error={detail.error} onRetry={() => void detail.refetch()} /> : null}
-            {detailError ? <ErrorNotice error={detailError} /> : null}
-            {verify.error ? <ErrorNotice error={verify.error} /> : null}
-            {archive.error ? <ErrorNotice error={archive.error} /> : null}
-            {rename.error ? <ErrorNotice error={rename.error} /> : null}
-            {detail.data ? (
-              <ResourceBody
-                key={detail.data.id}
-                detail={detail.data}
-                role={role}
-                onRename={(payload) => rename.mutate(payload)}
-                renaming={rename.isPending}
-              />
-            ) : null}
-            {verifyResult ? (
-              <pre className="mt-3 max-h-64 overflow-auto rounded bg-black/30 p-3 font-mono text-[11px] text-teal-100/80">
-                {pretty(verifyResult)}
-              </pre>
-            ) : null}
-          </Panel>
-        </div>
-      ) : null}
-
       {simple ? (
         <>
           <div ref={importSectionRef}>
@@ -1179,9 +1290,9 @@ export function ResourcesScreen() {
                 </span>
               }
               triggerClassName="px-6 py-5"
-              contentClassName="border-t-0 p-4 pt-0"
+              contentClassName="p-6"
             >
-              {ingest}
+              {ingestBody}
             </Disclosure>
           </div>
           <Disclosure
@@ -1193,9 +1304,17 @@ export function ResourcesScreen() {
               </span>
             }
             triggerClassName="px-6 py-5"
-            contentClassName="border-t-0 p-4 pt-0"
+            contentClassName="space-y-3 p-6"
           >
-            {importHistory}
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-medium text-muted-foreground">
+                Import jobs · {imports.data?.imports.length ?? 0}
+              </h3>
+              <Button size="sm" variant="ghost" onClick={() => void imports.refetch()}>
+                Refresh
+              </Button>
+            </div>
+            {importHistoryBody}
           </Disclosure>
         </>
       ) : (
@@ -1210,19 +1329,28 @@ function ResourceBody({
   role,
   onRename,
   renaming,
+  saved,
+  onDirtyChange,
 }: {
   detail: ResourceDetail;
   role: string;
   onRename: (payload: { id: string; name: string; tags: string[] }) => void;
   renaming: boolean;
+  saved: boolean;
+  onDirtyChange: () => void;
 }) {
   const revision = detail.latest_revision;
   const [editName, setEditName] = useState(detail.name);
   const [editTags, setEditTags] = useState(detail.tags.join(", "));
+  const detailTagsKey = detail.tags.join(", ");
+  useEffect(() => {
+    setEditName(detail.name);
+    setEditTags(detailTagsKey);
+  }, [detail.id, detail.name, detailTagsKey]);
+  const dirty = isMetadataDirty(detail, editName, editTags);
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
-        <h3 className="mr-2 text-base font-semibold text-stone-100">{detail.name}</h3>
         <Badge tone={stateTone(detail.status)}>{detail.status}</Badge>
         <Badge tone="info">{detail.kind}</Badge>
         {detail.verification_scope ? <Badge tone="neutral">{detail.verification_scope}</Badge> : null}
@@ -1306,28 +1434,51 @@ function ResourceBody({
 
           {role === "admin" || role === "operator" ? (
             <form
-              className="grid gap-2 sm:grid-cols-[2fr_2fr_auto] sm:items-end"
+              className="space-y-3"
               onSubmit={(event) => {
                 event.preventDefault();
+                if (!dirty || !editName.trim()) return;
                 onRename({
                   id: detail.id,
                   name: editName.trim(),
-                  tags: editTags
-                    .split(",")
-                    .map((tag) => tag.trim())
-                    .filter(Boolean),
+                  tags: normalizeTagsInput(editTags),
                 });
               }}
             >
               <Field label="Display name">
-                <Input value={editName} onChange={(event) => setEditName(event.target.value)} />
+                <Input
+                  value={editName}
+                  onChange={(event) => {
+                    setEditName(event.target.value);
+                    onDirtyChange();
+                  }}
+                />
               </Field>
               <Field label="Tags">
-                <Input value={editTags} onChange={(event) => setEditTags(event.target.value)} />
+                <Input
+                  value={editTags}
+                  onChange={(event) => {
+                    setEditTags(event.target.value);
+                    onDirtyChange();
+                  }}
+                  placeholder="Comma-separated tags"
+                />
               </Field>
-              <Button type="submit" variant="subtle" disabled={renaming || !editName.trim()}>
-                Save metadata
-              </Button>
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                <Button type="submit" variant="subtle" disabled={renaming || !editName.trim() || !dirty}>
+                  Save metadata
+                </Button>
+                {saved ? (
+                  <InlineNotice
+                    as="span"
+                    tone="status"
+                    className="inline-flex items-center gap-1.5 text-xs text-teal-400"
+                  >
+                    <Check className="size-3.5" aria-hidden="true" />
+                    Metadata saved
+                  </InlineNotice>
+                ) : null}
+              </div>
             </form>
           ) : null}
 

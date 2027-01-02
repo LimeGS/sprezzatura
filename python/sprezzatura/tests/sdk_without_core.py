@@ -194,6 +194,39 @@ class Standalone(unittest.TestCase):
             ):
                 list(problem.edge_rows((1, 1, 2), g_bad, (1.0, 1.0), sp_bad))
 
+    def test_grid_budget_before_observations(self):
+        root = self.root / "budget"
+        root.mkdir()
+        observations = {}
+        for name in ("target", "weights", "observed"):
+            path = root / f"{name}.npy"
+            path.write_bytes(b"not-an-npy")
+            observations[name] = {"path": path.name, "sha256": pin(path)}
+        recipe = root / "recipe.json"
+        recipe.write_text(
+            json.dumps(
+                {
+                    "schema": "sprezzatura-native-v1",
+                    "frame": "synthetic/budget",
+                    "sheet_step": 1.0,
+                    "calibration": "analytic",
+                    "grid": {
+                        "shape_zyx": [32, 32, 64],
+                        "origin_xyz": [0, 0, 0],
+                        "spacing_xyz": [1, 1, 1],
+                    },
+                    "observations": observations,
+                    "solver": {"mode": "session", "spill_rows": False},
+                }
+            )
+        )
+        workspace = root / "run"
+        with self.assertRaisesRegex(
+            EngineError, "prepared session grid exceeds selected storage profile"
+        ):
+            PreparedRun(recipe, workspace).execute("build", 1)
+        self.assertFalse(workspace.exists())
+
     def test_archive(self):
         src = self.root / "run"
         src.mkdir()
@@ -513,6 +546,37 @@ class Standalone(unittest.TestCase):
         self.assertEqual(report["observed_nodes"], 71)
         self.assertEqual(report["fixed_storage_max_error"], 0.0)
         self.assertLess(report["relative_residual"], 1e-10)
+
+        # Also exercise resident and spilled sprezzatura-native-v1 sessions explicitly.
+        for spill in (False, True):
+            mode_config = {
+                "schema": "sprezzatura-native-v1",
+                "frame": "synthetic/world",
+                "sheet_step": 1.0,
+                "calibration": "analytic",
+                "grid": config["grid"],
+                "observations": config["observations"],
+                "fixed": config["fixed"],
+                "constraints": config["constraints"],
+                "solver": {"mode": "session", "rtol": 1e-12, "spill_rows": spill},
+            }
+            mode_recipe = root / f"recipe-spill-{int(spill)}.json"
+            mode_recipe.write_text(json.dumps(mode_config))
+            mode_ws = root / f"run-spill-{int(spill)}"
+            mode_session = PreparedRun(mode_recipe, mode_ws)
+            self.assertEqual(mode_session.execute("build", 1)["status"], "PAUSED")
+            mode_resumed = mode_session.execute("resume", 128)
+            self.assertEqual(mode_resumed["status"], "COMPLETE")
+            self.assertTrue(mode_resumed["result"]["converged"])
+            self.assertEqual(mode_resumed["result"]["max_anchor_error"], 0)
+            verified = mode_session.execute("verify", chunk=3)
+            self.assertEqual(verified["status"], "COMPLETE")
+            self.assertTrue(verified["streamed"]["global_converged"])
+            self.assertEqual(verified["streamed"]["observed_nodes"], 71)
+            self.assertEqual(verified["streamed"]["max_anchor_error"], 0)
+            mode_field = np.load(mode_ws / "field/data/field.npy", allow_pickle=False)
+            np.testing.assert_allclose(mode_field[mask], x[mask], rtol=0, atol=1e-10)
+            np.testing.assert_array_equal(mode_field[fixed_mask], pins[fixed_mask])
 
     def test_prepared_verification_holds_shared_workspace_lease(self):
         root = self.root / "lease"

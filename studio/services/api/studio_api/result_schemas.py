@@ -921,6 +921,29 @@ RESULTS = {
     "register_mesh_stream": SOURCE,
     "declare_mesh_geometry": SOURCE,
     "flatten_mesh": ENGINE_RUN,
+    "list_mesh_runs": page(
+        "runs",
+        record(
+            id=STRING,
+            project_id=STRING,
+            name=STRING,
+            source={"enum": ["native", "legacy"]},
+            status=STRING,
+            operation=STRING,
+            command=STRING,
+            created_at=STRING,
+        ),
+    ),
+    "get_mesh_run": record(
+        id=STRING,
+        project_id=STRING,
+        name=STRING,
+        source={"enum": ["native", "legacy"]},
+        status=STRING,
+        operation=STRING,
+        command=STRING,
+        created_at=STRING,
+    ),
     "list_mesh_models": page("models", MODEL),
     "get_mesh_model": MODEL,
     "recipes": record(recipes=array(RECIPE)),
@@ -969,8 +992,8 @@ RESULTS = {
         "runs",
         {
             "oneOf": [
-                record(**ENGINE_SUMMARY),
-                record(run_id=STRING, status={"const": "INVALID_RECEIPT"}),
+                record(**ENGINE_SUMMARY, submitted_at=STRING),
+                record(run_id=STRING, status={"const": "INVALID_RECEIPT"}, submitted_at=STRING),
             ]
         },
     ),

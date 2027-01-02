@@ -183,27 +183,27 @@ A timing distribution describes the measured workload and host. None of these co
 
 ## C-NUM-008 File-backed stencil conversion
 
-**Scope** The scientific adapter converts a Core constraint archive to WFROWS1 rows for resident or paged solves.
+**Scope** The native workflow validates a constraint NPZ archive, converts it to `WFROWS1` rows for resident or paged solves, and streams original coalesced observations during verification.
 
-**Inputs** Use the six numeric NPY members and the [archive limits](../explanation/prepared-spill.md). Choose row spill explicitly. Sparse group identifiers can exceed the node count.
+**Inputs** Use the six numeric NPY members (plus optional `indptr_v1` for CSR) and the [archive limits](../explanation/prepared-spill.md). Choose row spill explicitly in `sprezzatura-native-v1`. Sparse group identifiers can exceed the node count.
 
-**Preconditions** Keep the source stable through validation and encoding. Supply writable scratch storage for decompression, mappings, indexes and native files.
+**Preconditions** Keep the source stable through validation and encoding. Supply writable scratch storage for unpacked NPZ members, `WFROWS1` staging and native paged files.
 
-**Postconditions** Positive plain rows precede group contrasts. Group order follows the first positive source member. The verifier uses original coalesced rows.
+**Postconditions** Positive plain rows precede group contrasts. Group order follows the first positive source member. Streamed verification uses original coalesced rows.
 
-**Invariants** Each selected group of k positive members costs k(k − 1)/2 potential rows. Normalized size and decompressed size have separate limits.
+**Invariants** Each selected group of k positive members costs k(k − 1)/2 potential rows. Output row width caps apply after column cancellation.
 
 **Failures** Unsupported types, duplicate names, malformed lengths and excess budgets reject conversion. Resolve input or capacity errors before retrying.
 
-**Effects** Anonymous files and mappings hold scratch data in spill mode. The operating system can retain mapped pages in memory.
+**Effects** Unlinked scratch files hold unpacked NPZ members and paged verification buffers in spill mode.
 
-**Implementation** `python/sprezzatura/src/sprezzatura/prepared.py`, `engine/src/solvers/prepared.cpp`
+**Implementation** `engine/src/workflow/arrays.cpp`, `engine/src/workflow/solve.cpp`, `engine/src/workflow/sweep_archive.hpp`, `engine/src/workflow/stream_verify.cpp`, `engine/src/solvers/prepared.cpp`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| NUM-024 | `docs/explanation/prepared-spill.md` | IF a group exceeds the row budget, THEN the converter MUST reject it before enumerating pairs. | With 2,049 positive members and 2,097,152 available rows, expect a 2,098,176-row budget error without calling pair enumeration. | TEST | `python/sprezzatura/tests/sdk_without_core.py` |
-| NUM-025 | `docs/explanation/prepared-spill.md` | The converter MUST apply the output width limit after coefficient cancellation. | In the repeated-slot fixture, accept the five-term contrast at limit five. Reject the same row at limit four. | TEST | `python/sprezzatura/tests/sdk_without_core.py` |
-| NUM-026 | `docs/explanation/prepared-spill.md` | The spill verifier MUST evaluate the original coalesced observations independently of the expanded contrasts. | Compare windowed normals against dense NumPy assembly of the full original equations. Exercise spilled constraint construction without full restriction. | TEST | `python/sprezzatura/tests/sdk_without_core.py` |
+| NUM-024 | `docs/explanation/prepared-spill.md` | IF a group exceeds the row budget, THEN the converter MUST reject it before enumerating pairs. | Present a 514-member positive group to resident `prepare_rows` (131,841 contrast rows). Expect a group row budget rejection and no published file. | TEST | `engine/tests/solve.cpp` |
+| NUM-025 | `docs/explanation/prepared-spill.md` | The converter MUST apply the output width limit after coefficient cancellation. | In spilled `prepare_rows` with two 36,000-slot grouped rows, accept 60,000 surviving terms after cancellation and reject 66,000 surviving terms with `prepared stencil too wide`. | TEST | `engine/tests/solve.cpp` |
+| NUM-026 | `docs/explanation/prepared-spill.md` | The spill verifier MUST evaluate the original coalesced observations independently of the expanded contrasts. | Verify a `stencils.npz` with coalesced slots, a zero-weight row and a sparse group label in resident and spilled `verify_streamed` without `problem.rows`, matching resident `verify_field`. | TEST | `engine/tests/stream_verify.cpp` |
 
 ## C-NUM-009 Rational CPU oracle
 

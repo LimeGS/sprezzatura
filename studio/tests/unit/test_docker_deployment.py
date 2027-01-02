@@ -61,3 +61,21 @@ def test_local_docker_ports_and_volumes():
     assert host + "}" == inside, "data must be bind-mounted at the same path for native queue consumers"
     assert "studio_db:/var/lib/postgresql/data" in config["services"]["db"]["volumes"]
     assert ".studio-runtime.sh" in (ROOT / ".dockerignore").read_text().splitlines()
+
+
+def test_trusted_proxy_wiring_in_compose_nginx_and_env_template():
+    config = yaml.safe_load((ROOT / "docker-compose.yml").read_text())
+    studio_env = config["x-studio"]["environment"]
+    assert studio_env["STUDIO_TRUSTED_PROXY_IPS"] == "${STUDIO_TRUSTED_PROXY_IPS:-127.0.0.1,::1}"
+    assert config["services"]["api"]["environment"]["STUDIO_TRUSTED_PROXY_IPS"] == (
+        "${STUDIO_TRUSTED_PROXY_IPS:-127.0.0.1,::1}"
+    )
+
+    nginx_conf = (ROOT / "deploy/nginx.conf").read_text()
+    assert "map $http_x_forwarded_proto $studio_forwarded_proto" in nginx_conf
+    assert '"" $scheme;' in nginx_conf
+    assert "proxy_set_header X-Forwarded-Proto $scheme;" not in nginx_conf
+    assert nginx_conf.count("proxy_set_header X-Forwarded-Proto $studio_forwarded_proto;") == 3
+
+    env_example = (ROOT / ".env.example").read_text()
+    assert "# STUDIO_TRUSTED_PROXY_IPS=" in env_example

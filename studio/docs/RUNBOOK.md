@@ -67,8 +67,9 @@ Key groups:
   `STUDIO_ENGINE_SURFACE_CUDA_SHA256`, `STUDIO_ENGINE_CUDSS_SHA256`,
   `STUDIO_ENGINE_PROVIDER_SHA256`).
 - **Authentication and transport:** `STUDIO_AUTH_MODE`, `STUDIO_OIDC_*`,
-  `STUDIO_REQUIRE_HTTPS`, `STUDIO_WORKER_TOKEN`, `STUDIO_PREVIEW_TOKEN`,
-  `STUDIO_MCP_ALLOWED_HOSTS`, and `STUDIO_MCP_ALLOWED_ORIGINS` ([MCP access](MCP.md)).
+  `STUDIO_REQUIRE_HTTPS`, `STUDIO_TRUSTED_PROXY_IPS`, `STUDIO_WORKER_TOKEN`,
+  `STUDIO_PREVIEW_TOKEN`, `STUDIO_MCP_ALLOWED_HOSTS`, and
+  `STUDIO_MCP_ALLOWED_ORIGINS` ([MCP access](MCP.md)).
 - **Preview (science) service:** `STUDIO_PREVIEW_URL`, `STUDIO_PREVIEW_HOST`,
   `STUDIO_PREVIEW_PORT`, `STUDIO_PREVIEW_ROOTS` (extra read-only mounts), and
   `STUDIO_CLI_IMAGE`.
@@ -251,7 +252,20 @@ rejects a shared value at startup.
 
 Use a trusted HTTPS gateway for OIDC. Route `/v1/` and `/mcp` to the API on
 loopback and `/` to the web service. Preserve the original Host with port,
-forward the trusted HTTPS scheme and stream SSE without buffering. Enforce the
+forward a single `X-Forwarded-Proto: https` header, and stream SSE without
+buffering. Set `STUDIO_TRUSTED_PROXY_IPS` (default `127.0.0.1,::1`) to the
+comma-separated IP addresses or CIDRs of proxies allowed to assert
+`X-Forwarded-Proto: https` (including the Docker bridge subnet when routing
+through the bundled nginx `web` container). `studio/deploy/nginx.conf` preserves
+an incoming `X-Forwarded-Proto` header (falling back to `$scheme`) only because
+Compose binds the `web` port to `127.0.0.1`, preventing untrusted clients from
+spoofing it directly. When `STUDIO_REQUIRE_HTTPS=1`, requests without direct
+HTTPS or a single `X-Forwarded-Proto: https` header from a trusted proxy fail
+with HTTP `426 HTTPS_REQUIRED`; plain HTTP `/healthz` and `/readyz` probes are
+exempted only from loopback peers (`127.0.0.1`, `::1`). Responses always include
+`X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`, and
+effective HTTPS responses also set
+`Strict-Transport-Security: max-age=31536000; includeSubDomains`. Enforce the
 MCP host and origin allowlists. For same-origin browser sessions, authenticate
 at the gateway, strip `X-Studio-User` and overwrite `Authorization` with a
 bearer access token for the Studio audience. Protect cookies with Secure,
@@ -409,6 +423,7 @@ pins protect resources. Review the preview before applying.
 | Symptom | Check |
 | --- | --- |
 | API 503 at `/readyz` | database reachability, `STUDIO_DATA_ROOT` existence, `STUDIO_ENGINE_SHA256`, and native worker status |
+| `426 HTTPS_REQUIRED` | `STUDIO_TRUSTED_PROXY_IPS` includes the proxy/Docker bridge CIDR, proxy sends a single `X-Forwarded-Proto: https` header, and non-loopback `/healthz` or `/readyz` probes use HTTPS |
 | plan not `READY` | preflight errors, runtime profile capabilities, input revisions |
 | run queued forever | worker online in Admin, claim token, allowed executables |
 | `RECONCILIATION_REQUIRED` | worker log, heartbeat age, workspace contents |

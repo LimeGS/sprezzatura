@@ -4,6 +4,7 @@
 #include "wf/observations.hpp"
 #include "wf/prediction.hpp"
 #include "prepare_detail.hpp"
+#include "surface_pool.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -1985,7 +1986,7 @@ prep::ProbPeaksField compute_prob_peaks_field(Shape shape, const Geometry& geo, 
 
     std::vector<unsigned char> valid(p_nodes, 0);
     Doubles u0(p_nodes, 0.0);
-    Doubles raw_scales;
+    Doubles raw_scale_grid(p_nodes, 0.0);
 
     const double min_sp = std::min({geo.spacing[0], geo.spacing[1], geo.spacing[2]});
     const double ds = opt.sample_step_um > 0.0 ? opt.sample_step_um : 0.5 * min_sp;
@@ -2026,17 +2027,7 @@ prep::ProbPeaksField compute_prob_peaks_field(Shape shape, const Geometry& geo, 
         Shape hi{};
     };
 
-    Doubles prof(sample_count, 0.0);
-    std::vector<unsigned char> in_bounds(sample_count, 0);
-    std::vector<unsigned char> ray_obs(sample_count, 0);
-    Doubles ray_coh(sample_count, 0.0);
-    Doubles ray_wrate(sample_count, 0.0);
-    std::vector<std::pair<std::size_t, double>> kept;
-    std::vector<std::size_t> final_pks;
-    Doubles pk_pos;
-    kept.reserve(32);
-    final_pks.reserve(32);
-    pk_pos.reserve(32);
+    constexpr std::size_t kProbeMinGrain = 8;
 
     for (std::size_t bz = 0; bz < pz_n; bz += pb[0]) {
         const std::size_t bz_hi = std::min(pz_n, bz + pb[0]);
@@ -2066,16 +2057,39 @@ prep::ProbPeaksField compute_prob_peaks_field(Shape shape, const Geometry& geo, 
                 const TileView tv{tv_raw.target, tv_raw.mask, tv_raw.prob, tv_raw.lo, tv_raw.hi};
                 const std::size_t sy = tv.hi[1] - tv.lo[1];
                 const std::size_t sx = tv.hi[2] - tv.lo[2];
+                const std::size_t bz_n = bz_hi - bz;
+                const std::size_t by_n = by_hi - by;
+                const std::size_t bx_n = bx_hi - bx;
+                const std::size_t byx_n = by_n * bx_n;
+                const std::size_t block_probes = bz_n * byx_n;
 
-                for (std::size_t pz = bz; pz < bz_hi; ++pz) {
-                    const std::size_t fz = field.coords[0][pz];
-                    const std::size_t z0 = fz > 0 ? fz - 1 : 0;
-                    const std::size_t z1 = std::min(shape[0] - 1, fz + 1);
-                    for (std::size_t py = by; py < by_hi; ++py) {
-                        const std::size_t fy = field.coords[1][py];
-                        const std::size_t y0 = fy > 0 ? fy - 1 : 0;
-                        const std::size_t y1 = std::min(shape[1] - 1, fy + 1);
-                        for (std::size_t px = bx; px < bx_hi; ++px) {
+                detail::parallel_chunks(
+                    block_probes, kProbeMinGrain,
+                    [&](std::size_t, std::size_t, std::size_t begin, std::size_t end) {
+                        Doubles prof(sample_count, 0.0);
+                        std::vector<unsigned char> in_bounds(sample_count, 0);
+                        std::vector<unsigned char> ray_obs(sample_count, 0);
+                        Doubles ray_coh(sample_count, 0.0);
+                        Doubles ray_wrate(sample_count, 0.0);
+                        std::vector<std::pair<std::size_t, double>> kept;
+                        std::vector<std::size_t> final_pks;
+                        Doubles pk_pos;
+                        kept.reserve(32);
+                        final_pks.reserve(32);
+                        pk_pos.reserve(32);
+
+                        for (std::size_t bi = begin; bi < end; ++bi) {
+                            const std::size_t rem = bi % byx_n;
+                            const std::size_t pz = bz + bi / byx_n;
+                            const std::size_t py = by + rem / bx_n;
+                            const std::size_t px = bx + rem % bx_n;
+
+                            const std::size_t fz = field.coords[0][pz];
+                            const std::size_t z0 = fz > 0 ? fz - 1 : 0;
+                            const std::size_t z1 = std::min(shape[0] - 1, fz + 1);
+                            const std::size_t fy = field.coords[1][py];
+                            const std::size_t y0 = fy > 0 ? fy - 1 : 0;
+                            const std::size_t y1 = std::min(shape[1] - 1, fy + 1);
                             const std::size_t fx = field.coords[2][px];
                             const std::size_t x0 = fx > 0 ? fx - 1 : 0;
                             const std::size_t x1 = std::min(shape[2] - 1, fx + 1);
@@ -2234,12 +2248,17 @@ prep::ProbPeaksField compute_prob_peaks_field(Shape shape, const Geometry& geo, 
                             const std::size_t pidx = (pz * py_n + py) * px_n + px;
                             valid[pidx] = 1;
                             u0[pidx] = std::log(raw_scale);
-                            raw_scales.push_back(raw_scale);
+                            raw_scale_grid[pidx] = raw_scale;
                         }
-                    }
-                }
+                    });
             }
         }
+    }
+
+    Doubles raw_scales;
+    raw_scales.reserve(p_nodes);
+    for (std::size_t pidx = 0; pidx < p_nodes; ++pidx) {
+        if (valid[pidx]) raw_scales.push_back(raw_scale_grid[pidx]);
     }
 
     field.report.probes_valid = raw_scales.size();
@@ -2319,8 +2338,10 @@ prep::ProbPeaksField prep::build_prob_peaks_field_disk(const Path& target_path, 
     ArrayReader mask_r(observed_path);
     const arrays::File rec_file(records_path);
     const std::size_t rec_width = 8 * sizeof(double);
+    constexpr std::size_t kMaxChunkRecords = 131072;
     Array t_buf, m_buf;
     Doubles p_buf;
+    arrays::Bytes rec_buf;
     struct View { const double* target; const double* mask; const double* prob; Shape lo; Shape hi; };
     auto fetch = [&](Shape lo, Shape hi) -> View {
         const std::size_t t_lo[4]{lo[0], lo[1], lo[2], 0};
@@ -2328,14 +2349,29 @@ prep::ProbPeaksField prep::build_prob_peaks_field_disk(const Path& target_path, 
         t_buf = target_r.crop(std::span<const std::size_t>(t_lo, 4), std::span<const std::size_t>(t_hi, 4));
         m_buf = mask_r.crop(lo, hi);
         const std::size_t sz = hi[0] - lo[0], sy = hi[1] - lo[1], sx = hi[2] - lo[2];
-        p_buf.assign(sz * sy * sx, 0.0);
+        const std::size_t total = sz * sy * sx;
+        p_buf.assign(total, 0.0);
+        if (total == 0) {
+            return {t_buf.data.data(), m_buf.data.data(), p_buf.data(), lo, hi};
+        }
         const arrays::Type f8("<f8");
-        for (std::size_t z = 0; z < sz; ++z) {
-            for (std::size_t y = 0; y < sy; ++y) {
-                const std::size_t node = ((lo[0] + z) * shape[1] + (lo[1] + y)) * shape[2] + lo[2];
-                const auto bytes = rec_file.read(node * rec_width, sx * rec_width);
-                for (std::size_t x = 0; x < sx; ++x) {
-                    const auto* raw = bytes.data() + x * rec_width;
+        const std::size_t run = (sx != shape[2]) ? sx
+                              : (sy != shape[1]) ? (sy * sx)
+                                                 : total;
+        const std::size_t need_bytes = std::min(run, kMaxChunkRecords) * rec_width;
+        if (rec_buf.size() < need_bytes) rec_buf.resize(need_bytes);
+        const std::size_t syx = sy * sx;
+        for (std::size_t base = 0; base < total; base += run) {
+            const std::size_t z = base / syx;
+            const std::size_t y = (base / sx) % sy;
+            const std::size_t x = base % sx;
+            const std::size_t start_node =
+                ((lo[0] + z) * shape[1] + (lo[1] + y)) * shape[2] + (lo[2] + x);
+            for (std::size_t i = 0; i < run;) {
+                const std::size_t count = std::min(run - i, kMaxChunkRecords);
+                rec_file.read_into((start_node + i) * rec_width, rec_buf.data(), count * rec_width);
+                for (std::size_t j = 0; j < count; ++j) {
+                    const auto* raw = rec_buf.data() + j * rec_width;
                     const double p_num = f8.decode(raw + 3 * sizeof(double));
                     double p_val = p_num;
                     if (mosaic) {
@@ -2343,8 +2379,9 @@ prep::ProbPeaksField prep::build_prob_peaks_field_disk(const Path& target_path, 
                         require(w_den > 1.e-12, "uncovered winding node in prob_peaks");
                         p_val = p_num / w_den;
                     }
-                    p_buf[(z * sy + y) * sx + x] = static_cast<double>(as_float(p_val));
+                    p_buf[base + i + j] = static_cast<double>(as_float(p_val));
                 }
+                i += count;
             }
         }
         return {t_buf.data.data(), m_buf.data.data(), p_buf.data(), lo, hi};

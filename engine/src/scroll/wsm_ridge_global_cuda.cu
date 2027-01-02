@@ -1467,43 +1467,6 @@ __device__ __forceinline__ Real trilin_eval_coarse(
     return (Real(1) - tz) * v0 + tz * v1;
 }
 
-template <typename Real>
-__device__ __forceinline__ Real trilin_eval_coarse_i32(
-    int fz, int fy, int fx,
-    int cnz, int cny, int cnx, size_t cpl,
-    Real sz, Real sy, Real sx,
-    const Real* __restrict__ xc) {
-    if ((fz | fy | fx) == 0) return Real(0);
-    const Real gz = static_cast<Real>(fz) * sz;
-    const int z0 = (cnz > 1) ? min(cnz - 2, static_cast<int>(gz)) : 0;
-    const int z1 = min(cnz - 1, z0 + 1);
-    const Real tz = (z0 == z1) ? Real(0) : clamp01_r(gz - static_cast<Real>(z0));
-
-    const Real gy = static_cast<Real>(fy) * sy;
-    const int y0 = (cny > 1) ? min(cny - 2, static_cast<int>(gy)) : 0;
-    const int y1 = min(cny - 1, y0 + 1);
-    const Real ty = (y0 == y1) ? Real(0) : clamp01_r(gy - static_cast<Real>(y0));
-
-    const Real gx = static_cast<Real>(fx) * sx;
-    const int x0 = (cnx > 1) ? min(cnx - 2, static_cast<int>(gx)) : 0;
-    const int x1 = min(cnx - 1, x0 + 1);
-    const Real tx = (x0 == x1) ? Real(0) : clamp01_r(gx - static_cast<Real>(x0));
-
-    const size_t cnx_u = static_cast<size_t>(cnx);
-    const size_t b00 = static_cast<size_t>(z0) * cpl + static_cast<size_t>(y0) * cnx_u;
-    const size_t b01 = static_cast<size_t>(z0) * cpl + static_cast<size_t>(y1) * cnx_u;
-    const size_t b10 = static_cast<size_t>(z1) * cpl + static_cast<size_t>(y0) * cnx_u;
-    const size_t b11 = static_cast<size_t>(z1) * cpl + static_cast<size_t>(y1) * cnx_u;
-
-    const Real v00 = (Real(1) - tx) * __ldg(&xc[b00 + x0]) + tx * __ldg(&xc[b00 + x1]);
-    const Real v01 = (Real(1) - tx) * __ldg(&xc[b01 + x0]) + tx * __ldg(&xc[b01 + x1]);
-    const Real v10 = (Real(1) - tx) * __ldg(&xc[b10 + x0]) + tx * __ldg(&xc[b10 + x1]);
-    const Real v11 = (Real(1) - tx) * __ldg(&xc[b11 + x0]) + tx * __ldg(&xc[b11 + x1]);
-    const Real v0 = (Real(1) - ty) * v00 + ty * v01;
-    const Real v1 = (Real(1) - ty) * v10 + ty * v11;
-    return (Real(1) - tz) * v0 + tz * v1;
-}
-
 // Exact Schur-delta fused prolong + post-smooth Black kernel (!has_p && use_rbgs).
 // After pre-smooth ends with Black (x_B = D_B^{-1}(b_B - A_{BR} x_R)), prolonging Red
 // by p_R = (P x_c)_R and post-smoothing Black equals:
@@ -2053,14 +2016,6 @@ __global__ void jacobi_update_kernel(size_t n, size_t plane, uint8_t pin_flags,
                                      Real* __restrict__ x) {
     const size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
     if (i < n) x[i] = is_pinned_1d(i, n, plane, pin_flags) ? Real(0) : (x[i] + inv_diag[i] * (b[i] - ax[i]));
-}
-
-template <typename Real>
-__global__ void sub_kernel(size_t n, size_t plane, uint8_t pin_flags,
-                           const Real* __restrict__ a, const Real* __restrict__ b,
-                           Real* __restrict__ out) {
-    const size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
-    if (i < n) out[i] = is_pinned_1d(i, n, plane, pin_flags) ? Real(0) : (a[i] - b[i]);
 }
 
 template <typename Real>
@@ -3818,8 +3773,9 @@ static SolveStats run_bf16_fpcg_solve(
     return stats;
 }
 
-// Expects d_W, d_rhs, d_sol already resident on device (and d_wx/y/z + d_txe/ye/ze when explicit_edges).
-static SolveStats run_gpu_solve(
+// Templated outer IRLS + MG-PCG implementation shared by mixed-precision (float) and exact FP64 (double) modes.
+template <typename Scalar>
+static SolveStats run_gpu_solve_impl(
     const SolverConfig& cfg,
     size_t nz, size_t ny, size_t nx,
     DevBuf<float>& d_W,
@@ -3829,25 +3785,16 @@ static SolveStats run_gpu_solve(
     const std::vector<PairRec>& raw_pairs,
     const std::vector<PairStencil64>& l0_stencils,
     cudaStream_t stream,
-    bool quiet = false,
-    bool warm_start = false,
-    uint8_t pin_flags = 0u) {
-    const auto t_start = std::chrono::steady_clock::now();
+    bool quiet,
+    bool warm_start,
+    uint8_t pin_flags,
+    std::chrono::steady_clock::time_point t_start) {
     const size_t plane = ny * nx;
     const size_t nodes = nz * plane;
     const size_t z_chunk = pick_z_chunk(nz, ny, nx);
     const bool explicit_edges = (cfg.huber_wsm > 0.0);
     const size_t np = l0_stencils.size();
-    if (cfg.precision == "bf16") {
-        if (!explicit_edges && np == 0 && pin_flags == 0u) {
-            return run_bf16_fpcg_solve(cfg, nz, ny, nx, d_W, d_rhs, d_sol, stream, quiet, warm_start);
-        }
-        if (!quiet) {
-            std::cerr << "note: bf16 FPCG currently targets unpinned nodal WSM-only; falling back to mixed precision\n";
-        }
-    }
     const bool has_init = (warm_start || pin_flags != 0u);
-    const bool mixed = (cfg.precision != "fp64");
     const int n_outer = (cfg.huber_wsm > 0.0 || cfg.huber_pairs > 0.0) ? std::max(1, cfg.irls_steps) : 1;
 
     DevScalars sc;
@@ -3887,100 +3834,119 @@ static SolveStats run_gpu_solve(
     DevBuf<unsigned long long> d_cnts(3);
     CUDA_CHECK(cudaStreamSynchronize(stream));
 
-    if (mixed) {
+    DevBuf<float> d_work;
+    DevBuf<double> d_p, d_r, d_zap;
+    if constexpr (std::is_same_v<Scalar, float>) {
         // Phase 2 single contiguous work buffer: 4 * work_stride floats (>= 2 * N doubles).
         // Round stride up to 32 floats (128 bytes) so float4* loads remain 16-byte aligned even when N % 4 != 0.
         const size_t work_stride = (nodes + 31u) & ~size_t(31u);
-        DevBuf<float> d_work(4 * work_stride);
-        double* d_r64 = reinterpret_cast<double*>(d_work.ptr);
-        float* x_in = d_work.ptr + 0 * work_stride;
-        float* p_f  = d_work.ptr + 1 * work_stride;
-        float* r_f  = d_work.ptr + 2 * work_stride;
-        float* zap_f = d_work.ptr + 3 * work_stride;
+        d_work.alloc(4 * work_stride);
+    } else {
+        d_p.alloc(nodes);
+        d_r.alloc(nodes);
+        d_zap.alloc(nodes);
+    }
 
-        CudaMGHierarchy<float> mg;
-        mg.pin_flags = pin_flags;
-        mg.lvls.resize(1);
-        mg.lvls[0].nz = nz; mg.lvls[0].ny = ny; mg.lvls[0].nx = nx;
-        mg.lvls[0].plane = plane; mg.lvls[0].nodes = nodes;
-        mg.lvls[0].z_chunk = z_chunk;
-        mg.lvls[0].explicit_edges = explicit_edges;
-        mg.lvls[0].W_ext = d_W.ptr;
-        if (explicit_edges) {
-            mg.lvls[0].wx = std::move(d_wx);
-            mg.lvls[0].wy = std::move(d_wy);
-            mg.lvls[0].wz = std::move(d_wz);
-        }
-        if (np > 0) {
-            mg.lvls[0].pairs.np = np;
-            mg.lvls[0].pairs.h_idx = l0_idx;
-            mg.lvls[0].pairs.h_c = l0_c;
-            mg.lvls[0].pairs.h_w = l0_w;
-            mg.lvls[0].pairs.upload(nodes, ny, nx, cfg.huber_pairs > 0.0, false, stream, pin_flags);
-        }
+    CudaMGHierarchy<Scalar> mg;
+    mg.pin_flags = pin_flags;
+    mg.lvls.resize(1);
+    mg.lvls[0].nz = nz; mg.lvls[0].ny = ny; mg.lvls[0].nx = nx;
+    mg.lvls[0].plane = plane; mg.lvls[0].nodes = nodes;
+    mg.lvls[0].z_chunk = z_chunk;
+    mg.lvls[0].explicit_edges = explicit_edges;
+    mg.lvls[0].W_ext = d_W.ptr;
+    if (explicit_edges) {
+        mg.lvls[0].wx = std::move(d_wx);
+        mg.lvls[0].wy = std::move(d_wy);
+        mg.lvls[0].wz = std::move(d_wz);
+    }
+    if (np > 0) {
+        mg.lvls[0].pairs.np = np;
+        mg.lvls[0].pairs.h_idx = l0_idx;
+        mg.lvls[0].pairs.h_c = l0_c;
+        mg.lvls[0].pairs.h_w = l0_w;
+        mg.lvls[0].pairs.upload(nodes, ny, nx, cfg.huber_pairs > 0.0, false, stream, pin_flags);
+    }
 
-        for (int outer = 0; outer < n_outer; ++outer) {
-            const auto t_outer0 = std::chrono::steady_clock::now();
-            unsigned long long down_edges = 0, tot_edges = 0, down_pairs = 0;
-            d_cnts.zero(stream);
+    for (int outer = 0; outer < n_outer; ++outer) {
+        const auto t_outer0 = std::chrono::steady_clock::now();
+        unsigned long long down_edges = 0, tot_edges = 0, down_pairs = 0;
+        d_cnts.zero(stream);
 
-            if (outer > 0 && cfg.huber_pairs > 0.0 && np > 0) {
-                pair_reweight_huber_kernel<<<grid_1d_full(np), 256, 0, stream>>>(
-                    np, cfg.huber_pairs, mg.lvls[0].pairs.idx.ptr, mg.lvls[0].pairs.c.ptr,
-                    mg.lvls[0].pairs.base_w.ptr, d_sol.ptr, mg.lvls[0].pairs.w.ptr, d_cnts.ptr + 2);
-                mg.lvls[0].pairs.rebuild_diag(nodes, plane, pin_flags, stream);
-                mg.lvls[0].pairs.rebuild_inv_d(nz, ny, nx, plane, explicit_edges,
-                                               d_W.ptr, mg.lvls[0].wx_ptr(), mg.lvls[0].wy_ptr(), mg.lvls[0].wz_ptr(),
-                                               stream);
-                CUDA_CHECK(cudaMemcpyAsync(l0_w.data(), mg.lvls[0].pairs.w.ptr, np * sizeof(float), cudaMemcpyDeviceToHost, stream));
-                CUDA_CHECK(cudaStreamSynchronize(stream));
-                for (size_t ri = 0; ri < raw_pairs.size(); ++ri) {
-                    if (raw_to_l0[ri] != std::numeric_limits<size_t>::max()) raw_w_cur[ri] = l0_w[raw_to_l0[ri]];
-                }
-            }
-            if (outer > 0 && explicit_edges) {
-                reweight_edges_huber_kernel<<<grid_planes(nz, ny, nx), dim3(BX, BY, 1), 0, stream>>>(
-                    nz, ny, nx, plane, cfg.huber_wsm, d_W.ptr, d_sol.ptr,
-                    d_txe.ptr, d_tye.ptr, d_tze.ptr,
-                    mg.lvls[0].wx.ptr, mg.lvls[0].wy.ptr, mg.lvls[0].wz.ptr,
-                    d_cnts.ptr + 0, d_cnts.ptr + 1);
-                build_rhs_from_edges_kernel<<<grid_planes(nz, ny, nx), dim3(BX, BY, 1), 0, stream>>>(
-                    nz, ny, nx, plane, mg.lvls[0].wx.ptr, mg.lvls[0].wy.ptr, mg.lvls[0].wz.ptr,
-                    d_txe.ptr, d_tye.ptr, d_tze.ptr, d_rhs.ptr, pin_flags);
-            }
-            if (outer > 0) {
-                unsigned long long hc[3]{};
-                CUDA_CHECK(cudaMemcpyAsync(hc, d_cnts.ptr, 3 * sizeof(unsigned long long), cudaMemcpyDeviceToHost, stream));
-                CUDA_CHECK(cudaStreamSynchronize(stream));
-                down_edges = hc[0]; tot_edges = hc[1]; down_pairs = hc[2];
-            }
-
-            mg.build_coarse_levels(cfg, raw_pairs, (cfg.huber_pairs > 0.0 && outer > 0) ? &raw_w_cur : nullptr, stream);
-            stats.num_levels = mg.lvls.size();
-            stats.coarsest_M = mg.coarsest_M;
-
-            const size_t base_bytes = d_W.n * sizeof(float) + (d_rhs.n + d_sol.n) * sizeof(double) +
-                                      d_work.n * sizeof(float) +
-                                      (mg.lvls[0].wx.n + mg.lvls[0].wy.n + mg.lvls[0].wz.n +
-                                       d_txe.n + d_tye.n + d_tze.n) * sizeof(float) +
-                                      mg.lvls[0].inv_diag.n * sizeof(float) + mg.lvls[0].tmp.n * sizeof(float) +
-                                      mg.lvls[0].pairs.idx.n * sizeof(uint64_t) +
-                                      mg.lvls[0].pairs.csr_bytes() +
-                                      (mg.lvls[0].pairs.c.n + mg.lvls[0].pairs.w.n + mg.lvls[0].pairs.base_w.n +
-                                       mg.lvls[0].pairs.dots.n + mg.lvls[0].pairs.pair_diag.n) * sizeof(float);
-            stats.peak_vram_est_bytes = std::max(stats.peak_vram_est_bytes, base_bytes + mg.coarse_bytes());
-
-            CUDA_CHECK(cudaMemsetAsync(sc.r2, 0, sizeof(double), stream));
-            dot_kernel<double><<<grid_1d_cap(nodes), 256, 0, stream>>>(nodes, d_rhs.ptr, d_rhs.ptr, sc.r2);
-            double b2 = 0.0;
-            CUDA_CHECK(cudaMemcpyAsync(&b2, sc.r2, sizeof(double), cudaMemcpyDeviceToHost, stream));
+        if (outer > 0 && cfg.huber_pairs > 0.0 && np > 0) {
+            pair_reweight_huber_kernel<<<grid_1d_full(np), 256, 0, stream>>>(
+                np, cfg.huber_pairs, mg.lvls[0].pairs.idx.ptr, mg.lvls[0].pairs.c.ptr,
+                mg.lvls[0].pairs.base_w.ptr, d_sol.ptr, mg.lvls[0].pairs.w.ptr, d_cnts.ptr + 2);
+            mg.lvls[0].pairs.rebuild_diag(nodes, plane, pin_flags, stream);
+            mg.lvls[0].pairs.rebuild_inv_d(nz, ny, nx, plane, explicit_edges,
+                                           d_W.ptr, mg.lvls[0].wx_ptr(), mg.lvls[0].wy_ptr(), mg.lvls[0].wz_ptr(),
+                                           stream);
+            CUDA_CHECK(cudaMemcpyAsync(l0_w.data(), mg.lvls[0].pairs.w.ptr, np * sizeof(float), cudaMemcpyDeviceToHost, stream));
             CUDA_CHECK(cudaStreamSynchronize(stream));
-            const double bnorm = std::max(1.0, std::sqrt(b2));
-            const double target_rtol = (outer + 1 == n_outer) ? cfg.rtol : std::max(cfg.rtol, cfg.irls_rtol);
-            const int outer_budget = (outer + 1 == n_outer) ? cfg.maxiter : std::min(cfg.maxiter, cfg.irls_maxiter);
+            for (size_t ri = 0; ri < raw_pairs.size(); ++ri) {
+                if (raw_to_l0[ri] != std::numeric_limits<size_t>::max()) raw_w_cur[ri] = l0_w[raw_to_l0[ri]];
+            }
+        }
+        if (outer > 0 && explicit_edges) {
+            reweight_edges_huber_kernel<<<grid_planes(nz, ny, nx), dim3(BX, BY, 1), 0, stream>>>(
+                nz, ny, nx, plane, cfg.huber_wsm, d_W.ptr, d_sol.ptr,
+                d_txe.ptr, d_tye.ptr, d_tze.ptr,
+                mg.lvls[0].wx.ptr, mg.lvls[0].wy.ptr, mg.lvls[0].wz.ptr,
+                d_cnts.ptr + 0, d_cnts.ptr + 1);
+            build_rhs_from_edges_kernel<<<grid_planes(nz, ny, nx), dim3(BX, BY, 1), 0, stream>>>(
+                nz, ny, nx, plane, mg.lvls[0].wx.ptr, mg.lvls[0].wy.ptr, mg.lvls[0].wz.ptr,
+                d_txe.ptr, d_tye.ptr, d_tze.ptr, d_rhs.ptr, pin_flags);
+        }
+        if (outer > 0) {
+            unsigned long long hc[3]{};
+            CUDA_CHECK(cudaMemcpyAsync(hc, d_cnts.ptr, 3 * sizeof(unsigned long long), cudaMemcpyDeviceToHost, stream));
+            CUDA_CHECK(cudaStreamSynchronize(stream));
+            down_edges = hc[0]; tot_edges = hc[1]; down_pairs = hc[2];
+        }
 
-            const auto t_pcg0 = std::chrono::steady_clock::now();
-            stats.setup_s += std::chrono::duration<double>(t_pcg0 - t_outer0).count();
+        mg.build_coarse_levels(cfg, raw_pairs, (cfg.huber_pairs > 0.0 && outer > 0) ? &raw_w_cur : nullptr, stream);
+        stats.num_levels = mg.lvls.size();
+        stats.coarsest_M = mg.coarsest_M;
+
+        size_t work_bytes = 0;
+        if constexpr (std::is_same_v<Scalar, float>) {
+            work_bytes = d_work.n * sizeof(float);
+        } else {
+            work_bytes = (d_p.n + d_r.n + d_zap.n) * sizeof(double);
+        }
+        const size_t base_bytes = d_W.n * sizeof(float) + (d_rhs.n + d_sol.n) * sizeof(double) +
+                                  work_bytes +
+                                  (mg.lvls[0].wx.n + mg.lvls[0].wy.n + mg.lvls[0].wz.n +
+                                   d_txe.n + d_tye.n + d_tze.n) * sizeof(float) +
+                                  (mg.lvls[0].inv_diag.n + mg.lvls[0].tmp.n) * sizeof(Scalar) +
+                                  mg.lvls[0].pairs.idx.n * sizeof(uint64_t) +
+                                  mg.lvls[0].pairs.csr_bytes() +
+                                  (mg.lvls[0].pairs.c.n + mg.lvls[0].pairs.w.n + mg.lvls[0].pairs.base_w.n) * sizeof(float) +
+                                  (mg.lvls[0].pairs.dots.n + mg.lvls[0].pairs.pair_diag.n) * sizeof(Scalar);
+        stats.peak_vram_est_bytes = std::max(stats.peak_vram_est_bytes, base_bytes + mg.coarse_bytes());
+
+        CUDA_CHECK(cudaMemsetAsync(sc.r2, 0, sizeof(double), stream));
+        dot_kernel<double><<<grid_1d_cap(nodes), 256, 0, stream>>>(nodes, d_rhs.ptr, d_rhs.ptr, sc.r2);
+        double b2 = 0.0;
+        CUDA_CHECK(cudaMemcpyAsync(&b2, sc.r2, sizeof(double), cudaMemcpyDeviceToHost, stream));
+        CUDA_CHECK(cudaStreamSynchronize(stream));
+        const double bnorm = std::max(1.0, std::sqrt(b2));
+        const double target_rtol = (outer + 1 == n_outer) ? cfg.rtol : std::max(cfg.rtol, cfg.irls_rtol);
+        const int outer_budget = (outer + 1 == n_outer) ? cfg.maxiter : std::min(cfg.maxiter, cfg.irls_maxiter);
+
+        const auto t_pcg0 = std::chrono::steady_clock::now();
+        stats.setup_s += std::chrono::duration<double>(t_pcg0 - t_outer0).count();
+
+        int outer_iters = 0;
+        double* r64_buf = nullptr;
+        if constexpr (std::is_same_v<Scalar, float>) {
+            const size_t work_stride = d_work.n / 4;
+            double* d_r64 = reinterpret_cast<double*>(d_work.ptr);
+            float* x_in = d_work.ptr + 0 * work_stride;
+            float* p_f  = d_work.ptr + 1 * work_stride;
+            float* r_f  = d_work.ptr + 2 * work_stride;
+            float* zap_f = d_work.ptr + 3 * work_stride;
+            r64_buf = d_r64;
 
             bool used_fmg = false;
             if (outer == 0 && cfg.fmg && !has_init && b2 > 0.0) {
@@ -3992,7 +3958,6 @@ static SolveStats run_gpu_solve(
                 used_fmg = true;
             }
 
-            int outer_iters = 0;
             double true_rel = 1.0;
             for (int def = 0; def < 25; ++def) {
                 double r2 = 0.0;
@@ -4027,119 +3992,8 @@ static SolveStats run_gpu_solve(
                 accum_sol_kernel<<<grid_1d_full(nodes), 256, 0, stream>>>(nodes, plane, pin_flags, r_norm, x_in, d_sol.ptr);
                 if (it_d == 0) break;
             }
-            const double r2_final = compute_outer_residual_f64(
-                nz, ny, nx, plane, z_chunk, explicit_edges,
-                d_W.ptr, mg.lvls[0].wx_ptr(), mg.lvls[0].wy_ptr(), mg.lvls[0].wz_ptr(),
-                np, mg.lvls[0].pairs.idx.ptr, mg.lvls[0].pairs.c.ptr, mg.lvls[0].pairs.w.ptr,
-                d_rhs.ptr, d_sol.ptr, d_r64, sc.r2, stream, pin_flags);
-            true_rel = std::sqrt(std::max(0.0, r2_final)) / bnorm;
-            const double pcg_dt = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_pcg0).count();
-            stats.pcg_s += pcg_dt;
-            stats.total_iters += outer_iters;
-            stats.true_rel = true_rel;
-            stats.down_edges = down_edges;
-            stats.tot_edges = tot_edges;
-            stats.down_pairs = down_pairs;
-            if (!quiet) {
-                const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_start).count();
-                std::cout << "outer=" << outer << " iters=" << outer_iters << " true_rel=" << true_rel
-                          << " down_edges=" << down_edges << "/" << tot_edges
-                          << " down_pairs=" << down_pairs << "/" << np
-                          << " pcg_s=" << pcg_dt << " elapsed_s=" << elapsed << std::endl;
-            }
-        }
-        if (explicit_edges) {
-            d_wx = std::move(mg.lvls[0].wx);
-            d_wy = std::move(mg.lvls[0].wy);
-            d_wz = std::move(mg.lvls[0].wz);
-        }
-    } else {
-        // Exact FP64 mode.
-        DevBuf<double> d_p(nodes), d_r(nodes), d_zap(nodes);
-        CudaMGHierarchy<double> mg;
-        mg.pin_flags = pin_flags;
-        mg.lvls.resize(1);
-        mg.lvls[0].nz = nz; mg.lvls[0].ny = ny; mg.lvls[0].nx = nx;
-        mg.lvls[0].plane = plane; mg.lvls[0].nodes = nodes;
-        mg.lvls[0].z_chunk = z_chunk;
-        mg.lvls[0].explicit_edges = explicit_edges;
-        mg.lvls[0].W_ext = d_W.ptr;
-        if (explicit_edges) {
-            mg.lvls[0].wx = std::move(d_wx);
-            mg.lvls[0].wy = std::move(d_wy);
-            mg.lvls[0].wz = std::move(d_wz);
-        }
-        if (np > 0) {
-            mg.lvls[0].pairs.np = np;
-            mg.lvls[0].pairs.h_idx = l0_idx;
-            mg.lvls[0].pairs.h_c = l0_c;
-            mg.lvls[0].pairs.h_w = l0_w;
-            mg.lvls[0].pairs.upload(nodes, ny, nx, cfg.huber_pairs > 0.0, false, stream, pin_flags);
-        }
-
-        for (int outer = 0; outer < n_outer; ++outer) {
-            const auto t_outer0 = std::chrono::steady_clock::now();
-            unsigned long long down_edges = 0, tot_edges = 0, down_pairs = 0;
-            d_cnts.zero(stream);
-
-            if (outer > 0 && cfg.huber_pairs > 0.0 && np > 0) {
-                pair_reweight_huber_kernel<<<grid_1d_full(np), 256, 0, stream>>>(
-                    np, cfg.huber_pairs, mg.lvls[0].pairs.idx.ptr, mg.lvls[0].pairs.c.ptr,
-                    mg.lvls[0].pairs.base_w.ptr, d_sol.ptr, mg.lvls[0].pairs.w.ptr, d_cnts.ptr + 2);
-                mg.lvls[0].pairs.rebuild_diag(nodes, plane, pin_flags, stream);
-                mg.lvls[0].pairs.rebuild_inv_d(nz, ny, nx, plane, explicit_edges,
-                                               d_W.ptr, mg.lvls[0].wx_ptr(), mg.lvls[0].wy_ptr(), mg.lvls[0].wz_ptr(),
-                                               stream);
-                CUDA_CHECK(cudaMemcpyAsync(l0_w.data(), mg.lvls[0].pairs.w.ptr, np * sizeof(float), cudaMemcpyDeviceToHost, stream));
-                CUDA_CHECK(cudaStreamSynchronize(stream));
-                for (size_t ri = 0; ri < raw_pairs.size(); ++ri) {
-                    if (raw_to_l0[ri] != std::numeric_limits<size_t>::max()) raw_w_cur[ri] = l0_w[raw_to_l0[ri]];
-                }
-            }
-            if (outer > 0 && explicit_edges) {
-                reweight_edges_huber_kernel<<<grid_planes(nz, ny, nx), dim3(BX, BY, 1), 0, stream>>>(
-                    nz, ny, nx, plane, cfg.huber_wsm, d_W.ptr, d_sol.ptr,
-                    d_txe.ptr, d_tye.ptr, d_tze.ptr,
-                    mg.lvls[0].wx.ptr, mg.lvls[0].wy.ptr, mg.lvls[0].wz.ptr,
-                    d_cnts.ptr + 0, d_cnts.ptr + 1);
-                build_rhs_from_edges_kernel<<<grid_planes(nz, ny, nx), dim3(BX, BY, 1), 0, stream>>>(
-                    nz, ny, nx, plane, mg.lvls[0].wx.ptr, mg.lvls[0].wy.ptr, mg.lvls[0].wz.ptr,
-                    d_txe.ptr, d_tye.ptr, d_tze.ptr, d_rhs.ptr, pin_flags);
-            }
-            if (outer > 0) {
-                unsigned long long hc[3]{};
-                CUDA_CHECK(cudaMemcpyAsync(hc, d_cnts.ptr, 3 * sizeof(unsigned long long), cudaMemcpyDeviceToHost, stream));
-                CUDA_CHECK(cudaStreamSynchronize(stream));
-                down_edges = hc[0]; tot_edges = hc[1]; down_pairs = hc[2];
-            }
-
-            mg.build_coarse_levels(cfg, raw_pairs, (cfg.huber_pairs > 0.0 && outer > 0) ? &raw_w_cur : nullptr, stream);
-            stats.num_levels = mg.lvls.size();
-            stats.coarsest_M = mg.coarsest_M;
-
-            const size_t base_bytes = d_W.n * sizeof(float) +
-                                      (d_rhs.n + d_sol.n + d_p.n + d_r.n + d_zap.n) * sizeof(double) +
-                                      (mg.lvls[0].wx.n + mg.lvls[0].wy.n + mg.lvls[0].wz.n +
-                                       d_txe.n + d_tye.n + d_tze.n) * sizeof(float) +
-                                      (mg.lvls[0].inv_diag.n + mg.lvls[0].tmp.n) * sizeof(double) +
-                                      mg.lvls[0].pairs.idx.n * sizeof(uint64_t) +
-                                      mg.lvls[0].pairs.csr_bytes() +
-                                      (mg.lvls[0].pairs.c.n + mg.lvls[0].pairs.w.n + mg.lvls[0].pairs.base_w.n) * sizeof(float) +
-                                      (mg.lvls[0].pairs.dots.n + mg.lvls[0].pairs.pair_diag.n) * sizeof(double);
-            stats.peak_vram_est_bytes = std::max(stats.peak_vram_est_bytes, base_bytes + mg.coarse_bytes());
-
-            CUDA_CHECK(cudaMemsetAsync(sc.r2, 0, sizeof(double), stream));
-            dot_kernel<double><<<grid_1d_cap(nodes), 256, 0, stream>>>(nodes, d_rhs.ptr, d_rhs.ptr, sc.r2);
-            double b2 = 0.0;
-            CUDA_CHECK(cudaMemcpyAsync(&b2, sc.r2, sizeof(double), cudaMemcpyDeviceToHost, stream));
-            CUDA_CHECK(cudaStreamSynchronize(stream));
-            const double bnorm = std::max(1.0, std::sqrt(b2));
-            const double target_rtol = (outer + 1 == n_outer) ? cfg.rtol : std::max(cfg.rtol, cfg.irls_rtol);
-            const int outer_budget = (outer + 1 == n_outer) ? cfg.maxiter : std::min(cfg.maxiter, cfg.irls_maxiter);
-
-            const auto t_pcg0 = std::chrono::steady_clock::now();
-            stats.setup_s += std::chrono::duration<double>(t_pcg0 - t_outer0).count();
-
+        } else {
+            r64_buf = d_r.ptr;
             if (outer == 0 && cfg.fmg && !has_init && b2 > 0.0) {
                 mg.launch_fmg_init(d_rhs.ptr, d_sol.ptr);
             }
@@ -4152,39 +4006,74 @@ static SolveStats run_gpu_solve(
             double inner_rel = 0.0;
             char tag[64];
             std::snprintf(tag, sizeof(tag), "outer=%d", outer);
-            const int outer_iters = run_inner_pcg<double>(
+            outer_iters = run_inner_pcg<double>(
                 mg, sc, bnorm, target_rtol, outer_budget, cfg.check_every, cfg.cuda_graph,
                 d_sol.ptr, d_p.ptr, d_r.ptr, d_zap.ptr, stream, !quiet, tag, inner_rel);
+        }
 
-            const double r2_final = compute_outer_residual_f64(
-                nz, ny, nx, plane, z_chunk, explicit_edges,
-                d_W.ptr, mg.lvls[0].wx_ptr(), mg.lvls[0].wy_ptr(), mg.lvls[0].wz_ptr(),
-                np, mg.lvls[0].pairs.idx.ptr, mg.lvls[0].pairs.c.ptr, mg.lvls[0].pairs.w.ptr,
-                d_rhs.ptr, d_sol.ptr, d_r.ptr, sc.r2, stream, pin_flags);
-            const double true_rel = std::sqrt(std::max(0.0, r2_final)) / bnorm;
-            const double pcg_dt = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_pcg0).count();
-            stats.pcg_s += pcg_dt;
-            stats.total_iters += outer_iters;
-            stats.true_rel = true_rel;
-            stats.down_edges = down_edges;
-            stats.tot_edges = tot_edges;
-            stats.down_pairs = down_pairs;
-            if (!quiet) {
-                const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_start).count();
-                std::cout << "outer=" << outer << " iters=" << outer_iters << " true_rel=" << true_rel
-                          << " down_edges=" << down_edges << "/" << tot_edges
-                          << " down_pairs=" << down_pairs << "/" << np
-                          << " pcg_s=" << pcg_dt << " elapsed_s=" << elapsed << std::endl;
-            }
+        const double r2_final = compute_outer_residual_f64(
+            nz, ny, nx, plane, z_chunk, explicit_edges,
+            d_W.ptr, mg.lvls[0].wx_ptr(), mg.lvls[0].wy_ptr(), mg.lvls[0].wz_ptr(),
+            np, mg.lvls[0].pairs.idx.ptr, mg.lvls[0].pairs.c.ptr, mg.lvls[0].pairs.w.ptr,
+            d_rhs.ptr, d_sol.ptr, r64_buf, sc.r2, stream, pin_flags);
+        const double true_rel = std::sqrt(std::max(0.0, r2_final)) / bnorm;
+        const double pcg_dt = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_pcg0).count();
+        stats.pcg_s += pcg_dt;
+        stats.total_iters += outer_iters;
+        stats.true_rel = true_rel;
+        stats.down_edges = down_edges;
+        stats.tot_edges = tot_edges;
+        stats.down_pairs = down_pairs;
+        if (!quiet) {
+            const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_start).count();
+            std::cout << "outer=" << outer << " iters=" << outer_iters << " true_rel=" << true_rel
+                      << " down_edges=" << down_edges << "/" << tot_edges
+                      << " down_pairs=" << down_pairs << "/" << np
+                      << " pcg_s=" << pcg_dt << " elapsed_s=" << elapsed << std::endl;
         }
-        if (explicit_edges) {
-            d_wx = std::move(mg.lvls[0].wx);
-            d_wy = std::move(mg.lvls[0].wy);
-            d_wz = std::move(mg.lvls[0].wz);
-        }
+    }
+    if (explicit_edges) {
+        d_wx = std::move(mg.lvls[0].wx);
+        d_wy = std::move(mg.lvls[0].wy);
+        d_wz = std::move(mg.lvls[0].wz);
     }
     stats.total_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_start).count();
     return stats;
+}
+
+// Expects d_W, d_rhs, d_sol already resident on device (and d_wx/y/z + d_txe/ye/ze when explicit_edges).
+static SolveStats run_gpu_solve(
+    const SolverConfig& cfg,
+    size_t nz, size_t ny, size_t nx,
+    DevBuf<float>& d_W,
+    DevBuf<float>& d_wx, DevBuf<float>& d_wy, DevBuf<float>& d_wz,
+    DevBuf<float>& d_txe, DevBuf<float>& d_tye, DevBuf<float>& d_tze,
+    DevBuf<double>& d_rhs, DevBuf<double>& d_sol,
+    const std::vector<PairRec>& raw_pairs,
+    const std::vector<PairStencil64>& l0_stencils,
+    cudaStream_t stream,
+    bool quiet = false,
+    bool warm_start = false,
+    uint8_t pin_flags = 0u) {
+    const auto t_start = std::chrono::steady_clock::now();
+    const bool explicit_edges = (cfg.huber_wsm > 0.0);
+    const size_t np = l0_stencils.size();
+    if (cfg.precision == "bf16") {
+        if (!explicit_edges && np == 0 && pin_flags == 0u) {
+            return run_bf16_fpcg_solve(cfg, nz, ny, nx, d_W, d_rhs, d_sol, stream, quiet, warm_start);
+        }
+        if (!quiet) {
+            std::cerr << "note: bf16 FPCG currently targets unpinned nodal WSM-only; falling back to mixed precision\n";
+        }
+    }
+    if (cfg.precision != "fp64") {
+        return run_gpu_solve_impl<float>(cfg, nz, ny, nx, d_W, d_wx, d_wy, d_wz, d_txe, d_tye, d_tze,
+                                         d_rhs, d_sol, raw_pairs, l0_stencils, stream, quiet, warm_start,
+                                         pin_flags, t_start);
+    }
+    return run_gpu_solve_impl<double>(cfg, nz, ny, nx, d_W, d_wx, d_wy, d_wz, d_txe, d_tye, d_tze,
+                                      d_rhs, d_sol, raw_pairs, l0_stencils, stream, quiet, warm_start,
+                                      pin_flags, t_start);
 }
 
 static void run_gpu_inpaint(

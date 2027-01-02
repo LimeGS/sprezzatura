@@ -6,16 +6,15 @@ import argparse
 import csv
 from pathlib import Path
 
-import numpy as np
-from scipy.ndimage import gaussian_filter, zoom
-import tifffile
-
 import audit
 import bundles as b
 import controls
 import dataset
 import multiscale
+import numpy as np
+import tifffile
 import wsm
+from scipy.ndimage import gaussian_filter, zoom
 
 
 def sample(grid: np.ndarray, points: np.ndarray, start: np.ndarray) -> np.ndarray:

@@ -1171,8 +1171,9 @@ def test_resources_uploads_policies_detection_and_tree_helpers(client, project_i
     assert err.value.code == "PAYLOAD_TOO_LARGE"
 
     dst_tree = tmp_path / "copied_tree"
-    sha, copied, entries = resources_service._copy_tree_safe(size_dir, dst_tree, max_bytes=100)
-    assert copied == 6 and len(entries) == 1
+    sha, copied = resources_service._copy_tree_safe(size_dir, dst_tree, max_bytes=100)
+    assert copied == 6 and (dst_tree / "x.bin").read_bytes() == b"123456"
+    assert sha == resources_service.tree_identity([{"path": "x.bin", "sha256": hashlib.sha256(b"123456").hexdigest()}])
     with pytest.raises(ApiError) as err:
         resources_service._copy_tree_safe(size_dir, dst_tree, max_bytes=100)
     assert err.value.code == "TARGET_EXISTS"
@@ -1831,17 +1832,20 @@ def test_mesh_viewer_and_flattening_branches(client, project_id, tmp_path, monke
         session.flush()
 
         # Describe with missing file in `files` list and unavailable 3d mode
+        corrupt_payload = {
+            "format": "obj",
+            "family": "obj",
+            "files": [str(obj), str(out / "meshes" / "missing.mtl")],
+            "error": "corrupt",
+            "flat": False,
+            "textured": False,
+        }
         monkeypatch.setattr(
             science,
             "call",
-            lambda name, **kw: {
-                "format": "obj",
-                "family": "obj",
-                "files": [str(obj), str(out / "meshes" / "missing.mtl")],
-                "error": "corrupt",
-                "flat": False,
-                "textured": False,
-            },
+            lambda name, **kw: (
+                [corrupt_payload for _ in kw["paths"]] if name == "mesh.describe_batch" else corrupt_payload
+            ),
         )
         models, more = mesh_viewer.list_models(session, run, limit=10, offset=0, mesh="meshes/sheet-flat.obj")
         assert not more and len(models) == 1 and models[0]["modes"]["3d"]["available"] is False
@@ -1851,16 +1855,17 @@ def test_mesh_viewer_and_flattening_branches(client, project_id, tmp_path, monke
         assert err.value.code == "MESH_DISPLAY_UNAVAILABLE"
 
         # Valid 3d mode + ranged=True returns ProductResponse
+        valid_payload = {
+            "format": "obj",
+            "family": "obj",
+            "files": [str(obj)],
+            "flat": False,
+            "textured": False,
+        }
         monkeypatch.setattr(
             science,
             "call",
-            lambda name, **kw: {
-                "format": "obj",
-                "family": "obj",
-                "files": [str(obj)],
-                "flat": False,
-                "textured": False,
-            },
+            lambda name, **kw: [valid_payload for _ in kw["paths"]] if name == "mesh.describe_batch" else valid_payload,
         )
         resp = mesh_viewer.component(session, run, models[0]["id"], "geometry", ranged=True)
         assert isinstance(resp, storage.ProductResponse)

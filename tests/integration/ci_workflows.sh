@@ -45,30 +45,49 @@ printf 'steps: [\n' > "$work/broken.yml"
 expect 1 'Psych::SyntaxError' parse_yaml "$work/broken.yml"
 bash tools/ci/ci_accelerators.sh --pins > "$work/pins"
 c++ -std=c++20 -Wall -Wextra -Werror tests/integration/ci_workflows.cpp -o "$work/check"
-"$work/check" "$work/pins" < "$work/workflows" > "$work/commands"
+ci_lock_files=(tools/ci/locks/ci-*.txt)
+"$work/check" "$work/pins" "${ci_lock_files[@]}" < "$work/workflows" > "$work/commands"
 while IFS= read -r -d '' command; do
     bash -n <<< "$command"
 done < "$work/commands"
 
 reject() {
     jq "$1" "$work/workflows" > "$work/changed"
-    expect 1 "$2" "$work/check" "$work/pins" < "$work/changed"
+    expect 1 "$2" "$work/check" "$work/pins" "${ci_lock_files[@]}" < "$work/changed"
 }
 reject '.pages.jobs.site.steps[].run |= if . then sub("make docs-ste"; "echo skipped") else "" end' 'missing make docs-ste'
 reject '.pages.jobs.site.steps[].run |= if . then sub("make docs-site"; "echo skipped") else "" end' 'missing make docs-site'
-reject '."ci-fast".jobs.fast.steps[].run |= if . then sub("make docs-browser-test"; "echo skipped") else "" end' 'missing make docs-browser-test'
-reject '."ci-fast".jobs.fast."timeout-minutes" = "31"' 'fast budget'
-reject '."ci-fast".jobs.fast.steps[].run |= if . then sub("make -j4 docs-audit"; "make -j8 docs-audit") else "" end' 'missing make -j4'
-reject '."ci-fast".jobs.fast.steps[0].uses = "actions/checkout@main"' 'unpinned action'
-reject '."ci-fast".jobs.fast.steps[0].with."persist-credentials" = "true"' 'unsafe checkout'
+reject '.pages.jobs.site.steps[] |= if (.uses? // "" | startswith("actions/setup-node@")) then .with."package-manager-cache" = "false" else . end' 'disabled npm cache'
+reject '."ci-fast".jobs.docs.steps[].run |= if . then sub("make docs-browser-test"; "echo skipped") else "" end' 'missing make docs-browser-test'
+reject '."ci-fast".jobs.docs."timeout-minutes" = "31"' 'fast budget'
+reject '."ci-fast".jobs.native."timeout-minutes" = "31"' 'fast budget'
+reject '."ci-fast".jobs.docs.steps[].run |= if . then sub("make -j4 docs-audit"; "make -j8 docs-audit") else "" end' 'missing make -j4'
+reject '."ci-fast".jobs.docs.steps[0].uses = "actions/checkout@main"' 'unpinned action'
+reject '."ci-fast".jobs.docs.steps[0].with."persist-credentials" = "true"' 'unsafe checkout'
+reject '."ci-fast".jobs.native.steps[0].with."persist-credentials" = "true"' 'unsafe checkout'
+reject '."ci-fast".jobs.native.steps[].run |= if . then sub("-DCMAKE_CXX_COMPILER_LAUNCHER=ccache"; "") else "" end' 'missing -DCMAKE_CXX_COMPILER_LAUNCHER=ccache'
 reject '."ci-fast".jobs.fast.if = "github.event.repository.private"' 'repository.private'
+reject '."ci-fast".jobs.fast.if = "success()"' 'fast gate must run always()'
+reject '."ubuntu-deps".runs.steps[1].run += "\necho PIP_NO_CACHE_DIR=1"' 'unexpected PIP_NO_CACHE_DIR=1'
+reject '."ubuntu-deps".runs.steps[2].with.cache = ""' 'ubuntu-deps pip cache'
 reject '.migration.jobs.preflight.steps[1].with.docker = "false"' 'wrong Docker guard'
+reject '.migration.jobs.pilot.steps += [{"run": "cmake -DWF_SANITIZE=ON"}]' 'unexpected WF_SANITIZE'
+reject '.migration.jobs."installed-science".steps[1].with."python-version" = "3.12.12"' 'unexpected Python version'
+reject '.migration.jobs."installed-science".steps[-1].with."if-no-files-found" = "error"' 'masks setup failure'
 reject '.migration.jobs."installed-science".steps[].run |= if . then sub("ctest "; "ctest -R grid ") else "" end' 'missing'
+reject '.migration.jobs.pilot.steps[].run |= if . then sub("--require-hashes "; "") else "" end' 'unhashed pip install'
+reject '.release.jobs.publish.environment.name = "production"' 'unsafe release deployment'
+reject '.release.jobs.publish.if |= sub("SPREZZATURA_RELEASE_READY"; "OTHER_VAR")' 'missing vars.SPREZZATURA_RELEASE_READY'
+reject '.release.jobs.publish.steps[].run |= if . then sub("--verify-tag"; "") else "" end' 'missing --verify-tag'
+reject '.release.jobs.publish.steps[4] = {"uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "with": {"persist-credentials": "false"}}' 'missing SLSA provenance attestation'
+reject '.release.jobs."package-sdk".permissions = {"contents": "write"}' 'unexpected job permissions'
 reject '.action.runs.steps[0].run += "\nsudo true"' 'privileged command'
 cat "$work/pins" "$work/pins" > "$work/duplicate"
-expect 1 'duplicate pin' "$work/check" "$work/duplicate" < "$work/workflows"
+expect 1 'duplicate pin' "$work/check" "$work/duplicate" "${ci_lock_files[@]}" < "$work/workflows"
 sed 's/--hash=sha256:/--hash=sha256:X/' "$work/pins" > "$work/invalid"
-expect 1 'invalid hash' "$work/check" "$work/invalid" < "$work/workflows"
+expect 1 'invalid hash' "$work/check" "$work/invalid" "${ci_lock_files[@]}" < "$work/workflows"
+sed 's/--hash=sha256:/--hash=sha256:X/' tools/ci/locks/ci-build.txt > "$work/invalid-ci-lock"
+expect 1 'invalid hash' "$work/check" "$work/pins" "$work/invalid-ci-lock" tools/ci/locks/ci-lint.txt tools/ci/locks/ci-numpy.txt tools/ci/locks/ci-uv.txt < "$work/workflows"
 
 cd "$work"
 mock 'fake tidy' <<'SH'

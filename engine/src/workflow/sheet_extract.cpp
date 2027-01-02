@@ -10601,6 +10601,136 @@ void finalize_banded_grid_lock(Grid& grid, const std::vector<double>& s_lo,
                                const std::vector<double>& data_w,
                                const SheetLockOptions& opt, double pitch_um,
                                SheetLockReport& report);
+
+void smooth_grid_lock_shifts_rbgs(const Grid& grid, std::size_t h, std::size_t w,
+                                  const std::vector<double>& target,
+                                  const std::vector<double>& data_w,
+                                  const std::vector<double>& s_lo,
+                                  const std::vector<double>& s_hi,
+                                  const SheetLockOptions& opt,
+                                  std::vector<double>& s_cur) {
+    const std::size_t pixels = h * w;
+    const std::size_t sweeps = std::max<std::size_t>(1, opt.pixel_iterations);
+    std::vector<double> h_right(pixels, 1.0), h_down(pixels, 1.0);
+    auto update_huber = [&]() {
+        detail::parallel_chunks(h, 8, [&](std::size_t, std::size_t, std::size_t rb, std::size_t re) {
+            for (std::size_t r = rb; r < re; ++r) {
+                for (std::size_t c = 0; c < w; ++c) {
+                    const std::size_t pid = r * w + c;
+                    if (!(grid.mask.data[pid] > 0.0)) continue;
+                    if (c + 1 < w && grid.mask.data[pid + 1] > 0.0 && opt.huber_um > 0.0) {
+                        const double d = std::abs(s_cur[pid] - s_cur[pid + 1]);
+                        h_right[pid] = d > opt.huber_um ? opt.huber_um / d : 1.0;
+                    }
+                    if (r + 1 < h && grid.mask.data[pid + w] > 0.0 && opt.huber_um > 0.0) {
+                        const double d = std::abs(s_cur[pid] - s_cur[pid + w]);
+                        h_down[pid] = d > opt.huber_um ? opt.huber_um / d : 1.0;
+                    }
+                }
+            }
+        });
+    };
+
+    for (std::size_t sw = 0; sw < sweeps; ++sw) {
+        if (sw > 0 && sw % 4 == 0) update_huber();
+        for (std::size_t color = 0; color < 2; ++color) {
+            detail::parallel_chunks(h, 8, [&](std::size_t, std::size_t, std::size_t rb, std::size_t re) {
+                for (std::size_t r = rb; r < re; ++r) {
+                    for (std::size_t c = ((r + color) & 1); c < w; c += 2) {
+                        const std::size_t pid = r * w + c;
+                        if (!(grid.mask.data[pid] > 0.0)) continue;
+                        double num_s = data_w[pid] * target[pid];
+                        double den_s = data_w[pid] + opt.anchor_weight;
+                        if (c > 0 && grid.mask.data[pid - 1] > 0.0) {
+                            const double wt = opt.pixel_smoothness * h_right[pid - 1];
+                            num_s += wt * s_cur[pid - 1];
+                            den_s += wt;
+                        }
+                        if (c + 1 < w && grid.mask.data[pid + 1] > 0.0) {
+                            const double wt = opt.pixel_smoothness * h_right[pid];
+                            num_s += wt * s_cur[pid + 1];
+                            den_s += wt;
+                        }
+                        if (r > 0 && grid.mask.data[pid - w] > 0.0) {
+                            const double wt = opt.pixel_smoothness * h_down[pid - w];
+                            num_s += wt * s_cur[pid - w];
+                            den_s += wt;
+                        }
+                        if (r + 1 < h && grid.mask.data[pid + w] > 0.0) {
+                            const double wt = opt.pixel_smoothness * h_down[pid];
+                            num_s += wt * s_cur[pid + w];
+                            den_s += wt;
+                        }
+                        s_cur[pid] = (den_s > 0.0) ? std::clamp(num_s / den_s, s_lo[pid], s_hi[pid]) : 0.0;
+                    }
+                }
+            });
+        }
+    }
+}
+
+double tri_stretch_parts(const Vec& p, const Vec& q, const Vec& r, double eff_pitch,
+                         double& s_maj, double& s_min_inv) noexcept {
+    const Vec u = sub(q, p);
+    const Vec v = sub(r, q);
+    const Vec fn = cross(u, v);
+    const double jac = norm(fn);
+    if (!(jac > 1e-24 && std::isfinite(jac))) {
+        s_maj = std::numeric_limits<double>::infinity();
+        s_min_inv = std::numeric_limits<double>::infinity();
+        return std::numeric_limits<double>::infinity();
+    }
+    const double uu = dot(u, u), vv = dot(v, v), uv = dot(u, v);
+    const double major = std::sqrt(0.5 * (uu + vv + std::hypot(uu - vv, 2.0 * uv)));
+    s_maj = major / eff_pitch;
+    s_min_inv = eff_pitch * major / jac;
+    return std::max(s_maj, s_min_inv);
+}
+
+struct TriLockCheck {
+    bool bad = false;
+    bool shrink = false;
+};
+
+TriLockCheck check_grid_lock_triangle(const Vec& q0, const Vec& q1, const Vec& q2,
+                                      const Vec& c0, const Vec& c1, const Vec& c2,
+                                      std::size_t i0, std::size_t i1, std::size_t i2,
+                                      const std::vector<Vec>& pass_nrm, double eff_pitch,
+                                      const SheetLockOptions& opt, int pass) noexcept {
+    const Vec n0 = cross(sub(q1, q0), sub(q2, q1));
+    const double n0_2 = norm2(n0);
+    const Vec n1 = cross(sub(c1, c0), sub(c2, c1));
+    const double n1_2 = norm2(n1);
+    TriLockCheck chk;
+    if (opt.anti_fold_min_cos > 0.0 && n0_2 > 1e-24 &&
+        (!(n1_2 > 1e-24) || dot(n1, n0) < opt.anti_fold_min_cos * std::sqrt(n1_2 * n0_2))) {
+        chk.bad = true;
+        chk.shrink = true;
+    }
+    if (opt.pixel_max_stretch > 0.0) {
+        double s0_maj = 0.0, s0_min = 0.0, s1_maj = 0.0, s1_min = 0.0;
+        const double st0 = tri_stretch_parts(q0, q1, q2, eff_pitch, s0_maj, s0_min);
+        const double st1 = tri_stretch_parts(c0, c1, c2, eff_pitch, s1_maj, s1_min);
+        const double st_lim = std::max(opt.pixel_max_stretch,
+                                       std::isfinite(st0) ? st0 + 1e-6 : opt.pixel_max_stretch);
+        if (!std::isfinite(st1) || st1 > st_lim) {
+            chk.bad = true;
+            if (!std::isfinite(st1) || s1_min > st_lim || pass >= 8) chk.shrink = true;
+        }
+    }
+    if (n0_2 > 1e-24 && n1_2 > 1e-24) {
+        const double n1_len = std::sqrt(n1_2);
+        for (std::size_t q : {i0, i1, i2}) {
+            const double pn2 = norm2(pass_nrm[q]);
+            if (pn2 > 1e-24 && dot(pass_nrm[q], n1) < 0.05 * std::sqrt(pn2) * n1_len) {
+                chk.bad = true;
+                chk.shrink = true;
+                break;
+            }
+        }
+    }
+    return chk;
+}
 }  // namespace
 
 void refine_grid_to_sheet(Grid& grid, const Array& field, const Geometry& field_geometry,
@@ -10766,63 +10896,7 @@ void refine_grid_to_sheet(Grid& grid, const Array& field, const Geometry& field_
     });
 
     // Red-Black Gauss-Seidel Huber-IRLS smoothing sweeps on covered pixels.
-    const std::size_t sweeps = std::max<std::size_t>(1, opt.pixel_iterations);
-    std::vector<double> h_right(pixels, 1.0), h_down(pixels, 1.0);
-    auto update_huber = [&]() {
-        detail::parallel_chunks(h, 8, [&](std::size_t, std::size_t, std::size_t rb, std::size_t re) {
-            for (std::size_t r = rb; r < re; ++r) {
-                for (std::size_t c = 0; c < w; ++c) {
-                    const std::size_t pid = r * w + c;
-                    if (!(grid.mask.data[pid] > 0.0)) continue;
-                    if (c + 1 < w && grid.mask.data[pid + 1] > 0.0 && opt.huber_um > 0.0) {
-                        const double d = std::abs(s_cur[pid] - s_cur[pid + 1]);
-                        h_right[pid] = d > opt.huber_um ? opt.huber_um / d : 1.0;
-                    }
-                    if (r + 1 < h && grid.mask.data[pid + w] > 0.0 && opt.huber_um > 0.0) {
-                        const double d = std::abs(s_cur[pid] - s_cur[pid + w]);
-                        h_down[pid] = d > opt.huber_um ? opt.huber_um / d : 1.0;
-                    }
-                }
-            }
-        });
-    };
-
-    for (std::size_t sw = 0; sw < sweeps; ++sw) {
-        if (sw > 0 && sw % 4 == 0) update_huber();
-        for (std::size_t color = 0; color < 2; ++color) {
-            detail::parallel_chunks(h, 8, [&](std::size_t, std::size_t, std::size_t rb, std::size_t re) {
-                for (std::size_t r = rb; r < re; ++r) {
-                    for (std::size_t c = ((r + color) & 1); c < w; c += 2) {
-                        const std::size_t pid = r * w + c;
-                        if (!(grid.mask.data[pid] > 0.0)) continue;
-                        double num_s = data_w[pid] * target[pid];
-                        double den_s = data_w[pid] + opt.anchor_weight;
-                        if (c > 0 && grid.mask.data[pid - 1] > 0.0) {
-                            const double wt = opt.pixel_smoothness * h_right[pid - 1];
-                            num_s += wt * s_cur[pid - 1];
-                            den_s += wt;
-                        }
-                        if (c + 1 < w && grid.mask.data[pid + 1] > 0.0) {
-                            const double wt = opt.pixel_smoothness * h_right[pid];
-                            num_s += wt * s_cur[pid + 1];
-                            den_s += wt;
-                        }
-                        if (r > 0 && grid.mask.data[pid - w] > 0.0) {
-                            const double wt = opt.pixel_smoothness * h_down[pid - w];
-                            num_s += wt * s_cur[pid - w];
-                            den_s += wt;
-                        }
-                        if (r + 1 < h && grid.mask.data[pid + w] > 0.0) {
-                            const double wt = opt.pixel_smoothness * h_down[pid];
-                            num_s += wt * s_cur[pid + w];
-                            den_s += wt;
-                        }
-                        s_cur[pid] = (den_s > 0.0) ? std::clamp(num_s / den_s, s_lo[pid], s_hi[pid]) : 0.0;
-                    }
-                }
-            });
-        }
-    }
+    smooth_grid_lock_shifts_rbgs(grid, h, w, target, data_w, s_lo, s_hi, opt, s_cur);
 
     // Apply bounded shifts and preserve prior normals and pre-lock geometry.
     std::vector<Vec> p0_all(pixels, {0.0, 0.0, 0.0});
@@ -10894,23 +10968,6 @@ void refine_grid_to_sheet(Grid& grid, const Array& field, const Geometry& field_
             }
             eff_pitch = edge_lens.empty() ? 1.0 : std::max(median_inplace(edge_lens), 1e-6);
         }
-        auto tri_stretch_parts = [&](const Vec& p, const Vec& q, const Vec& r,
-                                     double& s_maj, double& s_min_inv) noexcept -> double {
-            const Vec u = sub(q, p);
-            const Vec v = sub(r, q);
-            const Vec fn = cross(u, v);
-            const double jac = norm(fn);
-            if (!(jac > 1e-24 && std::isfinite(jac))) {
-                s_maj = std::numeric_limits<double>::infinity();
-                s_min_inv = std::numeric_limits<double>::infinity();
-                return std::numeric_limits<double>::infinity();
-            }
-            const double uu = dot(u, u), vv = dot(v, v), uv = dot(u, v);
-            const double major = std::sqrt(0.5 * (uu + vv + std::hypot(uu - vv, 2.0 * uv)));
-            s_maj = major / eff_pitch;
-            s_min_inv = eff_pitch * major / jac;
-            return std::max(s_maj, s_min_inv);
-        };
         auto for_each_active_tri = [&](auto&& fn) {
             for (std::size_t r = 1; r < h; ++r) {
                 for (std::size_t c = 1; c < w; ++c) {
@@ -10954,42 +11011,13 @@ void refine_grid_to_sheet(Grid& grid, const Array& field, const Geometry& field_
                 const Vec& q0 = p0_all[i0];
                 const Vec& q1 = p0_all[i1];
                 const Vec& q2 = p0_all[i2];
-                const Vec n0 = cross(sub(q1, q0), sub(q2, q1));
-                const double n0_2 = norm2(n0);
                 const Vec c0 = get_xyz_pid(i0);
                 const Vec c1 = get_xyz_pid(i1);
                 const Vec c2 = get_xyz_pid(i2);
-                const Vec n1 = cross(sub(c1, c0), sub(c2, c1));
-                const double n1_2 = norm2(n1);
-                bool tri_bad = false;
-                bool tri_shrink = false;
-                if (opt.anti_fold_min_cos > 0.0 && n0_2 > 1e-24 &&
-                    (!(n1_2 > 1e-24) || dot(n1, n0) < opt.anti_fold_min_cos * std::sqrt(n1_2 * n0_2))) {
-                    tri_bad = true;
-                    tri_shrink = true;
-                }
-                if (opt.pixel_max_stretch > 0.0) {
-                    double s0_maj = 0.0, s0_min = 0.0, s1_maj = 0.0, s1_min = 0.0;
-                    const double st0 = tri_stretch_parts(q0, q1, q2, s0_maj, s0_min);
-                    const double st1 = tri_stretch_parts(c0, c1, c2, s1_maj, s1_min);
-                    const double st_lim = std::max(opt.pixel_max_stretch,
-                                                   std::isfinite(st0) ? st0 + 1e-6 : opt.pixel_max_stretch);
-                    if (!std::isfinite(st1) || st1 > st_lim) {
-                        tri_bad = true;
-                        if (!std::isfinite(st1) || s1_min > st_lim || pass >= 8) tri_shrink = true;
-                    }
-                }
-                if (n0_2 > 1e-24 && n1_2 > 1e-24) {
-                    const double n1_len = std::sqrt(n1_2);
-                    for (std::size_t q : {i0, i1, i2}) {
-                        const double pn2 = norm2(pass_nrm[q]);
-                        if (pn2 > 1e-24 && dot(pass_nrm[q], n1) < 0.05 * std::sqrt(pn2) * n1_len) {
-                            tri_bad = true;
-                            tri_shrink = true;
-                            break;
-                        }
-                    }
-                }
+                const TriLockCheck chk = check_grid_lock_triangle(
+                    q0, q1, q2, c0, c1, c2, i0, i1, i2, pass_nrm, eff_pitch, opt, pass);
+                bool tri_bad = chk.bad;
+                bool tri_shrink = chk.shrink;
                 if (target_base) {
                     const Vec ctr0 = scale(add(add(q0, q1), q2), 1.0 / 3.0);
                     const Vec ctr1 = scale(add(add(c0, c1), c2), 1.0 / 3.0);
@@ -12645,6 +12673,225 @@ bool is_safe_bundle_filename(const std::string& name) noexcept {
            name != "." && name != "..";
 }
 
+bool apply_unanchored_component_policy(
+    PhaseCalibrationLattice& out,
+    const PhaseCalibrationOptions& opt,
+    const TurnOptions& turn,
+    std::size_t node_count,
+    std::size_t unanchored_probes,
+    const std::vector<std::vector<std::size_t>>& comp_lists,
+    const std::vector<std::uint8_t>& comp_anchored,
+    std::vector<double>& w_drv,
+    const std::vector<double>& phi_drv,
+    std::vector<std::size_t>& active_nodes,
+    double& w_drv_sum) {
+    if (out.probes_accepted > 0) {
+        out.unanchored_probe_fraction =
+            static_cast<double>(unanchored_probes) / static_cast<double>(out.probes_accepted);
+    }
+    if (opt.unanchored_policy == "fail" && out.unanchored_components > 0) {
+        throw std::runtime_error(
+            "phase_calibration: unanchored component(s) without physical anchor: " +
+            std::to_string(out.unanchored_components));
+    }
+    if (opt.unanchored_policy == "zero" && out.unanchored_components > 0) {
+        for (std::size_t c = 0; c < comp_lists.size(); ++c) {
+            if (comp_anchored[c]) continue;
+            for (std::size_t idx : comp_lists[c]) w_drv[idx] = 0.0;
+        }
+        active_nodes.clear();
+        w_drv_sum = 0.0;
+        double err_before_sq = 0.0;
+        for (std::size_t i = 0; i < node_count; ++i) {
+            if (!(w_drv[i] > 0.0)) continue;
+            active_nodes.push_back(i);
+            w_drv_sum += w_drv[i];
+            const double e0 = wrap_half_turn(phi_drv[i] - turn.phase);
+            err_before_sq += w_drv[i] * e0 * e0;
+        }
+        out.probes_accepted = active_nodes.size();
+        if (active_nodes.empty() || !(w_drv_sum > 1e-12)) {
+            out.wrapped_error_before_rms = 0.0;
+            out.wrapped_error_after_rms = 0.0;
+            return false;
+        }
+        out.wrapped_error_before_rms = std::sqrt(err_before_sq / w_drv_sum);
+    }
+    return true;
+}
+
+template <typename SolveFn>
+void run_phase_calibration_irls(
+    PhaseCalibrationLattice& out,
+    const PhaseCalibrationOptions& opt,
+    const TurnOptions& turn,
+    std::size_t pcg_budget,
+    const std::vector<std::vector<std::size_t>>& comp_lists,
+    const std::vector<double>& comp_weights,
+    const std::vector<std::uint8_t>& comp_anchored,
+    const std::vector<std::uint8_t>& comp_has_ext,
+    const std::vector<std::size_t>& active_nodes,
+    const std::vector<double>& w_drv,
+    double w_drv_sum,
+    const std::vector<double>& phi_drv,
+    const std::vector<std::uint8_t>& is_open_anchor,
+    const std::vector<double>& ext_w_sum,
+    const std::vector<double>& ext_dp_sum,
+    std::vector<double>& u_cur,
+    std::vector<double>& w_eff,
+    std::vector<double>& rhs,
+    std::vector<double>& x_sol,
+    SolveFn&& solve_pcg) {
+    // When multiple disconnected MST components exist, align non-externally-anchored secondary
+    // components by a rigid integer shift to the harmonic extension of all anchored components
+    // jointly (or the dominant component when none are anchored) before joint IRLS.
+    if (comp_lists.size() > 1 && opt.unanchored_policy != "zero") {
+        std::size_t main_c = 0;
+        for (std::size_t c = 1; c < comp_lists.size(); ++c) {
+            if (comp_weights[c] > comp_weights[main_c]) main_c = c;
+        }
+        std::fill(w_eff.begin(), w_eff.end(), 0.0);
+        std::fill(rhs.begin(), rhs.end(), 0.0);
+        const bool use_anchored_seed = (out.anchored_components > 0);
+        for (std::size_t c = 0; c < comp_lists.size(); ++c) {
+            const bool is_ref = use_anchored_seed ? (comp_anchored[c] != 0) : (c == main_c);
+            if (!is_ref) continue;
+            for (std::size_t i : comp_lists[c]) {
+                if (w_drv[i] > 0.0) {
+                    w_eff[i] = w_drv[i];
+                    rhs[i] = w_drv[i] * u_cur[i];
+                }
+                if (ext_w_sum[i] > 0.0) {
+                    w_eff[i] += 25.0 * ext_w_sum[i];
+                    rhs[i] += 25.0 * ext_dp_sum[i];
+                }
+            }
+        }
+        solve_pcg(std::max(opt.smoothness, 1.0), pcg_budget);
+        for (std::size_t c = 0; c < comp_lists.size(); ++c) {
+            const bool is_ref = use_anchored_seed ? (comp_anchored[c] != 0) : (c == main_c);
+            if (is_ref || comp_has_ext[c] || !(comp_weights[c] > 1e-12)) continue;
+            double diff_sum = 0.0;
+            for (std::size_t i : comp_lists[c]) diff_sum += w_drv[i] * (x_sol[i] - u_cur[i]);
+            const double int_shift = std::round(diff_sum / comp_weights[c]);
+            if (int_shift != 0.0) {
+                for (std::size_t i : comp_lists[c]) u_cur[i] += int_shift;
+            }
+        }
+        std::fill(x_sol.begin(), x_sol.end(), 0.0);
+    }
+
+    // Record Stage-1 unwrapped target diagnostics (after component extrapolation).
+    {
+        double umin = std::numeric_limits<double>::infinity();
+        double umax = -std::numeric_limits<double>::infinity();
+        std::size_t uout = 0;
+        for (std::size_t i : active_nodes) {
+            umin = std::min(umin, u_cur[i]);
+            umax = std::max(umax, u_cur[i]);
+            if (std::abs(u_cur[i]) > opt.max_correction_turns) ++uout;
+        }
+        out.unwrapped_min = std::isfinite(umin) ? umin : 0.0;
+        out.unwrapped_max = std::isfinite(umax) ? umax : 0.0;
+        out.unwrapped_outside_limit_nodes = uout;
+    }
+
+    for (std::size_t it = 0; it < opt.irls_iterations; ++it) {
+        std::fill(w_eff.begin(), w_eff.end(), 0.0);
+        std::fill(rhs.begin(), rhs.end(), 0.0);
+        for (std::size_t i : active_nodes) {
+            if (it > 0 && ext_w_sum[i] == 0.0 && !is_open_anchor[i]) {
+                // Only snap an isolated MST branch slip when the smooth field already agrees
+                // closely with the wrapped probe (|w_err| < 0.20 turns) while differing from
+                // the old branch by an integer turn; never collapse attenuated wave peaks or
+                // shift externally anchored or open-sheet anchor nodes.
+                const double w_err = wrap_half_turn(phi_drv[i] - turn.phase - x_sol[i]);
+                const double u_cand = x_sol[i] + w_err;
+                const double int_jump = std::round(u_cand - u_cur[i]);
+                if (int_jump != 0.0 && std::abs(w_err) < 0.20 &&
+                    std::abs(x_sol[i] - u_cur[i]) > 0.70) {
+                    u_cur[i] = u_cand;
+                    ++out.irls_int_jumps;
+                }
+            }
+            const double res = (it == 0) ? 0.0 : std::abs(x_sol[i] - u_cur[i]);
+            const double hw = (res <= opt.huber_turns) ? 1.0 : (opt.huber_turns / res);
+            w_eff[i] = w_drv[i] * hw;
+            rhs[i] = w_eff[i] * u_cur[i];
+            if (ext_w_sum[i] > 0.0) {
+                w_eff[i] += 25.0 * ext_w_sum[i];
+                rhs[i] += 25.0 * ext_dp_sum[i];
+            }
+        }
+        solve_pcg(opt.smoothness, pcg_budget);
+    }
+
+    {
+        double irls_err_sq = 0.0;
+        for (std::size_t i : active_nodes) {
+            const double ea = wrap_half_turn(phi_drv[i] - turn.phase - x_sol[i]);
+            irls_err_sq += w_drv[i] * ea * ea;
+        }
+        out.irls_wrapped_error_rms = std::sqrt(irls_err_sq / w_drv_sum);
+    }
+}
+
+template <typename AnchorT, typename EvalAnchorFn>
+void finalize_phase_calibration_diagnostics(
+    PhaseCalibrationLattice& out,
+    const TurnOptions& turn,
+    const std::vector<std::size_t>& active_nodes,
+    const std::vector<double>& x_sol,
+    const std::vector<std::uint8_t>& is_open_anchor,
+    const std::vector<double>& phi_drv,
+    const std::vector<double>& w_drv,
+    double w_drv_sum,
+    const std::vector<AnchorT>& resolved_anchors,
+    double max_abs,
+    double max_grad_mm,
+    double max_slope,
+    EvalAnchorFn&& eval_anchor) {
+    double err_after_sq = 0.0;
+    std::vector<double> signed_corrs, abs_corrs, oa_corrs;
+    signed_corrs.reserve(active_nodes.size());
+    abs_corrs.reserve(active_nodes.size());
+    std::size_t oa_gt_half = 0;
+    for (std::size_t i : active_nodes) {
+        const double dp = x_sol[i];
+        signed_corrs.push_back(dp);
+        abs_corrs.push_back(std::abs(dp));
+        if (is_open_anchor[i]) {
+            oa_corrs.push_back(dp);
+            if (std::abs(dp) > 0.5) ++oa_gt_half;
+        }
+        const double ea = wrap_half_turn(phi_drv[i] - turn.phase - dp);
+        err_after_sq += w_drv[i] * ea * ea;
+    }
+    if (!oa_corrs.empty()) {
+        out.open_anchor_dp_median = percentile(oa_corrs, 0.5);
+        out.open_anchor_dp_p05 = percentile(oa_corrs, 0.05);
+        out.open_anchor_dp_p95 = percentile(oa_corrs, 0.95);
+        out.open_anchor_abs_gt_half_frac =
+            static_cast<double>(oa_gt_half) / static_cast<double>(oa_corrs.size());
+    }
+    if (!resolved_anchors.empty()) {
+        double a_sq = 0.0;
+        for (const auto& ra : resolved_anchors) {
+            const double dp_i = eval_anchor(ra);
+            const double r = (ra.L_raw - dp_i) - ra.target_level;
+            a_sq += r * r;
+        }
+        out.anchor_integer_residual_rms =
+            std::sqrt(a_sq / static_cast<double>(resolved_anchors.size()));
+    }
+    out.wrapped_error_after_rms = std::sqrt(err_after_sq / w_drv_sum);
+    out.correction_turns_median = percentile(signed_corrs, 0.5);
+    out.correction_turns_p95_abs = percentile(abs_corrs, 0.95);
+    out.correction_turns_max_abs = max_abs;
+    out.max_grad_turns_per_mm = max_grad_mm;
+    out.max_slope_ratio = max_slope;
+}
+
 }  // namespace
 
 PhaseCalibrationLattice calibrate_field_phase_3d(
@@ -13954,37 +14201,10 @@ PhaseCalibrationLattice calibrate_field_phase_3d(
             comp_anchored.push_back(is_anch ? 1 : 0);
             comp_has_ext.push_back(has_ext ? 1 : 0);
         }
-        if (out.probes_accepted > 0) {
-            out.unanchored_probe_fraction =
-                static_cast<double>(unanchored_probes) / static_cast<double>(out.probes_accepted);
-        }
-        if (opt.unanchored_policy == "fail" && out.unanchored_components > 0) {
-            throw std::runtime_error(
-                "phase_calibration: unanchored component(s) without physical anchor: " +
-                std::to_string(out.unanchored_components));
-        }
-        if (opt.unanchored_policy == "zero" && out.unanchored_components > 0) {
-            for (std::size_t c = 0; c < comp_lists.size(); ++c) {
-                if (comp_anchored[c]) continue;
-                for (std::size_t idx : comp_lists[c]) w_drv[idx] = 0.0;
-            }
-            active_nodes.clear();
-            w_drv_sum = 0.0;
-            err_before_sq = 0.0;
-            for (std::size_t i = 0; i < M; ++i) {
-                if (!(w_drv[i] > 0.0)) continue;
-                active_nodes.push_back(i);
-                w_drv_sum += w_drv[i];
-                const double e0 = wrap_half_turn(phi_drv[i] - turn.phase);
-                err_before_sq += w_drv[i] * e0 * e0;
-            }
-            out.probes_accepted = active_nodes.size();
-            if (active_nodes.empty() || !(w_drv_sum > 1e-12)) {
-                out.wrapped_error_before_rms = 0.0;
-                out.wrapped_error_after_rms = 0.0;
-                return out;
-            }
-            out.wrapped_error_before_rms = std::sqrt(err_before_sq / w_drv_sum);
+        if (!apply_unanchored_component_policy(
+                out, opt, turn, M, unanchored_probes, comp_lists, comp_anchored,
+                w_drv, phi_drv, active_nodes, w_drv_sum)) {
+            return out;
         }
 
         // Cycle-consistent Huber Edge-IRLS unwrapping per component (replaces bare MST drift),
@@ -14396,91 +14616,10 @@ PhaseCalibrationLattice calibrate_field_phase_3d(
         };
 
         const std::size_t pcg_budget = std::max<std::size_t>(600, 8 * (nz_s + nw_s + 64));
-        if (comp_lists.size() > 1 && opt.unanchored_policy != "zero") {
-            std::size_t main_c = 0;
-            for (std::size_t c = 1; c < comp_lists.size(); ++c) {
-                if (comp_weights[c] > comp_weights[main_c]) main_c = c;
-            }
-            std::fill(w_eff.begin(), w_eff.end(), 0.0);
-            std::fill(rhs.begin(), rhs.end(), 0.0);
-            const bool use_anchored_seed = (out.anchored_components > 0);
-            for (std::size_t c = 0; c < comp_lists.size(); ++c) {
-                const bool is_ref = use_anchored_seed ? (comp_anchored[c] != 0) : (c == main_c);
-                if (!is_ref) continue;
-                for (std::size_t i : comp_lists[c]) {
-                    if (w_drv[i] > 0.0) {
-                        w_eff[i] = w_drv[i];
-                        rhs[i] = w_drv[i] * u_cur[i];
-                    }
-                    if (ext_w_sum[i] > 0.0) {
-                        w_eff[i] += 25.0 * ext_w_sum[i];
-                        rhs[i] += 25.0 * ext_dp_sum[i];
-                    }
-                }
-            }
-            solve_csr_pcg(std::max(opt.smoothness, 1.0), pcg_budget);
-            for (std::size_t c = 0; c < comp_lists.size(); ++c) {
-                const bool is_ref = use_anchored_seed ? (comp_anchored[c] != 0) : (c == main_c);
-                if (is_ref || comp_has_ext[c] || !(comp_weights[c] > 1e-12)) continue;
-                double diff_sum = 0.0;
-                for (std::size_t i : comp_lists[c]) diff_sum += w_drv[i] * (x_sol[i] - u_cur[i]);
-                const double int_shift = std::round(diff_sum / comp_weights[c]);
-                if (int_shift != 0.0) {
-                    for (std::size_t i : comp_lists[c]) u_cur[i] += int_shift;
-                }
-            }
-            std::fill(x_sol.begin(), x_sol.end(), 0.0);
-        }
-
-        // Record Stage-1 unwrapped target diagnostics (after component extrapolation).
-        {
-            double umin = std::numeric_limits<double>::infinity();
-            double umax = -std::numeric_limits<double>::infinity();
-            std::size_t uout = 0;
-            for (std::size_t i : active_nodes) {
-                umin = std::min(umin, u_cur[i]);
-                umax = std::max(umax, u_cur[i]);
-                if (std::abs(u_cur[i]) > opt.max_correction_turns) ++uout;
-            }
-            out.unwrapped_min = std::isfinite(umin) ? umin : 0.0;
-            out.unwrapped_max = std::isfinite(umax) ? umax : 0.0;
-            out.unwrapped_outside_limit_nodes = uout;
-        }
-
-        for (std::size_t it = 0; it < opt.irls_iterations; ++it) {
-            std::fill(w_eff.begin(), w_eff.end(), 0.0);
-            std::fill(rhs.begin(), rhs.end(), 0.0);
-            for (std::size_t i : active_nodes) {
-                if (it > 0 && ext_w_sum[i] == 0.0 && !is_open_anchor[i]) {
-                    const double w_err = wrap_half_turn(phi_drv[i] - turn.phase - x_sol[i]);
-                    const double u_cand = x_sol[i] + w_err;
-                    const double int_jump = std::round(u_cand - u_cur[i]);
-                    if (int_jump != 0.0 && std::abs(w_err) < 0.20 &&
-                        std::abs(x_sol[i] - u_cur[i]) > 0.70) {
-                        u_cur[i] = u_cand;
-                        ++out.irls_int_jumps;
-                    }
-                }
-                const double res = (it == 0) ? 0.0 : std::abs(x_sol[i] - u_cur[i]);
-                const double hw = (res <= opt.huber_turns) ? 1.0 : (opt.huber_turns / res);
-                w_eff[i] = w_drv[i] * hw;
-                rhs[i] = w_eff[i] * u_cur[i];
-                if (ext_w_sum[i] > 0.0) {
-                    w_eff[i] += 25.0 * ext_w_sum[i];
-                    rhs[i] += 25.0 * ext_dp_sum[i];
-                }
-            }
-            solve_csr_pcg(opt.smoothness, pcg_budget);
-        }
-
-        {
-            double irls_err_sq = 0.0;
-            for (std::size_t i : active_nodes) {
-                const double ea = wrap_half_turn(phi_drv[i] - turn.phase - x_sol[i]);
-                irls_err_sq += w_drv[i] * ea * ea;
-            }
-            out.irls_wrapped_error_rms = std::sqrt(irls_err_sq / w_drv_sum);
-        }
+        run_phase_calibration_irls(
+            out, opt, turn, pcg_budget, comp_lists, comp_weights, comp_anchored, comp_has_ext,
+            active_nodes, w_drv, w_drv_sum, phi_drv, is_open_anchor, ext_w_sum, ext_dp_sum,
+            u_cur, w_eff, rhs, x_sol, solve_csr_pcg);
 
         // Stage 3A: One-sided local monotonicity guard (no global smoothness escalation or global damp_s).
         auto edge_pos_slope = [&](const RawEdge& e) noexcept -> double {
@@ -14689,45 +14828,10 @@ PhaseCalibrationLattice calibrate_field_phase_3d(
             measure_scroll_bounds(min_val, max_val, max_abs, max_grad_mm, max_slope);
         }
 
-        double err_after_sq = 0.0;
-        std::vector<double> signed_corrs, abs_corrs, oa_corrs;
-        signed_corrs.reserve(active_nodes.size());
-        abs_corrs.reserve(active_nodes.size());
-        std::size_t oa_gt_half = 0;
-        for (std::size_t i : active_nodes) {
-            const double dp = x_sol[i];
-            signed_corrs.push_back(dp);
-            abs_corrs.push_back(std::abs(dp));
-            if (is_open_anchor[i]) {
-                oa_corrs.push_back(dp);
-                if (std::abs(dp) > 0.5) ++oa_gt_half;
-            }
-            const double ea = wrap_half_turn(phi_drv[i] - turn.phase - dp);
-            err_after_sq += w_drv[i] * ea * ea;
-        }
-        if (!oa_corrs.empty()) {
-            out.open_anchor_dp_median = percentile(oa_corrs, 0.5);
-            out.open_anchor_dp_p05 = percentile(oa_corrs, 0.05);
-            out.open_anchor_dp_p95 = percentile(oa_corrs, 0.95);
-            out.open_anchor_abs_gt_half_frac =
-                static_cast<double>(oa_gt_half) / static_cast<double>(oa_corrs.size());
-        }
-        if (!resolved_anchors.empty()) {
-            double a_sq = 0.0;
-            for (const auto& ra : resolved_anchors) {
-                const double dp_i = sidx.eval(ra.xyz, ra.w_a);
-                const double r = (ra.L_raw - dp_i) - ra.target_level;
-                a_sq += r * r;
-            }
-            out.anchor_integer_residual_rms =
-                std::sqrt(a_sq / static_cast<double>(resolved_anchors.size()));
-        }
-        out.wrapped_error_after_rms = std::sqrt(err_after_sq / w_drv_sum);
-        out.correction_turns_median = percentile(signed_corrs, 0.5);
-        out.correction_turns_p95_abs = percentile(abs_corrs, 0.95);
-        out.correction_turns_max_abs = max_abs;
-        out.max_grad_turns_per_mm = max_grad_mm;
-        out.max_slope_ratio = max_slope;
+        finalize_phase_calibration_diagnostics(
+            out, turn, active_nodes, x_sol, is_open_anchor, phi_drv, w_drv, w_drv_sum,
+            resolved_anchors, max_abs, max_grad_mm, max_slope,
+            [&](const ResolvedAnchor& ra) { return sidx.eval(ra.xyz, ra.w_a); });
         return out;
     }
 
@@ -15156,37 +15260,10 @@ PhaseCalibrationLattice calibrate_field_phase_3d(
         comp_anchored.push_back(is_anch ? 1 : 0);
         comp_has_ext.push_back(has_ext ? 1 : 0);
     }
-    if (out.probes_accepted > 0) {
-        out.unanchored_probe_fraction =
-            static_cast<double>(unanchored_probes) / static_cast<double>(out.probes_accepted);
-    }
-    if (opt.unanchored_policy == "fail" && out.unanchored_components > 0) {
-        throw std::runtime_error(
-            "phase_calibration: unanchored component(s) without physical anchor: " +
-            std::to_string(out.unanchored_components));
-    }
-    if (opt.unanchored_policy == "zero" && out.unanchored_components > 0) {
-        for (std::size_t c = 0; c < comp_lists.size(); ++c) {
-            if (comp_anchored[c]) continue;
-            for (std::size_t idx : comp_lists[c]) w_drv[idx] = 0.0;
-        }
-        active_nodes.clear();
-        w_drv_sum = 0.0;
-        err_before_sq = 0.0;
-        for (std::size_t i = 0; i < N; ++i) {
-            if (!(w_drv[i] > 0.0)) continue;
-            active_nodes.push_back(i);
-            w_drv_sum += w_drv[i];
-            const double e0 = wrap_half_turn(phi_drv[i] - turn.phase);
-            err_before_sq += w_drv[i] * e0 * e0;
-        }
-        out.probes_accepted = active_nodes.size();
-        if (active_nodes.empty() || !(w_drv_sum > 1e-12)) {
-            out.wrapped_error_before_rms = 0.0;
-            out.wrapped_error_after_rms = 0.0;
-            return out;
-        }
-        out.wrapped_error_before_rms = std::sqrt(err_before_sq / w_drv_sum);
+    if (!apply_unanchored_component_policy(
+            out, opt, turn, N, unanchored_probes, comp_lists, comp_anchored,
+            w_drv, phi_drv, active_nodes, w_drv_sum)) {
+        return out;
     }
 
     // 6. Stage 2: Globally smooth anisotropic 3D Weighted Huber-IRLS field solve via Jacobi-PCG.
@@ -15321,98 +15398,10 @@ PhaseCalibrationLattice calibrate_field_phase_3d(
 
     const std::size_t pcg_budget = std::max<std::size_t>(600, 6 * (gx + gy + gz));
 
-    // When multiple disconnected MST components exist, align non-externally-anchored secondary
-    // components by a rigid integer shift to the harmonic extension of all anchored components
-    // jointly (or the dominant component when none are anchored) before joint IRLS.
-    if (comp_lists.size() > 1 && opt.unanchored_policy != "zero") {
-        std::size_t main_c = 0;
-        for (std::size_t c = 1; c < comp_lists.size(); ++c) {
-            if (comp_weights[c] > comp_weights[main_c]) main_c = c;
-        }
-        std::fill(w_eff.begin(), w_eff.end(), 0.0);
-        std::fill(rhs.begin(), rhs.end(), 0.0);
-        const bool use_anchored_seed = (out.anchored_components > 0);
-        for (std::size_t c = 0; c < comp_lists.size(); ++c) {
-            const bool is_ref = use_anchored_seed ? (comp_anchored[c] != 0) : (c == main_c);
-            if (!is_ref) continue;
-            for (std::size_t i : comp_lists[c]) {
-                if (w_drv[i] > 0.0) {
-                    w_eff[i] = w_drv[i];
-                    rhs[i] = w_drv[i] * u_cur[i];
-                }
-                if (ext_w_sum[i] > 0.0) {
-                    w_eff[i] += 25.0 * ext_w_sum[i];
-                    rhs[i] += 25.0 * ext_dp_sum[i];
-                }
-            }
-        }
-        solve_spd_pcg(std::max(opt.smoothness, 1.0), pcg_budget);
-        for (std::size_t c = 0; c < comp_lists.size(); ++c) {
-            const bool is_ref = use_anchored_seed ? (comp_anchored[c] != 0) : (c == main_c);
-            if (is_ref || comp_has_ext[c] || !(comp_weights[c] > 1e-12)) continue;
-            double diff_sum = 0.0;
-            for (std::size_t i : comp_lists[c]) diff_sum += w_drv[i] * (x_sol[i] - u_cur[i]);
-            const double int_shift = std::round(diff_sum / comp_weights[c]);
-            if (int_shift != 0.0) {
-                for (std::size_t i : comp_lists[c]) u_cur[i] += int_shift;
-            }
-        }
-        std::fill(x_sol.begin(), x_sol.end(), 0.0);
-    }
-
-    // Record Stage-1 unwrapped target diagnostics (after component extrapolation).
-    {
-        double umin = std::numeric_limits<double>::infinity();
-        double umax = -std::numeric_limits<double>::infinity();
-        std::size_t uout = 0;
-        for (std::size_t i : active_nodes) {
-            umin = std::min(umin, u_cur[i]);
-            umax = std::max(umax, u_cur[i]);
-            if (std::abs(u_cur[i]) > opt.max_correction_turns) ++uout;
-        }
-        out.unwrapped_min = std::isfinite(umin) ? umin : 0.0;
-        out.unwrapped_max = std::isfinite(umax) ? umax : 0.0;
-        out.unwrapped_outside_limit_nodes = uout;
-    }
-
-    for (std::size_t it = 0; it < opt.irls_iterations; ++it) {
-        std::fill(w_eff.begin(), w_eff.end(), 0.0);
-        std::fill(rhs.begin(), rhs.end(), 0.0);
-        for (std::size_t i : active_nodes) {
-            if (it > 0 && ext_w_sum[i] == 0.0 && !is_open_anchor[i]) {
-                // Only snap an isolated MST branch slip when the smooth field already agrees
-                // closely with the wrapped probe (|w_err| < 0.20 turns) while differing from
-                // the old branch by an integer turn; never collapse attenuated wave peaks or
-                // shift externally anchored or open-sheet anchor nodes.
-                const double w_err = wrap_half_turn(phi_drv[i] - turn.phase - x_sol[i]);
-                const double u_cand = x_sol[i] + w_err;
-                const double int_jump = std::round(u_cand - u_cur[i]);
-                if (int_jump != 0.0 && std::abs(w_err) < 0.20 &&
-                    std::abs(x_sol[i] - u_cur[i]) > 0.70) {
-                    u_cur[i] = u_cand;
-                    ++out.irls_int_jumps;
-                }
-            }
-            const double res = (it == 0) ? 0.0 : std::abs(x_sol[i] - u_cur[i]);
-            const double hw = (res <= opt.huber_turns) ? 1.0 : (opt.huber_turns / res);
-            w_eff[i] = w_drv[i] * hw;
-            rhs[i] = w_eff[i] * u_cur[i];
-            if (ext_w_sum[i] > 0.0) {
-                w_eff[i] += 25.0 * ext_w_sum[i];
-                rhs[i] += 25.0 * ext_dp_sum[i];
-            }
-        }
-        solve_spd_pcg(opt.smoothness, pcg_budget);
-    }
-
-    {
-        double irls_err_sq = 0.0;
-        for (std::size_t i : active_nodes) {
-            const double ea = wrap_half_turn(phi_drv[i] - turn.phase - x_sol[i]);
-            irls_err_sq += w_drv[i] * ea * ea;
-        }
-        out.irls_wrapped_error_rms = std::sqrt(irls_err_sq / w_drv_sum);
-    }
+    run_phase_calibration_irls(
+        out, opt, turn, pcg_budget, comp_lists, comp_weights, comp_anchored, comp_has_ext,
+        active_nodes, w_drv, w_drv_sum, phi_drv, is_open_anchor, ext_w_sum, ext_dp_sum,
+        u_cur, w_eff, rhs, x_sol, solve_spd_pcg);
 
     // Align global constant phase offset modulo 1 when no external anchors fix the integer branch;
     // pick round(weighted mean) over anchored active nodes (or all active nodes) unless minimax
@@ -15580,45 +15569,10 @@ PhaseCalibrationLattice calibrate_field_phase_3d(
     }
 
     // 8. Final non-stale diagnostics on the delivered delta_phi lattice.
-    double err_after_sq = 0.0;
-    std::vector<double> signed_corrs, abs_corrs, oa_corrs;
-    signed_corrs.reserve(active_nodes.size());
-    abs_corrs.reserve(active_nodes.size());
-    std::size_t oa_gt_half = 0;
-    for (std::size_t i : active_nodes) {
-        const double dp = x_sol[i];
-        signed_corrs.push_back(dp);
-        abs_corrs.push_back(std::abs(dp));
-        if (is_open_anchor[i]) {
-            oa_corrs.push_back(dp);
-            if (std::abs(dp) > 0.5) ++oa_gt_half;
-        }
-        const double ea = wrap_half_turn(phi_drv[i] - turn.phase - dp);
-        err_after_sq += w_drv[i] * ea * ea;
-    }
-    if (!oa_corrs.empty()) {
-        out.open_anchor_dp_median = percentile(oa_corrs, 0.5);
-        out.open_anchor_dp_p05 = percentile(oa_corrs, 0.05);
-        out.open_anchor_dp_p95 = percentile(oa_corrs, 0.95);
-        out.open_anchor_abs_gt_half_frac =
-            static_cast<double>(oa_gt_half) / static_cast<double>(oa_corrs.size());
-    }
-    if (!resolved_anchors.empty()) {
-        double a_sq = 0.0;
-        for (const auto& ra : resolved_anchors) {
-            const double dp_i = sample_lattice_dp(out, ra.xyz);
-            const double r = (ra.L_raw - dp_i) - ra.target_level;
-            a_sq += r * r;
-        }
-        out.anchor_integer_residual_rms =
-            std::sqrt(a_sq / static_cast<double>(resolved_anchors.size()));
-    }
-    out.wrapped_error_after_rms = std::sqrt(err_after_sq / w_drv_sum);
-    out.correction_turns_median = percentile(signed_corrs, 0.5);
-    out.correction_turns_p95_abs = percentile(abs_corrs, 0.95);
-    out.correction_turns_max_abs = max_abs;
-    out.max_grad_turns_per_mm = max_grad_mm;
-    out.max_slope_ratio = max_slope;
+    finalize_phase_calibration_diagnostics(
+        out, turn, active_nodes, x_sol, is_open_anchor, phi_drv, w_drv, w_drv_sum,
+        resolved_anchors, max_abs, max_grad_mm, max_slope,
+        [&](const ResolvedAnchor& ra) { return sample_lattice_dp(out, ra.xyz); });
     return out;
 }
 
@@ -16798,63 +16752,7 @@ void finalize_banded_grid_lock(Grid& grid, const std::vector<double>& s_lo,
     }
 
     std::vector<double> s_cur(pixels, 0.0);
-    const std::size_t sweeps = std::max<std::size_t>(1, opt.pixel_iterations);
-    std::vector<double> h_right(pixels, 1.0), h_down(pixels, 1.0);
-    auto update_huber = [&]() {
-        detail::parallel_chunks(h, 8, [&](std::size_t, std::size_t, std::size_t rb, std::size_t re) {
-            for (std::size_t r = rb; r < re; ++r) {
-                for (std::size_t c = 0; c < w; ++c) {
-                    const std::size_t pid = r * w + c;
-                    if (!(grid.mask.data[pid] > 0.0)) continue;
-                    if (c + 1 < w && grid.mask.data[pid + 1] > 0.0 && opt.huber_um > 0.0) {
-                        const double d = std::abs(s_cur[pid] - s_cur[pid + 1]);
-                        h_right[pid] = d > opt.huber_um ? opt.huber_um / d : 1.0;
-                    }
-                    if (r + 1 < h && grid.mask.data[pid + w] > 0.0 && opt.huber_um > 0.0) {
-                        const double d = std::abs(s_cur[pid] - s_cur[pid + w]);
-                        h_down[pid] = d > opt.huber_um ? opt.huber_um / d : 1.0;
-                    }
-                }
-            }
-        });
-    };
-
-    for (std::size_t sw = 0; sw < sweeps; ++sw) {
-        if (sw > 0 && sw % 4 == 0) update_huber();
-        for (std::size_t color = 0; color < 2; ++color) {
-            detail::parallel_chunks(h, 8, [&](std::size_t, std::size_t, std::size_t rb, std::size_t re) {
-                for (std::size_t r = rb; r < re; ++r) {
-                    for (std::size_t c = ((r + color) & 1); c < w; c += 2) {
-                        const std::size_t pid = r * w + c;
-                        if (!(grid.mask.data[pid] > 0.0)) continue;
-                        double num_s = data_w[pid] * target[pid];
-                        double den_s = data_w[pid] + opt.anchor_weight;
-                        if (c > 0 && grid.mask.data[pid - 1] > 0.0) {
-                            const double wt = opt.pixel_smoothness * h_right[pid - 1];
-                            num_s += wt * s_cur[pid - 1];
-                            den_s += wt;
-                        }
-                        if (c + 1 < w && grid.mask.data[pid + 1] > 0.0) {
-                            const double wt = opt.pixel_smoothness * h_right[pid];
-                            num_s += wt * s_cur[pid + 1];
-                            den_s += wt;
-                        }
-                        if (r > 0 && grid.mask.data[pid - w] > 0.0) {
-                            const double wt = opt.pixel_smoothness * h_down[pid - w];
-                            num_s += wt * s_cur[pid - w];
-                            den_s += wt;
-                        }
-                        if (r + 1 < h && grid.mask.data[pid + w] > 0.0) {
-                            const double wt = opt.pixel_smoothness * h_down[pid];
-                            num_s += wt * s_cur[pid + w];
-                            den_s += wt;
-                        }
-                        s_cur[pid] = (den_s > 0.0) ? std::clamp(num_s / den_s, s_lo[pid], s_hi[pid]) : 0.0;
-                    }
-                }
-            });
-        }
-    }
+    smooth_grid_lock_shifts_rbgs(grid, h, w, target, data_w, s_lo, s_hi, opt, s_cur);
 
     std::vector<Vec> p0_all(pixels, {0.0, 0.0, 0.0});
     std::vector<Vec> prev_normals(pixels, {0.0, 0.0, 1.0});
@@ -16887,23 +16785,6 @@ void finalize_banded_grid_lock(Grid& grid, const std::vector<double>& s_lo,
 
     if ((opt.anti_fold_min_cos > 0.0 || opt.pixel_max_stretch > 0.0) && h >= 2 && w >= 2) {
         const double eff_pitch = pitch_um > 0.0 ? pitch_um : 1.0;
-        auto tri_stretch_parts = [&](const Vec& p, const Vec& q, const Vec& r,
-                                     double& s_maj, double& s_min_inv) noexcept -> double {
-            const Vec u = sub(q, p);
-            const Vec v = sub(r, q);
-            const Vec fn = cross(u, v);
-            const double jac = norm(fn);
-            if (!(jac > 1e-24 && std::isfinite(jac))) {
-                s_maj = std::numeric_limits<double>::infinity();
-                s_min_inv = std::numeric_limits<double>::infinity();
-                return std::numeric_limits<double>::infinity();
-            }
-            const double uu = dot(u, u), vv = dot(v, v), uv = dot(u, v);
-            const double major = std::sqrt(0.5 * (uu + vv + std::hypot(uu - vv, 2.0 * uv)));
-            s_maj = major / eff_pitch;
-            s_min_inv = eff_pitch * major / jac;
-            return std::max(s_maj, s_min_inv);
-        };
 
         struct BadTri {
             std::size_t i0, i1, i2;
@@ -16921,43 +16802,12 @@ void finalize_banded_grid_lock(Grid& grid, const std::vector<double>& s_lo,
                 const Vec& q0 = p0_all[i0];
                 const Vec& q1 = p0_all[i1];
                 const Vec& q2 = p0_all[i2];
-                const Vec n0 = cross(sub(q1, q0), sub(q2, q1));
-                const double n0_2 = norm2(n0);
                 const Vec c0 = get_xyz_pid(i0);
                 const Vec c1 = get_xyz_pid(i1);
                 const Vec c2 = get_xyz_pid(i2);
-                const Vec n1 = cross(sub(c1, c0), sub(c2, c1));
-                const double n1_2 = norm2(n1);
-                bool tri_bad = false;
-                bool tri_shrink = false;
-                if (opt.anti_fold_min_cos > 0.0 && n0_2 > 1e-24 &&
-                    (!(n1_2 > 1e-24) || dot(n1, n0) < opt.anti_fold_min_cos * std::sqrt(n1_2 * n0_2))) {
-                    tri_bad = true;
-                    tri_shrink = true;
-                }
-                if (opt.pixel_max_stretch > 0.0) {
-                    double s0_maj = 0.0, s0_min = 0.0, s1_maj = 0.0, s1_min = 0.0;
-                    const double st0 = tri_stretch_parts(q0, q1, q2, s0_maj, s0_min);
-                    const double st1 = tri_stretch_parts(c0, c1, c2, s1_maj, s1_min);
-                    const double st_lim = std::max(opt.pixel_max_stretch,
-                                                   std::isfinite(st0) ? st0 + 1e-6 : opt.pixel_max_stretch);
-                    if (!std::isfinite(st1) || st1 > st_lim) {
-                        tri_bad = true;
-                        if (!std::isfinite(st1) || s1_min > st_lim || pass >= 8) tri_shrink = true;
-                    }
-                }
-                if (n0_2 > 1e-24 && n1_2 > 1e-24) {
-                    const double n1_len = std::sqrt(n1_2);
-                    for (std::size_t q : {i0, i1, i2}) {
-                        const double pn2 = norm2(pass_nrm[q]);
-                        if (pn2 > 1e-24 && dot(pass_nrm[q], n1) < 0.05 * std::sqrt(pn2) * n1_len) {
-                            tri_bad = true;
-                            tri_shrink = true;
-                            break;
-                        }
-                    }
-                }
-                if (tri_bad) out_bad.push_back(BadTri{i0, i1, i2, tri_shrink});
+                const TriLockCheck chk = check_grid_lock_triangle(
+                    q0, q1, q2, c0, c1, c2, i0, i1, i2, pass_nrm, eff_pitch, opt, pass);
+                if (chk.bad) out_bad.push_back(BadTri{i0, i1, i2, chk.shrink});
             };
             const std::size_t a = (qr - 1) * w + qc - 1;
             const std::size_t b = (qr - 1) * w + qc;

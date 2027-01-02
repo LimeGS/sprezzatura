@@ -2,14 +2,13 @@
 
 import unittest
 
-import numpy as np
-
 import controls
-from detector import KEEP, REVIEW, UNKNOWN
 import multiscale as ms
+import numpy as np
 import recover
 import scale_audit
 import wsm
+from detector import KEEP, REVIEW, UNKNOWN
 
 
 def tube(y: float) -> np.ndarray:
@@ -118,20 +117,20 @@ class MultiscaleTests(unittest.TestCase):
             ev.decide(old, eligible, np.zeros(6, bool)),
             [UNKNOWN, KEEP, UNKNOWN, REVIEW, UNKNOWN, UNKNOWN],
         )
-        a = dict(
-            tile=0,
-            assessed=1,
-            ms_material=0,
-            ms_candidate=0,
-            ms_separated=0,
-            ms_drift=0,
-            ms_bilateral=0,
-            joint_keep=1,
-            ms_keep=1,
-        )
+        a = {
+            "tile": 0,
+            "assessed": 1,
+            "ms_material": 0,
+            "ms_candidate": 0,
+            "ms_separated": 0,
+            "ms_drift": 0,
+            "ms_bilateral": 0,
+            "joint_keep": 1,
+            "ms_keep": 1,
+        }
         pairs = [
-            dict(original=a, gradual=dict(a, ms_keep=0)),
-            dict(original=a, gradual=dict(a, tile=1)),
+            {"original": a, "gradual": dict(a, ms_keep=0)},
+            {"original": a, "gradual": dict(a, tile=1)},
         ]
         sample = scale_audit.comparison(pairs, "gradual")["matched"]
         self.assertEqual(sample["n"], 1)

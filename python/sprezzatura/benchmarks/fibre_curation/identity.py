@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-import numpy as np
 
+import numpy as np
+import wsm
 from detector import BAND, KEEP, UNKNOWN
 from recovery import dot, unit
-import wsm
 
 RADII = (12, 16, 20)
 ARM = 8

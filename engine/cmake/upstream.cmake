@@ -16,6 +16,9 @@ function(wf_flags target)
     "${host}-fno-fast-math" "${host}-ffp-contract=off")
   if(WF_WERROR)
     target_compile_options(${target} PRIVATE "${host}-Werror" "$<${nvcc}:-Werror=all-warnings>")
+    # GCC (libstdc++ <regex>) emits false-positive -Wmaybe-uninitialized under optimization/ASan.
+    target_compile_options(${target} PRIVATE
+      "$<$<COMPILE_LANG_AND_ID:CXX,GNU>:-Wno-error=maybe-uninitialized>")
   endif()
   get_target_property(_wf_target_type ${target} TYPE)
   set(_wf_linkable TRUE)

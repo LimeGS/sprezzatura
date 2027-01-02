@@ -8,33 +8,26 @@
 #include "wf/slim_cpu.hpp"
 #include "wf/solve.hpp"
 #include "wf/winding_stream.hpp"
+#include "subprocess_exec.hpp"
 #include "transactions.hpp"
 
 #include <algorithm>
-#include <cerrno>
 #include <charconv>
 #include <chrono>
 #include <cmath>
-#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
-#include <fcntl.h>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <limits>
 #include <numbers>
-#include <poll.h>
 #include <set>
-#include <spawn.h>
 #include <sstream>
 #include <stdexcept>
 #include <sys/utsname.h>
-#include <sys/wait.h>
 #include <unistd.h>
-
-extern char** environ;
 
 namespace wf::flow {
 namespace {
@@ -85,124 +78,16 @@ std::string resolve_preconditioner(const BenchmarkOptions& o) {
     return "amg";
 }
 
-struct ExecResult {
-    std::string output;
-    int exit_code = -1;
-    bool cancelled = false;
-};
+using ExecResult = SubprocessResult;
 
 ExecResult run_exec_capture(const Path& exe, const std::vector<std::string>& argv_str,
                             const std::function<bool()>& stop) {
-    constexpr std::size_t kMaxCaptureBytes = 1024ULL * 1024ULL;
-    int pipefd[2]{-1, -1};
-#if defined(__linux__)
-    if (::pipe2(pipefd, O_CLOEXEC) != 0) throw std::runtime_error("benchmark: pipe2() failed");
-#else
-    if (::pipe(pipefd) != 0) throw std::runtime_error("benchmark: pipe() failed");
-    (void)::fcntl(pipefd[0], F_SETFD, FD_CLOEXEC);
-    (void)::fcntl(pipefd[1], F_SETFD, FD_CLOEXEC);
-#endif
-    const int flags = ::fcntl(pipefd[0], F_GETFL, 0);
-    if (flags >= 0) (void)::fcntl(pipefd[0], F_SETFL, flags | O_NONBLOCK);
-
-    std::string exe_s = exe.string();
-    std::vector<std::string> owned;
-    owned.reserve(argv_str.size() + 1);
-    owned.push_back(exe_s);
-    for (const auto& s : argv_str) owned.push_back(s);
-    std::vector<char*> argv;
-    argv.reserve(owned.size() + 1);
-    for (auto& s : owned) argv.push_back(s.data());
-    argv.push_back(nullptr);
-
-    posix_spawn_file_actions_t actions;
-    int rc = ::posix_spawn_file_actions_init(&actions);
-    if (rc != 0) {
-        ::close(pipefd[0]);
-        ::close(pipefd[1]);
-        throw std::runtime_error("benchmark: posix_spawn_file_actions_init() failed");
-    }
-    pid_t pid = -1;
-    if (!rc) rc = ::posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
-    if (!rc) rc = ::posix_spawn_file_actions_addclose(&actions, pipefd[0]);
-    if (!rc && pipefd[1] != STDOUT_FILENO) rc = ::posix_spawn_file_actions_adddup2(&actions, pipefd[1], STDOUT_FILENO);
-    if (!rc && pipefd[1] != STDERR_FILENO) rc = ::posix_spawn_file_actions_adddup2(&actions, pipefd[1], STDERR_FILENO);
-    if (!rc && pipefd[1] != STDOUT_FILENO && pipefd[1] != STDERR_FILENO) {
-        rc = ::posix_spawn_file_actions_addclose(&actions, pipefd[1]);
-    }
-    if (!rc) rc = ::posix_spawn(&pid, exe_s.c_str(), &actions, nullptr, argv.data(), environ);
-    ::posix_spawn_file_actions_destroy(&actions);
-    ::close(pipefd[1]);
-    if (rc != 0) {
-        ::close(pipefd[0]);
-        throw std::runtime_error("benchmark: posix_spawn() failed for " + exe_s);
-    }
-
-    ExecResult res;
-    char buf[4096];
-    bool eof = false;
-    while (!eof) {
-        if (stop && stop()) {
-            res.cancelled = true;
-            (void)::kill(pid, SIGTERM);
-            for (int i = 0; i < 10; ++i) {
-                int st = 0;
-                const pid_t w = ::waitpid(pid, &st, WNOHANG);
-                if (w == pid || w < 0) {
-                    pid = -1;
-                    break;
-                }
-                ::poll(nullptr, 0, 20);
-            }
-            if (pid > 0) {
-                (void)::kill(pid, SIGKILL);
-                while (::waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
-                pid = -1;
-            }
-            ::close(pipefd[0]);
-            return res;
-        }
-        pollfd pfd{pipefd[0], POLLIN, 0};
-        const int prc = ::poll(&pfd, 1, 100);
-        if (prc < 0) {
-            if (errno == EINTR) continue;
-            break;
-        }
-        if (prc == 0) continue;
-        for (;;) {
-            const ssize_t n = ::read(pipefd[0], buf, sizeof buf);
-            if (n > 0) {
-                if (res.output.size() < kMaxCaptureBytes) {
-                    const std::size_t keep = std::min<std::size_t>(static_cast<std::size_t>(n),
-                                                                   kMaxCaptureBytes - res.output.size());
-                    res.output.append(buf, keep);
-                }
-            } else if (n == 0) {
-                eof = true;
-                break;
-            } else if (errno == EAGAIN || errno == EWOULDBLOCK) {
-                break;
-            } else if (errno != EINTR) {
-                eof = true;
-                break;
-            }
-        }
-    }
-    ::close(pipefd[0]);
-    int status = 0;
-    pid_t w = -1;
-    do {
-        w = ::waitpid(pid, &status, 0);
-    } while (w < 0 && errno == EINTR);
-    if (w != pid) {
-        res.exit_code = -1;
-    } else if (WIFEXITED(status)) {
-        res.exit_code = WEXITSTATUS(status);
-    } else if (WIFSIGNALED(status)) {
-        res.exit_code = 128 + WTERMSIG(status);
-    } else {
-        res.exit_code = -1;
-    }
+    SubprocessExecOptions opts;
+    opts.stop = stop;
+    opts.error_prefix = "benchmark";
+    opts.capture_mode = SubprocessCaptureMode::Head;
+    ExecResult res = run_subprocess_capture(exe, argv_str, opts);
+    if (res.cancelled) return res;
     if (!res.output.empty()) {
         std::istringstream lines(res.output);
         std::string line;
@@ -212,7 +97,8 @@ ExecResult run_exec_capture(const Path& exe, const std::vector<std::string>& arg
     }
     if (res.exit_code != 0) {
         events::log_warn("benchmark.exec", "subprocess exited with code " + std::to_string(res.exit_code),
-                         R"({"exe":)" + quote_json(exe_s) + R"(,"exit_code":)" + std::to_string(res.exit_code) + "}");
+                         R"({"exe":)" + quote_json(exe.string()) + R"(,"exit_code":)" +
+                             std::to_string(res.exit_code) + "}");
     }
     return res;
 }

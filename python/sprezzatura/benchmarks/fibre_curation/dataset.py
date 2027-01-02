@@ -149,7 +149,7 @@ def read(ct_path: Path, nml: Path) -> tuple[np.ndarray, np.ndarray, list[Chain],
         or not np.array_equal(origin, [int(box.attrib["topLeft" + k]) for k in "ZYX"])
     ):
         raise ValueError(f"unregistered volume: {ct_path}")
-    stats = dict(zero_links=0, branches=0, source_um=0.0)
+    stats = {"zero_links": 0, "branches": 0, "source_um": 0.0}
     chains = list(
         itertools.chain.from_iterable(
             paths(t, origin, side, stats) for t in doc.iter("thing")

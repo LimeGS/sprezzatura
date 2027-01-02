@@ -217,13 +217,6 @@ double limit(double a, double b, double c) {
     return result;
 }
 
-struct TriSlots {
-    std::array<double, 3> s_diag{}; // g_k . g_k * area2
-    std::array<double, 3> s_off{};  // (0,1), (0,2), (1,2) dot products * area2
-    std::array<std::size_t, 3> slot_diag{};
-    std::array<std::size_t, 3> slot_off{};
-};
-
 class CPU {
     GeometryTerms& terms;
     std::size_t n;

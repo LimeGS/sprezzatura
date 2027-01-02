@@ -240,18 +240,39 @@ def _covered(path: str, mounts: dict[str, str], mode: str) -> bool:
     return False
 
 
+def _tail_path_values(tail: list[str]) -> list[str]:
+    values: list[str] = []
+    for item in tail:
+        if item.startswith("-"):
+            if "=" in item:
+                values.append(item.split("=", 1)[1])
+            continue
+        values.append(item)
+    return values
+
+
 def container_mounts(
     tail: list[str], env: Mapping[str, str], cwd: Path, output_path: str | None = None
 ) -> list[tuple[str, str]]:
     """Same-path binds: the attempt workspace and output read-write; allowlisted roots read-only."""
-    del tail
     wanted: list[tuple[str, str]] = [(_resolve_mount_path(cwd), "rw")]
     if output_path:
         wanted.append((_resolve_mount_path(output_path), "rw"))
     for path, mode in _configured_mounts(env):
         wanted.append((_resolve_mount_path(path), mode))
     if env.get("STUDIO_DATA_ROOT"):
-        wanted.append((_resolve_mount_path(env["STUDIO_DATA_ROOT"]), "ro"))
+        data_root = Path(_resolve_mount_path(env["STUDIO_DATA_ROOT"]))
+        for value in _tail_path_values(tail):
+            if not value or ":" in value:
+                continue
+            candidate = Path(value).expanduser()
+            if not candidate.is_absolute():
+                continue
+            resolved = candidate.resolve()
+            if resolved.is_relative_to(data_root):
+                target = resolved if resolved.is_dir() else resolved.parent
+                if target.is_relative_to(data_root):
+                    wanted.append((_resolve_mount_path(target), "ro"))
     for root in _split_roots(env.get("WINDING_CT_ROOTS") or ""):
         if Path(root).is_absolute():
             wanted.append((_resolve_mount_path(root), "ro"))
@@ -317,7 +338,7 @@ def containerize(argv: list[str], env: Mapping[str, str], cwd: Path, *, output_p
         "--user",
         env.get("STUDIO_WORKER_CONTAINER_USER") or "1000:1000",
         "--network",
-        "none" if native else env.get("STUDIO_WORKER_CONTAINER_NETWORK") or "host",
+        "none" if native else env.get("STUDIO_WORKER_CONTAINER_NETWORK") or "none",
         "--security-opt",
         "no-new-privileges",
         "-e",

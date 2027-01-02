@@ -232,290 +232,201 @@ struct SurfaceAggHierarchy {
     std::size_t l0_nnz() const noexcept { return levels.empty() ? 0 : levels.front().col.size(); }
 };
 
-class ScalarSurfaceAmg {
-public:
-    void prepare(const SurfaceAggHierarchy& hier) {
-        hier_ = &hier;
-        const std::size_t nl = hier.levels.size();
-        vals_.resize(nl);
-        inv_diag_.resize(nl);
-        rhs_buf_.resize(nl);
-        x_buf_.resize(nl);
-        tmp_buf_.resize(nl);
-        for (std::size_t l = 0; l < nl; ++l) {
-            const auto& lv = hier.levels[l];
-            vals_[l].assign(lv.col.size(), 0.0);
-            inv_diag_[l].assign(lv.n, 1.0);
-            rhs_buf_[l].assign(lv.n, 0.0);
-            x_buf_[l].assign(lv.n, 0.0);
-            tmp_buf_[l].assign(lv.n, 0.0);
-        }
-        coarse_ok_ = false;
-        if (hier.coarse_sym.n > 0) {
-            coarse_chol_.prepare(hier.coarse_sym);
-        }
+struct ScalarAmgTraits {
+    using Val = double;
+    using Vec = double;
+    static constexpr double kDefaultRtol = 1e-9;
+
+    static constexpr Val zero_val() noexcept { return 0.0; }
+    static constexpr Val init_inv_diag() noexcept { return 1.0; }
+    static constexpr Vec zero_vec() noexcept { return 0.0; }
+
+    static Val invert_diag(double d) noexcept {
+        return (d > 1e-30 && std::isfinite(d)) ? (1.0 / d) : 0.0;
     }
 
-    void update_values(std::span<const double> l0_vals) {
-        const std::size_t nl = hier_->levels.size();
-        if (nl == 0) return;
-        std::copy(l0_vals.begin(), l0_vals.end(), vals_[0].begin());
+    static void add_val(double& dst, double src) noexcept { dst += src; }
 
-        for (std::size_t l = 0; l < nl; ++l) {
-            const auto& lv = hier_->levels[l];
-            for (std::size_t i = 0; i < lv.n; ++i) {
-                const double d = vals_[l][lv.diag_slot[i]];
-                inv_diag_[l][i] = (d > 1e-30 && std::isfinite(d)) ? (1.0 / d) : 0.0;
-            }
-            if (l + 1 < nl) {
-                std::fill(vals_[l + 1].begin(), vals_[l + 1].end(), 0.0);
-                const auto& f2c = lv.fine_to_coarse_slot;
-                for (std::size_t p = 0; p < f2c.size(); ++p) {
-                    vals_[l + 1][f2c[p]] += vals_[l][p];
+    static void matvec_add(double& acc, double a, double x) noexcept { acc += a * x; }
+
+    static double mul_vec(double d, double v) noexcept { return d * v; }
+
+    static double scaled_mul(double omega, double d, double v) noexcept { return omega * d * v; }
+
+    static double dot(double a, double b) noexcept { return a * b; }
+
+    static void add_vec(double& dst, double src) noexcept { dst += src; }
+
+    static double sub_vec(double a, double b) noexcept { return a - b; }
+
+    static void axpy(double& y, double alpha, double x) noexcept { y += alpha * x; }
+
+    static void sub_scaled(double& y, double alpha, double x) noexcept { y -= alpha * x; }
+
+    static void xpby(double& p, double z, double beta) noexcept { p = z + beta * p; }
+
+    struct CoarseState {
+        RealCholesky chol;
+
+        void prepare(const SurfaceAggHierarchy& hier) { chol.prepare(hier.coarse_sym); }
+
+        void scatter(const SurfaceAggLevel& last, std::span<const double> cv, double mult) {
+            chol.clear_values();
+            for (std::size_t i = 0; i < last.n; ++i) {
+                const double d = cv[last.diag_slot[i]];
+                chol.add_diagonal(i, d + mult * std::max(d, 1.0));
+                for (std::size_t p = last.ptr[i]; p < last.ptr[i + 1]; ++p) {
+                    const std::size_t j = last.col[p];
+                    if (j > i) chol.scatter_symmetric(i, j, cv[p]);
                 }
             }
         }
 
-        coarse_ok_ = false;
-        if (hier_->coarse_sym.n > 0) {
-            const auto& last = hier_->levels.back();
-            const auto& cv = vals_.back();
-            for (double mult : {0.0, 1e-10, 1e-8, 1e-6, 1e-4, 1e-2}) {
-                coarse_chol_.clear_values();
-                for (std::size_t i = 0; i < last.n; ++i) {
-                    const double d = cv[last.diag_slot[i]];
-                    coarse_chol_.add_diagonal(i, d + mult * std::max(d, 1.0));
-                    for (std::size_t p = last.ptr[i]; p < last.ptr[i + 1]; ++p) {
-                        const std::size_t j = last.col[p];
-                        if (j > i) coarse_chol_.scatter_symmetric(i, j, cv[p]);
-                    }
-                }
-                if (coarse_chol_.factor()) {
-                    coarse_ok_ = true;
-                    break;
-                }
-            }
+        bool factor() { return chol.factor(); }
+
+        void solve_into(std::span<const double> rhs, std::span<double> out) const {
+            chol.solve_into(rhs, out);
         }
-    }
-
-    void apply_precond(std::span<const double> b, std::span<double> z) {
-        const std::size_t n0 = hier_->levels.front().n;
-        if (n0 == 0) return;
-        std::copy(b.begin(), b.end(), rhs_buf_[0].begin());
-        vcycle(0);
-        std::copy(x_buf_[0].begin(), x_buf_[0].end(), z.begin());
-    }
-
-    std::size_t solve(std::span<const double> rhs, std::vector<double>& x,
-                      double rtol = 1e-9, std::size_t max_iter = 400) {
-        const std::size_t n = rhs.size();
-        x.assign(n, 0.0);
-        if (n == 0) return 0;
-
-        std::vector<double> r(rhs.begin(), rhs.end());
-        std::vector<double> z(n, 0.0);
-        std::vector<double> p(n, 0.0);
-        std::vector<double> Ap(n, 0.0);
-
-        const double rhs2 = dot_par(r, r);
-        if (!(rhs2 > 0.0 && std::isfinite(rhs2))) return 0;
-        const double tol2 = (rtol * rtol) * rhs2;
-
-        apply_precond(r, z);
-        std::copy(z.begin(), z.end(), p.begin());
-        double rz = dot_par(r, z);
-        if (!(rz > 0.0 && std::isfinite(rz))) {
-            for (std::size_t i = 0; i < n; ++i) p[i] = z[i] = inv_diag_[0][i] * r[i];
-            rz = dot_par(r, z);
-        }
-
-        const std::size_t nt = threads_for(n);
-        for (std::size_t it = 0; it < max_iter; ++it) {
-            matvec_par(0, p, Ap);
-            const double pAp = dot_par(p, Ap);
-            if (!(pAp > 0.0 && std::isfinite(pAp))) return it;
-            const double alpha = rz / pAp;
-
-            std::vector<double> loc_r2(nt, 0.0);
-            pool_.run(nt, [&](std::size_t tid, std::size_t ac) {
-                const std::size_t beg = (n * tid) / ac;
-                const std::size_t end = (n * (tid + 1)) / ac;
-                double s = 0.0;
-                for (std::size_t i = beg; i < end; ++i) {
-                    x[i] += alpha * p[i];
-                    r[i] -= alpha * Ap[i];
-                    s += r[i] * r[i];
-                }
-                loc_r2[tid] = s;
-            });
-            double r2 = 0.0;
-            for (double v : loc_r2) r2 += v;
-            if (r2 <= tol2) return it + 1;
-
-            apply_precond(r, z);
-            const double rz_new = dot_par(r, z);
-            if (!(rz_new > 0.0 && std::isfinite(rz_new))) return it + 1;
-            const double beta = rz_new / rz;
-            pool_.run(nt, [&](std::size_t tid, std::size_t ac) {
-                const std::size_t beg = (n * tid) / ac;
-                const std::size_t end = (n * (tid + 1)) / ac;
-                for (std::size_t i = beg; i < end; ++i) p[i] = z[i] + beta * p[i];
-            });
-            rz = rz_new;
-        }
-        return max_iter;
-    }
-
-private:
-    static constexpr double kOmega = 0.6;
-
-    std::size_t threads_for(std::size_t n) const noexcept {
-        return (n < 8192) ? 1 : std::min<std::size_t>(pool_.size(), std::max<std::size_t>(1, n / 4096));
-    }
-
-    void matvec_par(std::size_t l, std::span<const double> x, std::span<double> y) {
-        const auto& lv = hier_->levels[l];
-        const auto& av = vals_[l];
-        const std::size_t n = lv.n;
-        const std::size_t nt = threads_for(n);
-        pool_.run(nt, [&](std::size_t tid, std::size_t ac) {
-            const std::size_t beg = (n * tid) / ac;
-            const std::size_t end = (n * (tid + 1)) / ac;
-            for (std::size_t i = beg; i < end; ++i) {
-                double s = 0.0;
-                for (std::size_t p = lv.ptr[i]; p < lv.ptr[i + 1]; ++p) {
-                    s += av[p] * x[lv.col[p]];
-                }
-                y[i] = s;
-            }
-        });
-    }
-
-    double dot_par(std::span<const double> a, std::span<const double> b) {
-        const std::size_t n = a.size();
-        const std::size_t nt = threads_for(n);
-        if (nt <= 1) {
-            double s = 0.0;
-            for (std::size_t i = 0; i < n; ++i) s += a[i] * b[i];
-            return s;
-        }
-        std::vector<double> loc(nt, 0.0);
-        pool_.run(nt, [&](std::size_t tid, std::size_t ac) {
-            const std::size_t beg = (n * tid) / ac;
-            const std::size_t end = (n * (tid + 1)) / ac;
-            double s = 0.0;
-            for (std::size_t i = beg; i < end; ++i) s += a[i] * b[i];
-            loc[tid] = s;
-        });
-        double total = 0.0;
-        for (double v : loc) total += v;
-        return total;
-    }
-
-    void smooth_jacobi(std::size_t l, int sweeps, bool zero_init) {
-        const auto& lv = hier_->levels[l];
-        const auto& b = rhs_buf_[l];
-        auto& x = x_buf_[l];
-        auto& tmp = tmp_buf_[l];
-        const auto& invd = inv_diag_[l];
-        const std::size_t n = lv.n;
-        const std::size_t nt = threads_for(n);
-        for (int sw = 0; sw < sweeps; ++sw) {
-            if (sw == 0 && zero_init) {
-                pool_.run(nt, [&](std::size_t tid, std::size_t ac) {
-                    const std::size_t beg = (n * tid) / ac;
-                    const std::size_t end = (n * (tid + 1)) / ac;
-                    for (std::size_t i = beg; i < end; ++i) x[i] = kOmega * invd[i] * b[i];
-                });
-            } else {
-                matvec_par(l, x, tmp);
-                pool_.run(nt, [&](std::size_t tid, std::size_t ac) {
-                    const std::size_t beg = (n * tid) / ac;
-                    const std::size_t end = (n * (tid + 1)) / ac;
-                    for (std::size_t i = beg; i < end; ++i) x[i] += kOmega * invd[i] * (b[i] - tmp[i]);
-                });
-            }
-        }
-    }
-
-    void vcycle(std::size_t l) {
-        const auto& lv = hier_->levels[l];
-        const std::size_t nl = hier_->levels.size();
-        if (l + 1 == nl) {
-            if (coarse_ok_) {
-                coarse_chol_.solve_into(rhs_buf_[l], x_buf_[l]);
-            } else {
-                smooth_jacobi(l, 8, true);
-            }
-            return;
-        }
-        // Symmetric V-cycle: 2 pre-sweeps, coarse solve, 2 post-sweeps.
-        smooth_jacobi(l, 2, true);
-        matvec_par(l, x_buf_[l], tmp_buf_[l]);
-        auto& rc = rhs_buf_[l + 1];
-        std::fill(rc.begin(), rc.end(), 0.0);
-        const auto& agg = lv.agg_of;
-        for (std::size_t i = 0; i < lv.n; ++i) {
-            rc[agg[i]] += rhs_buf_[l][i] - tmp_buf_[l][i];
-        }
-        vcycle(l + 1);
-        const auto& xc = x_buf_[l + 1];
-        auto& xf = x_buf_[l];
-        const std::size_t nt = threads_for(lv.n);
-        pool_.run(nt, [&](std::size_t tid, std::size_t ac) {
-            const std::size_t beg = (lv.n * tid) / ac;
-            const std::size_t end = (lv.n * (tid + 1)) / ac;
-            for (std::size_t i = beg; i < end; ++i) xf[i] += xc[agg[i]];
-        });
-        smooth_jacobi(l, 2, false);
-    }
-
-    const SurfaceAggHierarchy* hier_ = nullptr;
-    ScopedPool pool_;
-    std::vector<std::vector<double>> vals_;
-    std::vector<std::vector<double>> inv_diag_;
-    std::vector<std::vector<double>> rhs_buf_;
-    std::vector<std::vector<double>> x_buf_;
-    std::vector<std::vector<double>> tmp_buf_;
-    RealCholesky coarse_chol_;
-    bool coarse_ok_ = false;
+    };
 };
 
-class Block2x2SurfaceAmg {
-public:
-    using Vec2 = std::array<double, 2>;
+struct Block2x2AmgTraits {
+    using Val = Sym2;
+    using Vec = std::array<double, 2>;
+    static constexpr double kDefaultRtol = 1e-8;
 
-    void prepare(const SurfaceAggHierarchy& hier) {
-        hier_ = &hier;
-        const std::size_t nl = hier.levels.size();
-        vals_.resize(nl);
-        inv_diag_.resize(nl);
-        rhs_buf_.resize(nl);
-        x_buf_.resize(nl);
-        tmp_buf_.resize(nl);
-        for (std::size_t l = 0; l < nl; ++l) {
-            const auto& lv = hier.levels[l];
-            vals_[l].assign(lv.col.size(), {});
-            inv_diag_[l].assign(lv.n, {});
-            rhs_buf_[l].assign(lv.n, {0.0, 0.0});
-            x_buf_[l].assign(lv.n, {0.0, 0.0});
-            tmp_buf_[l].assign(lv.n, {0.0, 0.0});
+    static constexpr Val zero_val() noexcept { return {}; }
+    static constexpr Val init_inv_diag() noexcept { return {}; }
+    static constexpr Vec zero_vec() noexcept { return {0.0, 0.0}; }
+
+    static Val invert_diag(const Sym2& d) noexcept {
+        const double det = d.xx * d.yy - d.xy * d.xy;
+        if (det > 0.0 && std::isfinite(det)) {
+            return {d.yy / det, -d.xy / det, d.xx / det};
         }
-        coarse_ok_ = false;
-        if (hier.coarse_sym.n > 0) {
-            coarse_chol_.prepare(hier.coarse_sym);
+        const double ix = (d.xx > 1e-30 && std::isfinite(d.xx)) ? (1.0 / d.xx) : 0.0;
+        const double iy = (d.yy > 1e-30 && std::isfinite(d.yy)) ? (1.0 / d.yy) : 0.0;
+        return {ix, 0.0, iy};
+    }
+
+    static void add_val(Sym2& dst, const Sym2& src) noexcept {
+        dst.xx += src.xx;
+        dst.xy += src.xy;
+        dst.yy += src.yy;
+    }
+
+    static void matvec_add(Vec& acc, const Sym2& a, const Vec& x) noexcept {
+        acc[0] += a.xx * x[0] + a.xy * x[1];
+        acc[1] += a.xy * x[0] + a.yy * x[1];
+    }
+
+    static Vec mul_vec(const Sym2& d, const Vec& v) noexcept {
+        return {d.xx * v[0] + d.xy * v[1], d.xy * v[0] + d.yy * v[1]};
+    }
+
+    static Vec scaled_mul(double omega, const Sym2& d, const Vec& v) noexcept {
+        return {omega * (d.xx * v[0] + d.xy * v[1]), omega * (d.xy * v[0] + d.yy * v[1])};
+    }
+
+    static double dot(const Vec& a, const Vec& b) noexcept {
+        return a[0] * b[0] + a[1] * b[1];
+    }
+
+    static void add_vec(Vec& dst, const Vec& src) noexcept {
+        dst[0] += src[0];
+        dst[1] += src[1];
+    }
+
+    static Vec sub_vec(const Vec& a, const Vec& b) noexcept {
+        return {a[0] - b[0], a[1] - b[1]};
+    }
+
+    static void axpy(Vec& y, double alpha, const Vec& x) noexcept {
+        y[0] += alpha * x[0];
+        y[1] += alpha * x[1];
+    }
+
+    static void sub_scaled(Vec& y, double alpha, const Vec& x) noexcept {
+        y[0] -= alpha * x[0];
+        y[1] -= alpha * x[1];
+    }
+
+    static void xpby(Vec& p, const Vec& z, double beta) noexcept {
+        p[0] = z[0] + beta * p[0];
+        p[1] = z[1] + beta * p[1];
+    }
+
+    struct CoarseState {
+        std::vector<std::size_t> coarse_slots_;
+        Block2x2Cholesky chol;
+
+        void prepare(const SurfaceAggHierarchy& hier) {
+            chol.prepare(hier.coarse_sym);
             coarse_slots_.resize(hier.levels.back().col.size(), 0);
             const auto& last = hier.levels.back();
             for (std::size_t i = 0; i < last.n; ++i) {
                 for (std::size_t p = last.ptr[i]; p < last.ptr[i + 1]; ++p) {
                     const std::size_t j = last.col[p];
-                    if (j >= i) coarse_slots_[p] = coarse_chol_.slot_index(i, j);
+                    if (j >= i) coarse_slots_[p] = chol.slot_index(i, j);
                 }
             }
         }
+
+        void scatter(const SurfaceAggLevel& last, std::span<const Sym2> cv, double mult) {
+            chol.clear_values();
+            for (std::size_t i = 0; i < last.n; ++i) {
+                for (std::size_t p = last.ptr[i]; p < last.ptr[i + 1]; ++p) {
+                    const std::size_t j = last.col[p];
+                    if (j >= i) {
+                        const Sym2& b = cv[p];
+                        if (j == i && mult > 0.0) {
+                            const double reg = mult * std::max(b.xx + b.yy, 1.0);
+                            chol.scatter_symmetric_2x2(coarse_slots_[p], b.xx + reg, b.xy, b.yy + reg);
+                        } else {
+                            chol.scatter_symmetric_2x2(coarse_slots_[p], b.xx, b.xy, b.yy);
+                        }
+                    }
+                }
+            }
+        }
+
+        bool factor() { return chol.factor(); }
+
+        void solve_into(std::span<const Vec> rhs, std::span<Vec> out) const {
+            chol.solve_into(rhs, out);
+        }
+    };
+};
+
+template <typename Traits>
+class SurfaceAmgBase {
+public:
+    using Val = typename Traits::Val;
+    using Vec = typename Traits::Vec;
+
+    void prepare(const SurfaceAggHierarchy& hier) {
+        hier_ = &hier;
+        const std::size_t nl = hier.levels.size();
+        vals_.resize(nl);
+        inv_diag_.resize(nl);
+        rhs_buf_.resize(nl);
+        x_buf_.resize(nl);
+        tmp_buf_.resize(nl);
+        for (std::size_t l = 0; l < nl; ++l) {
+            const auto& lv = hier.levels[l];
+            vals_[l].assign(lv.col.size(), Traits::zero_val());
+            inv_diag_[l].assign(lv.n, Traits::init_inv_diag());
+            rhs_buf_[l].assign(lv.n, Traits::zero_vec());
+            x_buf_[l].assign(lv.n, Traits::zero_vec());
+            tmp_buf_[l].assign(lv.n, Traits::zero_vec());
+        }
+        coarse_ok_ = false;
+        if (hier.coarse_sym.n > 0) {
+            coarse_.prepare(hier);
+        }
     }
 
-    void update_values(std::span<const Sym2> l0_vals) {
+    void update_values(std::span<const Val> l0_vals) {
         const std::size_t nl = hier_->levels.size();
         if (nl == 0) return;
         std::copy(l0_vals.begin(), l0_vals.end(), vals_[0].begin());
@@ -525,25 +436,14 @@ public:
             const auto& av = vals_[l];
             auto& invd = inv_diag_[l];
             for (std::size_t i = 0; i < lv.n; ++i) {
-                const Sym2& d = av[lv.diag_slot[i]];
-                const double det = d.xx * d.yy - d.xy * d.xy;
-                if (det > 0.0 && std::isfinite(det)) {
-                    invd[i] = {d.yy / det, -d.xy / det, d.xx / det};
-                } else {
-                    const double ix = (d.xx > 1e-30 && std::isfinite(d.xx)) ? (1.0 / d.xx) : 0.0;
-                    const double iy = (d.yy > 1e-30 && std::isfinite(d.yy)) ? (1.0 / d.yy) : 0.0;
-                    invd[i] = {ix, 0.0, iy};
-                }
+                invd[i] = Traits::invert_diag(av[lv.diag_slot[i]]);
             }
             if (l + 1 < nl) {
                 auto& cv = vals_[l + 1];
-                std::fill(cv.begin(), cv.end(), Sym2{});
+                std::fill(cv.begin(), cv.end(), Traits::zero_val());
                 const auto& f2c = lv.fine_to_coarse_slot;
                 for (std::size_t p = 0; p < f2c.size(); ++p) {
-                    const std::size_t s = f2c[p];
-                    cv[s].xx += av[p].xx;
-                    cv[s].xy += av[p].xy;
-                    cv[s].yy += av[p].yy;
+                    Traits::add_val(cv[f2c[p]], av[p]);
                 }
             }
         }
@@ -553,22 +453,8 @@ public:
             const auto& last = hier_->levels.back();
             const auto& cv = vals_.back();
             for (double mult : {0.0, 1e-10, 1e-8, 1e-6, 1e-4, 1e-2}) {
-                coarse_chol_.clear_values();
-                for (std::size_t i = 0; i < last.n; ++i) {
-                    for (std::size_t p = last.ptr[i]; p < last.ptr[i + 1]; ++p) {
-                        const std::size_t j = last.col[p];
-                        if (j >= i) {
-                            const Sym2& b = cv[p];
-                            if (j == i && mult > 0.0) {
-                                const double reg = mult * std::max(b.xx + b.yy, 1.0);
-                                coarse_chol_.scatter_symmetric_2x2(coarse_slots_[p], b.xx + reg, b.xy, b.yy + reg);
-                            } else {
-                                coarse_chol_.scatter_symmetric_2x2(coarse_slots_[p], b.xx, b.xy, b.yy);
-                            }
-                        }
-                    }
-                }
-                if (coarse_chol_.factor()) {
+                coarse_.scatter(last, cv, mult);
+                if (coarse_.factor()) {
                     coarse_ok_ = true;
                     break;
                 }
@@ -576,7 +462,7 @@ public:
         }
     }
 
-    void apply_precond(std::span<const Vec2> b, std::span<Vec2> z) {
+    void apply_precond(std::span<const Vec> b, std::span<Vec> z) {
         const std::size_t n0 = hier_->levels.front().n;
         if (n0 == 0) return;
         std::copy(b.begin(), b.end(), rhs_buf_[0].begin());
@@ -584,16 +470,16 @@ public:
         std::copy(x_buf_[0].begin(), x_buf_[0].end(), z.begin());
     }
 
-    std::size_t solve(std::span<const Vec2> rhs, std::vector<Vec2>& x,
-                      double rtol = 1e-8, std::size_t max_iter = 400) {
+    std::size_t solve(std::span<const Vec> rhs, std::vector<Vec>& x,
+                      double rtol = Traits::kDefaultRtol, std::size_t max_iter = 400) {
         const std::size_t n = rhs.size();
-        x.assign(n, {0.0, 0.0});
+        x.assign(n, Traits::zero_vec());
         if (n == 0) return 0;
 
-        std::vector<Vec2> r(rhs.begin(), rhs.end());
-        std::vector<Vec2> z(n, {0.0, 0.0});
-        std::vector<Vec2> p(n, {0.0, 0.0});
-        std::vector<Vec2> Ap(n, {0.0, 0.0});
+        std::vector<Vec> r(rhs.begin(), rhs.end());
+        std::vector<Vec> z(n, Traits::zero_vec());
+        std::vector<Vec> p(n, Traits::zero_vec());
+        std::vector<Vec> Ap(n, Traits::zero_vec());
 
         const double rhs2 = dot_par(r, r);
         if (!(rhs2 > 0.0 && std::isfinite(rhs2))) return 0;
@@ -605,8 +491,7 @@ public:
         if (!(rz > 0.0 && std::isfinite(rz))) {
             const auto& invd = inv_diag_[0];
             for (std::size_t i = 0; i < n; ++i) {
-                z[i] = {invd[i].xx * r[i][0] + invd[i].xy * r[i][1],
-                        invd[i].xy * r[i][0] + invd[i].yy * r[i][1]};
+                z[i] = Traits::mul_vec(invd[i], r[i]);
                 p[i] = z[i];
             }
             rz = dot_par(r, z);
@@ -625,11 +510,9 @@ public:
                 const std::size_t end = (n * (tid + 1)) / ac;
                 double s = 0.0;
                 for (std::size_t i = beg; i < end; ++i) {
-                    x[i][0] += alpha * p[i][0];
-                    x[i][1] += alpha * p[i][1];
-                    r[i][0] -= alpha * Ap[i][0];
-                    r[i][1] -= alpha * Ap[i][1];
-                    s += r[i][0] * r[i][0] + r[i][1] * r[i][1];
+                    Traits::axpy(x[i], alpha, p[i]);
+                    Traits::sub_scaled(r[i], alpha, Ap[i]);
+                    s += Traits::dot(r[i], r[i]);
                 }
                 loc_r2[tid] = s;
             });
@@ -645,8 +528,7 @@ public:
                 const std::size_t beg = (n * tid) / ac;
                 const std::size_t end = (n * (tid + 1)) / ac;
                 for (std::size_t i = beg; i < end; ++i) {
-                    p[i][0] = z[i][0] + beta * p[i][0];
-                    p[i][1] = z[i][1] + beta * p[i][1];
+                    Traits::xpby(p[i], z[i], beta);
                 }
             });
             rz = rz_new;
@@ -661,7 +543,7 @@ private:
         return (n < 8192) ? 1 : std::min<std::size_t>(pool_.size(), std::max<std::size_t>(1, n / 4096));
     }
 
-    void matvec_par(std::size_t l, std::span<const Vec2> x, std::span<Vec2> y) {
+    void matvec_par(std::size_t l, std::span<const Vec> x, std::span<Vec> y) {
         const auto& lv = hier_->levels[l];
         const auto& av = vals_[l];
         const std::size_t n = lv.n;
@@ -670,24 +552,21 @@ private:
             const std::size_t beg = (n * tid) / ac;
             const std::size_t end = (n * (tid + 1)) / ac;
             for (std::size_t i = beg; i < end; ++i) {
-                double sx = 0.0, sy = 0.0;
+                Vec s = Traits::zero_vec();
                 for (std::size_t p = lv.ptr[i]; p < lv.ptr[i + 1]; ++p) {
-                    const Sym2& b = av[p];
-                    const Vec2& xv = x[lv.col[p]];
-                    sx += b.xx * xv[0] + b.xy * xv[1];
-                    sy += b.xy * xv[0] + b.yy * xv[1];
+                    Traits::matvec_add(s, av[p], x[lv.col[p]]);
                 }
-                y[i] = {sx, sy};
+                y[i] = s;
             }
         });
     }
 
-    double dot_par(std::span<const Vec2> a, std::span<const Vec2> b) {
+    double dot_par(std::span<const Vec> a, std::span<const Vec> b) {
         const std::size_t n = a.size();
         const std::size_t nt = threads_for(n);
         if (nt <= 1) {
             double s = 0.0;
-            for (std::size_t i = 0; i < n; ++i) s += a[i][0] * b[i][0] + a[i][1] * b[i][1];
+            for (std::size_t i = 0; i < n; ++i) s += Traits::dot(a[i], b[i]);
             return s;
         }
         std::vector<double> loc(nt, 0.0);
@@ -695,7 +574,7 @@ private:
             const std::size_t beg = (n * tid) / ac;
             const std::size_t end = (n * (tid + 1)) / ac;
             double s = 0.0;
-            for (std::size_t i = beg; i < end; ++i) s += a[i][0] * b[i][0] + a[i][1] * b[i][1];
+            for (std::size_t i = beg; i < end; ++i) s += Traits::dot(a[i], b[i]);
             loc[tid] = s;
         });
         double total = 0.0;
@@ -717,8 +596,7 @@ private:
                     const std::size_t beg = (n * tid) / ac;
                     const std::size_t end = (n * (tid + 1)) / ac;
                     for (std::size_t i = beg; i < end; ++i) {
-                        x[i][0] = kOmega * (invd[i].xx * b[i][0] + invd[i].xy * b[i][1]);
-                        x[i][1] = kOmega * (invd[i].xy * b[i][0] + invd[i].yy * b[i][1]);
+                        x[i] = Traits::scaled_mul(kOmega, invd[i], b[i]);
                     }
                 });
             } else {
@@ -727,10 +605,7 @@ private:
                     const std::size_t beg = (n * tid) / ac;
                     const std::size_t end = (n * (tid + 1)) / ac;
                     for (std::size_t i = beg; i < end; ++i) {
-                        const double rx = b[i][0] - tmp[i][0];
-                        const double ry = b[i][1] - tmp[i][1];
-                        x[i][0] += kOmega * (invd[i].xx * rx + invd[i].xy * ry);
-                        x[i][1] += kOmega * (invd[i].xy * rx + invd[i].yy * ry);
+                        Traits::add_vec(x[i], Traits::scaled_mul(kOmega, invd[i], Traits::sub_vec(b[i], tmp[i])));
                     }
                 });
             }
@@ -742,21 +617,20 @@ private:
         const std::size_t nl = hier_->levels.size();
         if (l + 1 == nl) {
             if (coarse_ok_) {
-                coarse_chol_.solve_into(rhs_buf_[l], x_buf_[l]);
+                coarse_.solve_into(rhs_buf_[l], x_buf_[l]);
             } else {
                 smooth_jacobi(l, 8, true);
             }
             return;
         }
+        // Symmetric V-cycle: 2 pre-sweeps, coarse solve, 2 post-sweeps.
         smooth_jacobi(l, 2, true);
         matvec_par(l, x_buf_[l], tmp_buf_[l]);
         auto& rc = rhs_buf_[l + 1];
-        std::fill(rc.begin(), rc.end(), Vec2{0.0, 0.0});
+        std::fill(rc.begin(), rc.end(), Traits::zero_vec());
         const auto& agg = lv.agg_of;
         for (std::size_t i = 0; i < lv.n; ++i) {
-            const std::uint32_t c = agg[i];
-            rc[c][0] += rhs_buf_[l][i][0] - tmp_buf_[l][i][0];
-            rc[c][1] += rhs_buf_[l][i][1] - tmp_buf_[l][i][1];
+            Traits::add_vec(rc[agg[i]], Traits::sub_vec(rhs_buf_[l][i], tmp_buf_[l][i]));
         }
         vcycle(l + 1);
         const auto& xc = x_buf_[l + 1];
@@ -766,9 +640,7 @@ private:
             const std::size_t beg = (lv.n * tid) / ac;
             const std::size_t end = (lv.n * (tid + 1)) / ac;
             for (std::size_t i = beg; i < end; ++i) {
-                const std::uint32_t c = agg[i];
-                xf[i][0] += xc[c][0];
-                xf[i][1] += xc[c][1];
+                Traits::add_vec(xf[i], xc[agg[i]]);
             }
         });
         smooth_jacobi(l, 2, false);
@@ -776,14 +648,20 @@ private:
 
     const SurfaceAggHierarchy* hier_ = nullptr;
     ScopedPool pool_;
-    std::vector<std::vector<Sym2>> vals_;
-    std::vector<std::vector<Sym2>> inv_diag_;
-    std::vector<std::vector<Vec2>> rhs_buf_;
-    std::vector<std::vector<Vec2>> x_buf_;
-    std::vector<std::vector<Vec2>> tmp_buf_;
-    std::vector<std::size_t> coarse_slots_;
-    Block2x2Cholesky coarse_chol_;
+    std::vector<std::vector<Val>> vals_;
+    std::vector<std::vector<Val>> inv_diag_;
+    std::vector<std::vector<Vec>> rhs_buf_;
+    std::vector<std::vector<Vec>> x_buf_;
+    std::vector<std::vector<Vec>> tmp_buf_;
+    typename Traits::CoarseState coarse_;
     bool coarse_ok_ = false;
+};
+
+using ScalarSurfaceAmg = SurfaceAmgBase<ScalarAmgTraits>;
+
+class Block2x2SurfaceAmg : public SurfaceAmgBase<Block2x2AmgTraits> {
+public:
+    using Vec2 = Vec;
 };
 
 } // namespace wf::flow::detail

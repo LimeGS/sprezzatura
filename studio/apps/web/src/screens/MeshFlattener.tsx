@@ -1,8 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
-import { newIdempotencyKey } from "../api/idempotency";
 import { listResources } from "../api/resources";
+import { FlatteningControls, OptionalCtVolumeField } from "../components/NativeMeshControls";
+import {
+  filterAvailableResources,
+  useEngineCapabilities,
+  useIdempotentNativeSubmit,
+} from "../components/nativeMeshHooks";
 import { NativeRunMonitor } from "../components/NativeRunMonitor";
 import { nativeStatusTone } from "../components/nativeMonitorHelpers";
 import { isEngineUnavailableError } from "../errorRecovery";
@@ -36,25 +41,14 @@ export function MeshFlattenerScreen() {
   const [flattening, setFlattening] = useState<NativeFlatteningMode>("slim");
   const [pitchUm, setPitchUm] = useState("19.2");
   const [frame, setFrame] = useState("native/mesh");
-  const [starting, setStarting] = useState(false);
-  const [error, setError] = useState<unknown>(null);
   const [activeJobId, setActiveJobId] = useState("");
-  const submitLock = useRef(false);
-  const alive = useRef(true);
-  const retryKey = useRef<{ fp: string; key: string } | null>(null);
   const prevProjectId = useRef(project.id);
-
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
+  const { starting, error, setError, resetRetryKey, run: submitNative } = useIdempotentNativeSubmit();
 
   useEffect(() => {
     if (prevProjectId.current === project.id) return;
     prevProjectId.current = project.id;
-    retryKey.current = null;
+    resetRetryKey();
     setSourceKind("engine");
     setRunId("");
     setProduct("");
@@ -99,28 +93,10 @@ export function MeshFlattenerScreen() {
     queryKey: ["mesh-flattener-resources", project.id],
     queryFn: () => listResources(project.id),
   });
-  const availableResources = (resources.data?.resources ?? []).filter(
-    (r) => r.status === "AVAILABLE" && r.latest_revision_id,
-  );
-  const meshAssets = availableResources.filter((r) => r.kind === "mesh");
-  const ctAssets = availableResources.filter((r) => r.kind === "ct");
+  const meshAssets = filterAvailableResources(resources.data?.resources, "mesh");
+  const ctAssets = filterAvailableResources(resources.data?.resources, "ct");
 
-  const capabilities = useQuery({
-    queryKey: ["engine-capabilities"],
-    queryFn: () =>
-      api<{
-        engine?: {
-          cudss_authorized?: boolean;
-          surface_cuda_authorized?: boolean;
-          surface_cuda_probe_matches?: boolean;
-        };
-      }>("capabilities_v1_capabilities_get"),
-    retry: false,
-  });
-  const cudssOk = Boolean(capabilities.data?.engine?.cudss_authorized);
-  const surfCudaOk = Boolean(
-    capabilities.data?.engine?.surface_cuda_authorized && capabilities.data?.engine?.surface_cuda_probe_matches,
-  );
+  const { query: capabilities, cudssOk, surfCudaOk } = useEngineCapabilities();
 
   const parsedPitch = Number(pitchUm);
   const engineUnavailable = isEngineUnavailableError(engineRuns.error);
@@ -146,10 +122,7 @@ export function MeshFlattenerScreen() {
   }
 
   const start = async () => {
-    if (!canOperate || validation || starting || submitLock.current) return;
-    submitLock.current = true;
-    setStarting(true);
-    setError(null);
+    if (!canOperate || validation) return;
     const body = {
       ...(sourceKind === "engine"
         ? { run_id: runId, product: effectiveProduct || undefined }
@@ -159,26 +132,19 @@ export function MeshFlattenerScreen() {
       pitch_um: parsedPitch,
       frame: frame.trim(),
     };
-    const fp = JSON.stringify([project.id, body]);
-    if (retryKey.current?.fp !== fp) retryKey.current = { fp, key: newIdempotencyKey() };
-    try {
-      const result = await api<EngineRun>("flatten_mesh_v1_projects__project_id__mesh_flatten_post", {
-        path: { project_id: project.id },
-        headers: { "Idempotency-Key": retryKey.current.key },
-        body,
-      });
-      if (alive.current) {
-        retryKey.current = null;
+    await submitNative({
+      fingerprint: [project.id, body],
+      submit: (idempotencyKey) =>
+        api<EngineRun>("flatten_mesh_v1_projects__project_id__mesh_flatten_post", {
+          path: { project_id: project.id },
+          headers: { "Idempotency-Key": idempotencyKey },
+          body,
+        }),
+      onSuccess: (result) => {
         setActiveJobId(result.run_id);
         void engineRuns.refetch();
-        window.scrollTo({ top: 0, behavior: "smooth" });
-      }
-    } catch (reason) {
-      if (alive.current) setError(reason);
-    } finally {
-      submitLock.current = false;
-      if (alive.current) setStarting(false);
-    }
+      },
+    });
   };
 
   return (
@@ -326,23 +292,17 @@ export function MeshFlattenerScreen() {
                 </Field>
               )}
 
-              <Field label="Optional CT volume" hint="Attach a CT asset to sample TIFXYZ texture layers.">
-                <Select
-                  aria-label="Optional CT volume"
-                  value={ctRevisionId}
-                  onChange={(e) => setCtRevisionId(e.target.value)}
-                >
-                  <option value="">None (UV + XYZ/normals/mask only)</option>
-                  {ctAssets.map((r) => (
-                    <option key={r.id} value={r.latest_revision_id!}>
-                      {r.name} · v{r.latest_revision_no}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              {resources.error ? (
-                <ErrorNotice error={resources.error} onRetry={() => void resources.refetch()} />
-              ) : null}
+              <OptionalCtVolumeField
+                label="Optional CT volume"
+                hint="Attach a CT asset to sample TIFXYZ texture layers."
+                ariaLabel="Optional CT volume"
+                emptyOptionLabel="None (UV + XYZ/normals/mask only)"
+                value={ctRevisionId}
+                onChange={setCtRevisionId}
+                assets={ctAssets}
+                error={resources.error}
+                onRetry={() => void resources.refetch()}
+              />
             </div>
           </Panel>
 
@@ -351,30 +311,13 @@ export function MeshFlattenerScreen() {
               {capabilities.error ? (
                 <ErrorNotice error={capabilities.error} onRetry={() => void capabilities.refetch()} />
               ) : null}
-              <div className="grid gap-3 sm:grid-cols-2">
-                <Field label="Flattening algorithm">
-                  <Select
-                    aria-label="Flattening algorithm"
-                    value={flattening}
-                    onChange={(e) => setFlattening(e.target.value as NativeFlatteningMode)}
-                  >
-                    <option value="slim">C++ CPU SLIM</option>
-                    <option value="lscm">C++ LSCM</option>
-                    <option value="fibre-slim">C++ Fibre-aligned SLIM</option>
-                    <option value="cuda-slim" disabled={!cudssOk && !surfCudaOk}>
-                      C++ CUDA SLIM (FP64){!cudssOk && !surfCudaOk ? " (unauthorized)" : ""}
-                    </option>
-                  </Select>
-                </Field>
-                <Field label="Pixel pitch (µm)">
-                  <Input
-                    aria-label="Pixel pitch"
-                    value={pitchUm}
-                    onChange={(e) => setPitchUm(e.target.value)}
-                    placeholder="19.2"
-                  />
-                </Field>
-              </div>
+              <FlatteningControls
+                flattening={flattening}
+                onFlatteningChange={setFlattening}
+                pitchUm={pitchUm}
+                onPitchUmChange={setPitchUm}
+                cudaAllowed={cudssOk || surfCudaOk}
+              />
               <Field label="Coordinate frame">
                 <Input aria-label="Coordinate frame" value={frame} onChange={(e) => setFrame(e.target.value)} />
               </Field>

@@ -7,6 +7,7 @@
 #include "wf/sheet_extract.hpp"
 #include "wf/surface_audit.hpp"
 #include "wf/winding_stream.hpp"
+#include "subprocess_exec.hpp"
 #include "transactions.hpp"
 #include "winding_pages.hpp"
 
@@ -17,26 +18,19 @@
 #include <cerrno>
 #include <charconv>
 #include <cmath>
-#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
-#include <fcntl.h>
 #include <fstream>
 #include <limits>
 #include <map>
-#include <poll.h>
-#include <spawn.h>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
 #include <vector>
-
-extern char** environ;
 
 namespace wf::flow {
 namespace {
@@ -221,147 +215,19 @@ std::string tail_text(const std::string& text, std::size_t limit) {
 
 void run_cuda_solver(const Path& exe, const std::vector<std::string>& args,
                      const std::function<bool()>& stop) {
-    constexpr std::size_t kMaxCaptureBytes = 1024ULL * 1024ULL;
-    int pipefd[2]{-1, -1};
-#if defined(__linux__)
-    require(::pipe2(pipefd, O_CLOEXEC) == 0, "pipe2() failed for CUDA solver");
-#else
-    require(::pipe(pipefd) == 0, "pipe() failed for CUDA solver");
-    (void)::fcntl(pipefd[0], F_SETFD, FD_CLOEXEC);
-    (void)::fcntl(pipefd[1], F_SETFD, FD_CLOEXEC);
-#endif
-    const int flags = ::fcntl(pipefd[0], F_GETFL, 0);
-    if (flags >= 0) (void)::fcntl(pipefd[0], F_SETFL, flags | O_NONBLOCK);
-
-    std::string exe_s = exe.string();
-    std::vector<std::string> owned;
-    owned.reserve(args.size() + 1);
-    owned.push_back(exe_s);
-    for (const auto& a : args) owned.push_back(a);
-    std::vector<char*> argv;
-    argv.reserve(owned.size() + 1);
-    for (auto& s : owned) argv.push_back(s.data());
-    argv.push_back(nullptr);
-
-    posix_spawn_file_actions_t actions;
-    int rc = ::posix_spawn_file_actions_init(&actions);
-    if (rc != 0) {
-        ::close(pipefd[0]);
-        ::close(pipefd[1]);
-        throw std::runtime_error("whole-scroll: posix_spawn_file_actions_init() failed");
-    }
-    pid_t pid = -1;
-    if (!rc && pipefd[1] != STDOUT_FILENO) rc = ::posix_spawn_file_actions_adddup2(&actions, pipefd[1], STDOUT_FILENO);
-    if (!rc && pipefd[1] != STDERR_FILENO) rc = ::posix_spawn_file_actions_adddup2(&actions, pipefd[1], STDERR_FILENO);
-    if (!rc && pipefd[1] != STDOUT_FILENO && pipefd[1] != STDERR_FILENO) {
-        rc = ::posix_spawn_file_actions_addclose(&actions, pipefd[1]);
-    }
-    if (!rc && pipefd[0] != STDIN_FILENO) rc = ::posix_spawn_file_actions_addclose(&actions, pipefd[0]);
-    if (!rc) rc = ::posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
-    if (!rc) rc = ::posix_spawn(&pid, exe_s.c_str(), &actions, nullptr, argv.data(), environ);
-    ::posix_spawn_file_actions_destroy(&actions);
-    ::close(pipefd[1]);
-    if (rc != 0) {
-        ::close(pipefd[0]);
-        throw std::runtime_error("whole-scroll: posix_spawn() failed for " + exe_s);
-    }
-
-    std::string output;
-    std::string pending;
-    char buf[4096];
-    bool eof = false;
-    bool cancelled = false;
-
-    const auto flush_lines = [&](bool final_chunk) {
-        std::size_t pos = 0;
-        while (pos < pending.size()) {
-            const std::size_t nl = pending.find('\n', pos);
-            if (nl == std::string::npos) break;
-            if (nl > pos) events::log_subprocess_line("whole-scroll.cuda", pending.substr(pos, nl - pos), false);
-            pos = nl + 1;
-        }
-        if (pos > 0) pending.erase(0, pos);
-        if (final_chunk && !pending.empty()) {
-            events::log_subprocess_line("whole-scroll.cuda", pending, false);
-            pending.clear();
-        }
-    };
-
-    while (!eof) {
-        if (stop && stop()) {
-            cancelled = true;
-            (void)::kill(pid, SIGTERM);
-            for (int i = 0; i < 10; ++i) {
-                int st = 0;
-                pid_t w = -1;
-                do {
-                    w = ::waitpid(pid, &st, WNOHANG);
-                } while (w < 0 && errno == EINTR);
-                if (w == pid || w < 0) {
-                    pid = -1;
-                    break;
-                }
-                ::poll(nullptr, 0, 20);
-            }
-            if (pid > 0) {
-                (void)::kill(pid, SIGKILL);
-                while (::waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
-                pid = -1;
-            }
-            break;
-        }
-        pollfd pfd{pipefd[0], POLLIN, 0};
-        const int prc = ::poll(&pfd, 1, 100);
-        if (prc < 0) {
-            if (errno == EINTR) continue;
-            break;
-        }
-        if (prc == 0) continue;
-        for (;;) {
-            const ssize_t n = ::read(pipefd[0], buf, sizeof buf);
-            if (n > 0) {
-                const auto count = static_cast<std::size_t>(n);
-                pending.append(buf, count);
-                flush_lines(false);
-                if (output.size() < kMaxCaptureBytes) {
-                    const std::size_t keep = std::min(count, kMaxCaptureBytes - output.size());
-                    output.append(buf, keep);
-                } else {
-                    const std::size_t keep = std::min(count, kMaxCaptureBytes);
-                    output.erase(0, keep);
-                    output.append(buf + (count - keep), keep);
-                }
-            } else if (n == 0) {
-                eof = true;
-                break;
-            } else if (errno == EAGAIN || errno == EWOULDBLOCK) {
-                break;
-            } else if (errno != EINTR) {
-                eof = true;
-                break;
-            }
-        }
-    }
-    ::close(pipefd[0]);
-    flush_lines(true);
-    if (cancelled) {
+    SubprocessExecOptions opts;
+    opts.stop = stop;
+    opts.error_prefix = "whole-scroll";
+    opts.capture_mode = SubprocessCaptureMode::RollingTail;
+    opts.stream_log_component = "whole-scroll.cuda";
+    const SubprocessResult res = run_subprocess_capture(exe, args, opts);
+    if (res.cancelled) {
         throw std::runtime_error("whole-scroll: cancelled");
     }
-
-    int status = 0;
-    pid_t w = -1;
-    do {
-        w = ::waitpid(pid, &status, 0);
-    } while (w < 0 && errno == EINTR);
-    int exit_code = -1;
-    if (w == pid) {
-        if (WIFEXITED(status)) exit_code = WEXITSTATUS(status);
-        else if (WIFSIGNALED(status)) exit_code = 128 + WTERMSIG(status);
-    }
-    if (exit_code != 0) {
-        events::log_warn("whole-scroll.cuda", "CUDA solver exited with code " + std::to_string(exit_code));
-        const std::string detail = trim_ascii(tail_text(output, 2048));
-        throw std::runtime_error("whole-scroll: CUDA solver failed (exit=" + std::to_string(exit_code) + ")" +
+    if (res.exit_code != 0) {
+        events::log_warn("whole-scroll.cuda", "CUDA solver exited with code " + std::to_string(res.exit_code));
+        const std::string detail = trim_ascii(tail_text(res.output, 2048));
+        throw std::runtime_error("whole-scroll: CUDA solver failed (exit=" + std::to_string(res.exit_code) + ")" +
                                  (detail.empty() ? "" : ": " + detail));
     }
 }
@@ -597,12 +463,15 @@ void remove_raw_tiles(const Path& ws_dir) {
 } // namespace
 
 Json compute_observed_field_range(const Path& field_path, const Path& mask_path) {
-    const auto dims = array_shape(field_path);
+    ArrayReader field_reader(field_path);
+    const auto& dims = field_reader.shape();
     require(dims.size() == 3 && dims[0] > 0 && dims[1] > 0 && dims[2] > 0,
             "expected non-empty ZYX field");
     const bool has_mask = !mask_path.empty();
+    std::unique_ptr<ArrayReader> mask_reader;
     if (has_mask) {
-        require(array_shape(mask_path) == dims, "mask shape differs from field");
+        mask_reader = std::make_unique<ArrayReader>(mask_path);
+        require(mask_reader->shape() == dims, "mask shape differs from field");
     }
     const std::size_t nz = dims[0];
     const std::size_t ny = dims[1];
@@ -621,9 +490,9 @@ Json compute_observed_field_range(const Path& field_path, const Path& mask_path)
     samples.reserve(std::min<std::size_t>(approx_total, 1048576ULL));
 
     for (std::size_t z = 0; z < nz; z += step_z) {
-        const Array f = load_crop(field_path, Shape{z, 0, 0}, Shape{z + 1, ny, nx});
+        const Array f = field_reader.crop(Shape{z, 0, 0}, Shape{z + 1, ny, nx});
         Array m;
-        if (has_mask) m = load_crop(mask_path, Shape{z, 0, 0}, Shape{z + 1, ny, nx});
+        if (has_mask) m = mask_reader->crop(Shape{z, 0, 0}, Shape{z + 1, ny, nx});
         for (std::size_t i = 0; i < f.data.size(); ++i) {
             if (has_mask && m.data[i] == 0.0) continue;
             const double v = f.data[i];

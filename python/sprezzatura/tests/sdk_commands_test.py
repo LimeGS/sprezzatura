@@ -1387,7 +1387,9 @@ class GeneratedCommands(unittest.TestCase):
             workflow, "run_words", lambda words, check: seen.append(words)
         ):
             commands.logs(output="run_dir")
-            commands.logs(log="run.events.jsonl", level="WARN", json=True, heartbeats=True)
+            commands.logs(
+                log="run.events.jsonl", level="WARN", json=True, heartbeats=True
+            )
             commands.resources_inspect(json=True)
             commands.reconstruct(
                 ct="ct.npy",
@@ -1515,7 +1517,9 @@ class GeneratedCommands(unittest.TestCase):
                 {"cudss": "/tmp/evil.so"},
             ):
                 with self.assertRaises(QueueError):
-                    unauth.prepare(run, "extract-sheet", {**base_es, **bad}, None, Controls())
+                    unauth.prepare(
+                        run, "extract-sheet", {**base_es, **bad}, None, Controls()
+                    )
 
             # Opt-in authorized surface_cuda pin works when runtime probe matches
             pin = "e" * 64
@@ -1559,9 +1563,14 @@ class GeneratedCommands(unittest.TestCase):
         self.assertEqual(surface_cuda._prec("mixed"), 2)
         with self.assertRaises(ValueError):
             surface_cuda._prec("fp16")  # type: ignore[arg-type]
-        built = Path(__file__).resolve().parents[3] / "build/cuda-verify/libwf_surface_cuda.so"
+        built = (
+            Path(__file__).resolve().parents[3]
+            / "build/cuda-verify/libwf_surface_cuda.so"
+        )
         if built.is_file():
-            self.assertEqual(surface_cuda.surface_cuda_library_path(built), built.resolve())
+            self.assertEqual(
+                surface_cuda.surface_cuda_library_path(built), built.resolve()
+            )
 
 
 if __name__ == "__main__":

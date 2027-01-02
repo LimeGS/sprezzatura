@@ -74,7 +74,7 @@ jobs:
           cache-dependency-path: tools/docs-ui/package-lock.json
       - name: Cache Playwright browser
         id: playwright-cache
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
           key: ${{ runner.os }}-playwright-docs-${{ hashFiles('tools/docs-ui/package-lock.json') }}
@@ -117,7 +117,7 @@ jobs:
           browser: 'false'
       - name: Cache ccache
         if: needs.plan.outputs.native == 'true'
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.CCACHE_DIR }}
           key: ${{ runner.os }}-ccache-ci-fast-${{ github.sha }}
@@ -199,14 +199,14 @@ jobs:
           python-version: '3.12'
           cache-dependency-path: tools/ci/locks/ci-uv.txt
       - name: Cache ccache
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.CCACHE_DIR }}
           key: ${{ runner.os }}-ccache-studio-backend-${{ github.sha }}
           restore-keys: |
             ${{ runner.os }}-ccache-studio-backend-
       - name: Cache uv packages
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.UV_CACHE_DIR }}
           key: ${{ runner.os }}-uv-${{ hashFiles('studio/uv.lock') }}

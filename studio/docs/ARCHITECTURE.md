@@ -151,8 +151,18 @@ an allowlist is configured) and `upload`. Payload verification distinguishes
 full-file/tree SHA-256 from metadata-only digests. Corrupt bundles are
 quarantined, not published.
 
-Retention is dry-run by default; applying it requires an explicit non-dry-run
-request and an admin role. Pins protect resources from expiry.
+Retention is dry-run by default; `POST /v1/projects/{id}/storage/retention/preview`
+is non-destructive, while `POST /v1/projects/{id}/storage/retention/apply`
+requires an explicit `dry_run: false` request and a project admin role
+(`AdminProject`). The optional `include_cache` flag is restricted to
+deployment-wide Studio admins (`principal.is_admin`): `retention/preview` omits
+global cache candidates for non-deployment admins, and `retention/apply` with
+`include_cache: true` returns `403 FORBIDDEN` for project admins who lack
+deployment-wide Studio admin rights. Pins protect resources from expiry.
+
+Across archive, import, resource, and storage responses, Studio redacts host
+filesystem paths for `viewer` and `operator` roles and includes them only for
+`admin` roles (`include_paths(role)`).
 
 ## Deployment
 

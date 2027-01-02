@@ -192,6 +192,8 @@ export interface EngineRun {
   operation: string;
   command: string;
   status: string;
+  stop_requested?: boolean;
+  submitted_at?: string;
   result?: Record<string, unknown>;
   manifest_sha256?: string;
   products?: Record<string, string>;
@@ -326,28 +328,6 @@ export function allowZeroInputsForOperation(operation: string): boolean {
     "calibrate-spiral",
     "audit-surface",
   ].includes(operation);
-}
-
-export function needsCapabilitiesForOperation(
-  operation: string,
-  runtimeData?: {
-    operations: EngineOperation[];
-    runtime_identity?: {
-      cuda_sha256?: string;
-      surface_cuda_sha256?: string;
-      cudss_sha256?: string;
-    };
-  },
-): boolean {
-  return (
-    !!runtimeData?.runtime_identity?.cuda_sha256 ||
-    !!runtimeData?.runtime_identity?.surface_cuda_sha256 ||
-    !!runtimeData?.runtime_identity?.cudss_sha256 ||
-    ["fetch-zarr", "extract-sheet", "reconstruct", "benchmark", "calibrate-spiral", "audit-surface"].includes(
-      operation,
-    ) ||
-    !!runtimeData?.operations.find((item) => item.invocation === operation)?.requires_provider
-  );
 }
 
 export function initialFormStateForOperation(

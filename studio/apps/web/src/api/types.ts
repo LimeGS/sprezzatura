@@ -529,20 +529,6 @@ export interface RuntimeProgress {
   counters: Record<string, number>;
 }
 
-export interface RunOutputFile {
-  path: string;
-  bytes: number;
-}
-
-export interface RunOutputs {
-  run_id: string;
-  output_root: string;
-  exists: boolean;
-  sheets: RunOutputFile[];
-  meshes: RunOutputFile[];
-  truncated: boolean;
-}
-
 export interface ExperimentTrial {
   id: string;
   index: number;

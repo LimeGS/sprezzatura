@@ -11,22 +11,38 @@ const PROJECT = {
 };
 
 const ENGINE_RUNS = [
-  { run_id: "eng_01j9k2m4", attempt_id: "att_01", operation: "run", command: "run", status: "RUNNING" },
+  {
+    run_id: "eng_01j9k2m4",
+    attempt_id: "att_01",
+    operation: "run",
+    command: "run",
+    status: "RUNNING",
+    submitted_at: "2026-11-09T14:20:00Z",
+  },
   {
     run_id: "eng_01j9k1p8",
     attempt_id: "att_02",
     operation: "extract-sheet",
     command: "extract-sheet",
-    status: "COMPLETED",
+    status: "SUCCEEDED",
+    submitted_at: "2026-11-09T14:05:00Z",
   },
   {
     run_id: "eng_01j9j8x2",
     attempt_id: "att_03",
     operation: "reconstruct",
     command: "reconstruct",
-    status: "COMPLETED",
+    status: "SUCCEEDED",
+    submitted_at: "2026-11-09T13:15:00Z",
   },
-  { run_id: "eng_01j9j4c9", attempt_id: "att_04", operation: "run", command: "run", status: "FAILED" },
+  {
+    run_id: "eng_01j9j4c9",
+    attempt_id: "att_04",
+    operation: "run",
+    command: "run",
+    status: "FAILED",
+    submitted_at: "2026-11-08T17:48:00Z",
+  },
 ];
 
 async function installNativeApi(page: Page) {
@@ -78,7 +94,21 @@ async function installNativeApi(page: Page) {
       });
     }
     if (path === `/v1/projects/${PROJECT.id}/engine/runs`) {
-      return route.fulfill({ json: { runs: ENGINE_RUNS, next_cursor: null } });
+      const statusParam = (url.searchParams.get("status") ?? "").trim().toUpperCase();
+      const qParam = (url.searchParams.get("q") ?? "").trim().toLowerCase();
+      const filtered = ENGINE_RUNS.filter((run) => {
+        if (statusParam && run.status.toUpperCase() !== statusParam) return false;
+        if (
+          qParam &&
+          !run.run_id.toLowerCase().includes(qParam) &&
+          !run.operation.toLowerCase().includes(qParam) &&
+          !run.command.toLowerCase().includes(qParam)
+        ) {
+          return false;
+        }
+        return true;
+      });
+      return route.fulfill({ json: { runs: filtered, next_cursor: null } });
     }
     if (path.startsWith(`/v1/projects/${PROJECT.id}/engine/runs/`)) {
       const rest = path.slice(`/v1/projects/${PROJECT.id}/engine/runs/`.length);
@@ -101,7 +131,7 @@ async function installNativeApi(page: Page) {
           json: {
             attempt_id: found.attempt_id,
             status: found.status,
-            terminal: found.status === "COMPLETED" || found.status === "FAILED",
+            terminal: found.status === "SUCCEEDED" || found.status === "FAILED",
             events: [],
             next_cursor: null,
             diagnostic: null,
@@ -113,7 +143,7 @@ async function installNativeApi(page: Page) {
           json: {
             attempt_id: found.attempt_id,
             status: found.status,
-            terminal: found.status === "COMPLETED" || found.status === "FAILED",
+            terminal: found.status === "SUCCEEDED" || found.status === "FAILED",
             logs: [],
             next_cursor: null,
             diagnostic: null,
@@ -201,16 +231,25 @@ test("native mode renders two-group sidebar, dedicated NativeRunsScreen, filters
   const rows = page.getByRole("table", { name: "Native engine runs" }).locator("tbody tr");
   await expect(rows).toHaveCount(4);
 
-  // Filter by status
-  await page.getByLabel("Filter by status").selectOption("COMPLETED");
+  // Filter by status (Completed -> SUCCEEDED)
+  await page.getByLabel("Filter by status").selectOption("SUCCEEDED");
   await expect(rows).toHaveCount(2);
+  await expect(page.getByText("2 matching runs")).toBeVisible();
 
   // Filter by operation or run ID
   await page.getByLabel("Filter by operation or run ID").fill("extract-sheet");
   await expect(rows).toHaveCount(1);
+  await expect(page.getByText("1 matching run")).toBeVisible();
   await expect(rows.first()).toContainText("eng_01j9k1p8");
 
-  // Open run directly in /engine?run=<id>
+  // Clear filters resets status and search and reloads all runs
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(rows).toHaveCount(4);
+
+  // Re-filter and open run directly in /engine?run=<id>
+  await page.getByLabel("Filter by status").selectOption("SUCCEEDED");
+  await page.getByLabel("Filter by operation or run ID").fill("extract-sheet");
+  await expect(rows).toHaveCount(1);
   await rows.first().getByRole("link", { name: "extract-sheet" }).click();
   await expect(page).toHaveURL(/\/engine\?run=eng_01j9k1p8$/);
   await expect(header).toContainText("C++ engine");

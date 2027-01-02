@@ -6,6 +6,7 @@
 #include "wf/multi_turn/ct_raster.hpp"
 #include "wf/multi_turn/ct_surfaces.hpp"
 #include "wf/multi_turn/hybrid.hpp"
+#include "wf/multi_turn/raster_topology.hpp"
 #include "wf/multi_turn/track_3d.hpp"
 #include "wf/multi_turn/turn_cut.hpp"
 #include "wf/multi_turn/turn_maps.hpp"
@@ -1387,6 +1388,119 @@ void test_multi_turn_operation(const Path& dir) {
     std::cout << "[PASS] test_multi_turn_operation (turn-maps + track-3d + ct-surfaces + hybrid + validations)\n";
 }
 
+void test_raster_topology() {
+    using raster_topology::Index;
+
+    // 1. Diagonal tie-break on a 2x2 quad:
+    //    When all 4 corners (a=0, b=1, d=2, e=3) are active, the canonical (a, e) diagonal
+    //    is chosen, emitting (1, 0, 3) and (2, 0, 3) and uniting all 4 vertices.
+    {
+        const std::vector<int> mask = {1, 1, 1, 1};
+        std::vector<std::array<Index, 3>> tris;
+        raster_topology::for_each_raster_triangle(
+            2, 2, [&](Index i) { return mask[i] == 1; },
+            [&](Index i, Index j, Index k) { tris.push_back({i, j, k}); });
+        must(tris.size() == 2, "Full 2x2 quad must emit 2 triangles");
+        must((tris[0] == std::array<Index, 3>{1, 0, 3} && tris[1] == std::array<Index, 3>{2, 0, 3}),
+             "Full 2x2 quad must split along (a, e) diagonal into (b, a, e) and (d, a, e)");
+
+        auto comp = raster_topology::build_triangle_components(2, 2, [&](Index i) { return mask[i] == 1; });
+        for (Index i = 0; i < 4; ++i) {
+            must(comp.in_face[i], "All 4 vertices of active 2x2 quad must be in_face");
+            must(comp.find(i) == comp.find(0), "All 4 vertices of active 2x2 quad must share one component");
+        }
+    }
+
+    // 2. Fallback diagonal when top-left (a) or bottom-right (e) is inactive:
+    //    Missing e=3 -> emits (0, 1, 2); missing a=0 -> emits (3, 1, 2).
+    {
+        const std::vector<int> miss_e = {1, 1, 1, 0};
+        std::vector<std::array<Index, 3>> tris;
+        raster_topology::for_each_raster_triangle(
+            2, 2, [&](Index i) { return miss_e[i] == 1; },
+            [&](Index i, Index j, Index k) { tris.push_back({i, j, k}); });
+        must(tris.size() == 1 && (tris[0] == std::array<Index, 3>{0, 1, 2}),
+             "Quad missing bottom-right must emit (a, b, d)");
+        auto comp = raster_topology::build_triangle_components(2, 2, [&](Index i) { return miss_e[i] == 1; });
+        must(comp.in_face[0] && comp.in_face[1] && comp.in_face[2] && !comp.in_face[3],
+             "Only active triangle vertices should be in_face when e is inactive");
+        must(comp.find(0) == comp.find(1) && comp.find(1) == comp.find(2),
+             "Active triangle (a, b, d) must form a single component");
+
+        const std::vector<int> miss_a = {0, 1, 1, 1};
+        tris.clear();
+        raster_topology::for_each_raster_triangle(
+            2, 2, [&](Index i) { return miss_a[i] == 1; },
+            [&](Index i, Index j, Index k) { tris.push_back({i, j, k}); });
+        must(tris.size() == 1 && (tris[0] == std::array<Index, 3>{3, 1, 2}),
+             "Quad missing top-left must emit (e, b, d)");
+        auto comp2 = raster_topology::build_triangle_components(2, 2, [&](Index i) { return miss_a[i] == 1; });
+        must(!comp2.in_face[0] && comp2.in_face[1] && comp2.in_face[2] && comp2.in_face[3],
+             "Only active triangle vertices should be in_face when a is inactive");
+        must(comp2.find(1) == comp2.find(2) && comp2.find(2) == comp2.find(3),
+             "Active triangle (e, b, d) must form a single component");
+    }
+
+    // 3. Opposite-diagonal-only active vertices (checkerboard) and isolated vertices:
+    //    No triangles are formed, in_face is false for all, each vertex remains its own root.
+    {
+        const std::vector<int> diag_ae = {1, 0, 0, 1};
+        auto comp_ae = raster_topology::build_triangle_components(2, 2, [&](Index i) { return diag_ae[i] == 1; });
+        for (Index i = 0; i < 4; ++i) {
+            must(!comp_ae.in_face[i], "Diagonal-only active pair must not be in_face");
+            must(comp_ae.find(i) == i, "Diagonal-only vertices must remain isolated");
+        }
+
+        const std::vector<int> isolated(9, 0);
+        auto iso = isolated;
+        iso[4] = 1; // center of 3x3
+        auto comp_iso = raster_topology::build_triangle_components(3, 3, [&](Index i) { return iso[i] == 1; });
+        for (Index i = 0; i < 9; ++i) {
+            must(!comp_iso.in_face[i], "Isolated vertex must not be in_face");
+            must(comp_iso.find(i) == i, "Isolated vertex must remain its own root");
+        }
+    }
+
+    // 4. 1-pixel filament connecting two 2x2 blocks must NOT merge their triangle components:
+    //    rows=4, cols=7: left 2x2 at r in [1..2], c in [0..1]; right 2x2 at r in [1..2], c in [5..6];
+    //    1-pixel filament along r=1, c in [2..4].
+    {
+        const Index rows = 4, cols = 7;
+        std::vector<int> mask(rows * cols, 0);
+        for (Index r = 1; r <= 2; ++r) {
+            for (Index c = 0; c <= 1; ++c) mask[r * cols + c] = 1;
+            for (Index c = 5; c <= 6; ++c) mask[r * cols + c] = 1;
+        }
+        for (Index c = 2; c <= 4; ++c) mask[1 * cols + c] = 1;
+
+        auto comp = raster_topology::build_triangle_components(rows, cols, [&](Index i) { return mask[i] == 1; });
+        const Index left_v = 1 * cols + 0;
+        const Index right_v = 1 * cols + 6;
+        must(comp.in_face[left_v] && comp.in_face[right_v], "Both 2x2 blocks must be triangulated");
+        must(comp.find(left_v) == comp.find(2 * cols + 1), "Left 2x2 block must be one component");
+        must(comp.find(right_v) == comp.find(2 * cols + 5), "Right 2x2 block must be one component");
+        must(comp.find(left_v) != comp.find(right_v),
+             "1-pixel filament must not bridge two triangle components");
+        // Middle filament pixel (1, 3) is never part of any triangle.
+        must(!comp.in_face[1 * cols + 3], "1-pixel filament interior vertex must not be in_face");
+        // Adjacent filament pixels (1, 2) and (1, 4) have 3-corner L-shapes with the blocks'
+        // corners, so they attach to their respective blocks' triangles without bridging them:
+        must(comp.find(1 * cols + 2) == comp.find(left_v), "Left-adjacent filament pixel attaches to left block");
+        must(comp.find(1 * cols + 4) == comp.find(right_v), "Right-adjacent filament pixel attaches to right block");
+    }
+
+    // 5. Degenerate dimensions (0x0, 1x5, 5x1) must be handled safely without emitting triangles.
+    {
+        auto c0 = raster_topology::build_triangle_components(0, 0, [](Index) { return true; });
+        must(c0.parent.empty() && c0.in_face.empty(), "0x0 raster should produce empty components");
+        auto c1 = raster_topology::build_triangle_components(1, 5, [](Index) { return true; });
+        must(c1.parent.size() == 5 && c1.in_face.size() == 5, "1x5 raster size mismatch");
+        for (Index i = 0; i < 5; ++i) must(!c1.in_face[i], "1x5 raster must have no faces");
+    }
+
+    std::cout << "[PASS] test_raster_topology\n";
+}
+
 } // namespace
 
 int main() {
@@ -1394,6 +1508,7 @@ int main() {
     fs::remove_all(dir);
     fs::create_directories(dir);
     std::cout << std::fixed << std::setprecision(4);
+    test_raster_topology();
     test_dda_material_long_segments(dir);
     test_ct_project_sloped_and_air(dir);
     test_turn_cut_bend_and_cross_tile_contacts(dir);

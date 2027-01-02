@@ -11,6 +11,7 @@
 #include "wf/surface_audit.hpp"
 #include "wf/sweeps.hpp"
 #include "wf/winding_stream.hpp"
+#include "checkpoint_pins.hpp"
 #include "transactions.hpp"
 
 #include <algorithm>
@@ -30,15 +31,8 @@ namespace fs = std::filesystem;
 using Object = Json::Object;
 using List = Json::List;
 
-constexpr const char* kFibreV2Pin = "b8519a4ce4044c93ed98af0c278628fdcdfdd8808275b3c8becd7211f38b7967";
-constexpr const char* kWsmV3Pin = "f4a8747c12cf499ead3cb25ece58ee812b20f88eb102768046b8b601c720e0d9";
-
 void require(bool ok, const std::string& message) {
     if (!ok) throw std::runtime_error("reconstruct: " + message);
-}
-
-bool valid_sha256(const std::string& text) {
-    return text.size() == 64 && text.find_first_not_of("0123456789abcdef") == std::string::npos;
 }
 
 bool present(const Path& p) {
@@ -112,23 +106,6 @@ void publish_receipt(const Path& path, const Json& doc) {
     transaction::sync_path(tmp);
     fs::rename(tmp, path);
     transaction::sync_path(path.parent_path());
-}
-
-std::string resolve_pin(const std::string& explicit_pin, const char* alias_name, const char* alias_sha,
-                        bool allow_env) {
-    if (explicit_pin == alias_name) return alias_sha;
-    if (!explicit_pin.empty()) {
-        require(valid_sha256(explicit_pin), "invalid 64-hex checkpoint digest: " + explicit_pin);
-        return explicit_pin;
-    }
-    if (allow_env) {
-        if (const char* env = std::getenv("SPREZZATURA_NN_CHECKPOINT_SHA256"); env && *env) {
-            const std::string text(env);
-            require(valid_sha256(text), "invalid SPREZZATURA_NN_CHECKPOINT_SHA256");
-            return text;
-        }
-    }
-    return alias_sha;
 }
 
 bool uses_cpu_only(const std::string& devices) {
@@ -325,10 +302,10 @@ std::string reconstruct(const ReconstructOptions& o, const RunOptions& run) {
                                       ? ("isotropic voxel spacing " + std::to_string(o.voxel_um) + " um")
                                       : o.calibration;
     const std::string fibres_pin = use_fibres_model
-                                       ? resolve_pin(o.fibres_sha256, "fibre-v2", kFibreV2Pin, !use_wsm)
+                                       ? resolve_pin(o.fibres_sha256, "fibre-v2", kFibreV2Pin, !use_wsm, require)
                                        : std::string{};
     const std::string wsm_pin = use_wsm
-                                    ? resolve_pin(o.wsm_sha256, "wsm-v3", kWsmV3Pin, !use_fibres_model)
+                                    ? resolve_pin(o.wsm_sha256, "wsm-v3", kWsmV3Pin, !use_fibres_model, require)
                                     : std::string{};
 
     if (!present(root)) fs::create_directory(root);

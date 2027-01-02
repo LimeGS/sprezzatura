@@ -82,6 +82,116 @@ class EnvReferenceTests(unittest.TestCase):
             errors = self.gen.validate_inventory(fields, self.gen.scan_studio_env_reads())
             self.assertTrue(any("STUDIO_DUMMY_SETTING" in err for err in errors), msg=errors)
 
+    def test_detects_drifted_launcher_or_fallback(self) -> None:
+        launcher_rel = Path("services/worker/studio_worker/launcher.py")
+        original = (STUDIO_ROOT / launcher_rel).read_text(encoding="utf-8")
+        mutated = original.replace(
+            'env.get("STUDIO_WORKER_CONTAINER_NETWORK") or "none"',
+            'env.get("STUDIO_WORKER_CONTAINER_NETWORK") or "host"',
+            1,
+        )
+        self.assertNotEqual(original, mutated)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_studio = Path(tmp) / "studio"
+            target = tmp_studio / launcher_rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(mutated, encoding="utf-8")
+
+            fields, _ = self.gen.parse_settings()
+            scanned = self.gen.scan_studio_env_reads()
+            drifted_reads = self.gen.scan_studio_env_reads(studio_root=tmp_studio, repo_root=Path(tmp))
+            scanned["STUDIO_WORKER_CONTAINER_NETWORK"] = drifted_reads["STUDIO_WORKER_CONTAINER_NETWORK"]
+            errors = self.gen.validate_inventory(fields, scanned)
+            self.assertTrue(
+                any("STUDIO_WORKER_CONTAINER_NETWORK" in err and "host" in err for err in errors),
+                msg=errors,
+            )
+
+    def test_detects_drifted_compose_default(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            compose = Path(tmp) / "docker-compose.yml"
+            compose.write_text(
+                'services:\n  web:\n    ports:\n      - published: "${STUDIO_WEB_PORT:-9090}"\n',
+                encoding="utf-8",
+            )
+            fields, _ = self.gen.parse_settings()
+            scanned = self.gen.scan_studio_env_reads()
+            scanned["STUDIO_WEB_PORT"] = self.gen.scan_compose_env_reads(compose)["STUDIO_WEB_PORT"]
+            errors = self.gen.validate_inventory(fields, scanned)
+            self.assertTrue(
+                any("STUDIO_WEB_PORT" in err and "9090" in err for err in errors),
+                msg=errors,
+            )
+
+    def test_detects_undocumented_var_in_compose_shell_and_cpp(self) -> None:
+        fields, _ = self.gen.parse_settings()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            compose = root / "docker-compose.yml"
+            compose.write_text(
+                "# ${STUDIO_COMMENT_ONLY:-1}\n"
+                "services:\n"
+                "  api:\n"
+                "    environment:\n"
+                "      SPREZZATURA_LOG_LEVEL: ${SPREZZATURA_LOG_LEVEL:-INFO}\n"
+                "      STUDIO_TEST_ENGINE: ${STUDIO_TEST_ENGINE:-/tmp/engine}\n"
+                "      X: ${STUDIO_UNDOCUMENTED_COMPOSE:-1}\n",
+                encoding="utf-8",
+            )
+            compose_reads = self.gen.scan_compose_env_reads(compose, "docker-compose.yml")
+            self.assertNotIn("STUDIO_COMMENT_ONLY", compose_reads)
+            self.assertNotIn("SPREZZATURA_LOG_LEVEL", compose_reads)
+            scanned = self.gen.scan_studio_env_reads()
+            self.gen._merge_reads(scanned, compose_reads)
+            errors = self.gen.validate_inventory(fields, scanned)
+            self.assertTrue(any("STUDIO_UNDOCUMENTED_COMPOSE" in err for err in errors), msg=errors)
+            self.assertFalse(any("STUDIO_TEST_ENGINE" in err for err in errors), msg=errors)
+
+            for script_rel, var_name in (
+                ("tools/install.sh", "STUDIO_UNDOCUMENTED_INSTALL"),
+                ("tools/local_stack.sh", "STUDIO_UNDOCUMENTED_STACK"),
+            ):
+                script = root / Path(script_rel).name
+                script.write_text(
+                    "#!/usr/bin/env bash\n"
+                    "# STUDIO_COMMENT_ONLY\n"
+                    'export WF_OTHER="${WF_OTHER:-1}"\n'
+                    'export SPREZZATURA_OTHER="${SPREZZATURA_OTHER:-1}"\n'
+                    f'export {var_name}="${{{var_name}:-fallback}}"\n',
+                    encoding="utf-8",
+                )
+                shell_reads = self.gen.scan_shell_env_reads(script, script_rel)
+                self.assertNotIn("STUDIO_COMMENT_ONLY", shell_reads)
+                self.assertNotIn("WF_OTHER", shell_reads)
+                self.assertNotIn("SPREZZATURA_OTHER", shell_reads)
+                self.assertEqual(shell_reads[var_name][0][2], "fallback")
+                scanned = self.gen.scan_studio_env_reads()
+                self.gen._merge_reads(scanned, shell_reads)
+                errors = self.gen.validate_inventory(fields, scanned)
+                self.assertTrue(any(var_name in err for err in errors), msg=errors)
+
+            worker_cpp = root / "worker.cpp"
+            worker_cpp.write_text(
+                '// const auto* ignored = std::getenv("STUDIO_COMMENT_ONLY");\n'
+                '/* const auto* block_ignored = std::getenv("STUDIO_BLOCK_COMMENT"); */\n'
+                'const auto* wf = std::getenv("WF_SLIM_LIBRARY");\n'
+                'const auto* sp = std::getenv("SPREZZATURA_PROVIDER");\n'
+                'const auto* extra = std::getenv("STUDIO_UNDOCUMENTED_CPP");\n',
+                encoding="utf-8",
+            )
+            cpp_reads = self.gen.scan_cpp_env_reads(worker_cpp, "apps/native/worker.cpp")
+            self.assertNotIn("STUDIO_COMMENT_ONLY", cpp_reads)
+            self.assertNotIn("STUDIO_BLOCK_COMMENT", cpp_reads)
+            self.assertNotIn("WF_SLIM_LIBRARY", cpp_reads)
+            self.assertNotIn("SPREZZATURA_PROVIDER", cpp_reads)
+            scanned = self.gen.scan_studio_env_reads()
+            self.gen._merge_reads(scanned, cpp_reads)
+            errors = self.gen.validate_inventory(fields, scanned)
+            self.assertTrue(any("STUDIO_UNDOCUMENTED_CPP" in err for err in errors), msg=errors)
+
     def test_docs_contain_required_entries_and_no_phantom_science_vars(self) -> None:
         env_doc = (STUDIO_ROOT / "docs" / "ENVIRONMENT.md").read_text(encoding="utf-8")
         for expected in (
@@ -89,14 +199,27 @@ class EnvReferenceTests(unittest.TestCase):
             "`STUDIO_ENGINE_SHA256`",
             "`STUDIO_PREVIEW_ROOTS`",
             "`STUDIO_WORKER_CONTAINER_NETWORK`",
-            "`none` for native jobs, `host` for non-native jobs",
+            "| `STUDIO_WORKER_CONTAINER_NETWORK` | `str` | `none` |",
+            "Both native and non-native jobs default to `none` when unset",
             "`STUDIO_WORKER_CONTAINER_GPUS`",
             "unset (`--gpus` omitted)",
+            "`STUDIO_HOST_DATA_ROOT`",
+            "`/srv/winding-field-studio/data`",
+            "`STUDIO_WEB_PORT`",
+            "`8080`",
+            "`STUDIO_ENGINE_BIN`",
+            "`<repo>/build/studio/sprezzatura`",
+            "`STUDIO_ENGINE_CHECKPOINTS`",
+            "JSON array of lowercase 64-hex SHA-256 strings",
         ):
             self.assertIn(expected, env_doc)
 
+        for stale in ("`host` for non-native jobs", "fall back to `host`"):
+            self.assertNotIn(stale, env_doc)
+
         for doc_rel in ("docs/RUNBOOK.md", "docs/wiki/Configuration.md"):
             text = (STUDIO_ROOT / doc_rel).read_text(encoding="utf-8")
+            self.assertNotIn("fall back to `host`", text, msg=f"stale host fallback found in {doc_rel}")
             for phantom in ("STUDIO_SCIENCE_IMAGE", "STUDIO_SCIENCE_GPUS", "STUDIO_SCIENCE_MOUNTS"):
                 self.assertNotIn(phantom, text, msg=f"phantom variable {phantom} found in {doc_rel}")
 

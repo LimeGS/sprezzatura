@@ -8,7 +8,14 @@ import { listResources } from "../api/resources";
 import { ASSET_KIND_LABELS, IMPORT_MODE_LABELS, assetKindLabel } from "../copy";
 import { isNativeEngine, Link, replaceRoute, useSearchParam } from "../router";
 import { PUBLIC_SCANS, publicScanKey } from "../publicScans";
-import { componentKind } from "./screenHelpers";
+import {
+  componentKind,
+  didActiveImportFinish,
+  hasActiveImports,
+  importsRefetchInterval,
+  isTerminalImportState,
+  resourcesRefetchInterval,
+} from "./screenHelpers";
 import type { ImportJob, Resource, ResourceDetail } from "../api/types";
 import {
   Badge,
@@ -97,19 +104,6 @@ const ASSET_TABS = [
   ["other", "Other"],
 ];
 
-export const UPLOAD_PROGRESS_ANNOUNCE_MS = 1500;
-
-export function shouldAnnounceUploadProgress(
-  nextMessage: string,
-  now: number,
-  lastAnnouncedAt: number,
-  minIntervalMs = UPLOAD_PROGRESS_ANNOUNCE_MS,
-): boolean {
-  if (!nextMessage.startsWith("Uploading ")) return true;
-  if (lastAnnouncedAt === 0) return true;
-  return now - lastAnnouncedAt >= minIntervalMs;
-}
-
 export function ResourcesScreen() {
   const { project, role } = useProject();
   const confirm = useConfirm();
@@ -188,6 +182,32 @@ export function ResourcesScreen() {
     },
   });
 
+  const imports = useQuery({
+    queryKey: ["imports", project.id],
+    queryFn: () =>
+      api<{ imports: ImportJob[] }>("list_imports_v1_projects__project_id__imports_get", {
+        path: { project_id: project.id },
+      }),
+    refetchInterval: (query) => importsRefetchInterval(query.state.data?.imports),
+  });
+  const activeImports = hasActiveImports(imports.data?.imports);
+  const prevActiveImportsRef = useRef<{ projectId: string; ids: Set<string> }>({
+    projectId: project.id,
+    ids: new Set(),
+  });
+  useEffect(() => {
+    if (!imports.data) return;
+    if (prevActiveImportsRef.current.projectId !== project.id) {
+      const { nextActiveIds } = didActiveImportFinish(new Set(), imports.data.imports);
+      prevActiveImportsRef.current = { projectId: project.id, ids: nextActiveIds };
+      return;
+    }
+    const { finished, nextActiveIds } = didActiveImportFinish(prevActiveImportsRef.current.ids, imports.data.imports);
+    prevActiveImportsRef.current = { projectId: project.id, ids: nextActiveIds };
+    if (finished) {
+      void client.invalidateQueries({ queryKey: ["resources", project.id] });
+    }
+  }, [client, imports.data, project.id]);
   const resources = useQuery({
     queryKey: ["resources", project.id, cursor, search.trim()],
     queryFn: () =>
@@ -195,21 +215,12 @@ export function ResourcesScreen() {
         "list_resources_v1_projects__project_id__resources_get",
         { path: { project_id: project.id }, query: { limit: 200, cursor, q: search.trim() } },
       ),
-    refetchInterval: 8_000,
+    refetchInterval: resourcesRefetchInterval(activeImports),
   });
   const bindings = useQuery({
     queryKey: ["resources", project.id, "bindings"],
     queryFn: () => listResources(project.id),
     enabled: needsCtBinding,
-  });
-  const imports = useQuery({
-    queryKey: ["imports", project.id],
-    queryFn: () =>
-      api<{ imports: ImportJob[] }>("list_imports_v1_projects__project_id__imports_get", {
-        path: { project_id: project.id },
-      }),
-    refetchInterval: (query) =>
-      query.state.data?.imports.some((job) => !["COMPLETED", "FAILED"].includes(job.state)) ? 2_000 : 15_000,
   });
   const detail = useQuery({
     queryKey: ["resource", project.id, selected],
@@ -360,6 +371,14 @@ export function ResourcesScreen() {
     onSuccess: (job) => {
       abortControllerRef.current = null;
       if (!job) return;
+      const targetProjectId = job.project_id ?? project.id;
+      if (!isTerminalImportState(job.state) && targetProjectId === project.id) {
+        if (prevActiveImportsRef.current.projectId === project.id) {
+          prevActiveImportsRef.current.ids.add(job.id);
+        } else {
+          prevActiveImportsRef.current = { projectId: project.id, ids: new Set([job.id]) };
+        }
+      }
       setMessage(`Import ${job.id.slice(0, 8)} accepted (${job.state}).`);
       setName("");
       setFile(null);
@@ -544,7 +563,7 @@ export function ResourcesScreen() {
                   clearUploadState();
                   setFile(event.target.files?.[0] ?? null);
                 }}
-                className="block w-full cursor-pointer rounded-md border border-white/10 bg-black/30 px-3 py-2 text-xs text-stone-400 file:mr-3 file:rounded file:border-0 file:bg-white/10 file:px-2 file:py-1 file:text-xs file:text-stone-200 disabled:cursor-not-allowed disabled:opacity-60"
+                className="block w-full cursor-pointer rounded-md border border-input bg-ink-900 px-3 py-2 text-xs text-stone-400 focus-visible:border-ring file:mr-3 file:rounded file:border-0 file:bg-white/10 file:px-2 file:py-1 file:text-xs file:text-stone-200 disabled:cursor-not-allowed disabled:opacity-60"
               />
             </Field>
           ) : null}
@@ -1044,7 +1063,7 @@ export function ResourcesScreen() {
           />
           <Stat
             label="Imports in flight"
-            value={imports.data?.imports.filter((job) => !["COMPLETED", "FAILED"].includes(job.state)).length ?? "—"}
+            value={imports.data?.imports.filter((job) => !isTerminalImportState(job.state)).length ?? "—"}
           />
           <Stat label="Role" value={role} detail="viewer can inspect; operator can import" />
         </div>

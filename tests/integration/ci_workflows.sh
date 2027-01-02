@@ -55,9 +55,12 @@ reject() {
     jq "$1" "$work/workflows" > "$work/changed"
     expect 1 "$2" "$work/check" "$work/pins" "${ci_lock_files[@]}" < "$work/changed"
 }
-reject '.pages.jobs.site.steps[].run |= if . then sub("make docs-ste"; "echo skipped") else "" end' 'missing make docs-ste'
-reject '.pages.jobs.site.steps[].run |= if . then sub("make docs-site"; "echo skipped") else "" end' 'missing make docs-site'
-reject '.pages.jobs.site.steps[] |= if (.uses? // "" | startswith("actions/setup-node@")) then .with."package-manager-cache" = "false" else . end' 'disabled npm cache'
+reject '.pages.jobs.build.steps[].run |= if . then sub("make docs-ste"; "echo skipped") else "" end' 'missing make docs-ste'
+reject '.pages.jobs.build.steps[].run |= if . then sub("make docs-site"; "echo skipped") else "" end' 'missing make docs-site'
+reject '.pages.jobs.build.steps[] |= if (.uses? // "" | startswith("actions/setup-node@")) then .with."package-manager-cache" = "false" else . end' 'disabled npm cache'
+reject '.pages.jobs.build.permissions = {"contents": "read", "pages": "write"}' 'unexpected job permissions'
+reject '.pages.jobs.deploy.environment.name = "production"' 'unsafe Pages deployment'
+reject '.pages.jobs.deploy.if |= sub("SPREZZATURA_PAGES_READY"; "OTHER_VAR")' 'missing vars.SPREZZATURA_PAGES_READY'
 reject '."ci-fast".jobs.docs.steps[].run |= if . then sub("make docs-browser-test"; "echo skipped") else "" end' 'missing make docs-browser-test'
 reject '."ci-fast".jobs.docs.steps[].run |= if . then sub("shellcheck -S warning"; "echo skipped") else "" end' 'missing shellcheck -S warning'
 reject '."ubuntu-deps".runs.steps[0].run |= sub("shellcheck"; "removed")' 'missing shellcheck'

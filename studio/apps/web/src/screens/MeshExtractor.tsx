@@ -1068,31 +1068,38 @@ export function MeshExtractorScreen() {
         </div>
       </div>
 
-      {extractionRuns.length > 0 ? (
+      {recentRuns.error || extractionRuns.length > 0 ? (
         <Panel title="Recent C++ extractions">
-          <div className="space-y-2">
-            {extractionRuns.map((r) => (
-              <div key={r.run_id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
-                <button
-                  type="button"
-                  className="underline"
-                  onClick={() => {
-                    setActiveRunId(r.run_id);
-                    window.scrollTo({ top: 0, behavior: "smooth" });
-                  }}
-                >
-                  {r.command} · {r.run_id}
-                </button>
-                <div className="flex items-center gap-2">
-                  <Badge tone={r.status === "SUCCEEDED" ? "good" : r.status === "RUNNING" ? "info" : "neutral"}>
-                    {r.status}
-                  </Badge>
-                  <Link className="text-xs underline" to={`/mesh-flattener?run=${encodeURIComponent(r.run_id)}`}>
-                    Flatten
-                  </Link>
-                </div>
+          <div className="space-y-3">
+            {recentRuns.error ? (
+              <ErrorNotice error={recentRuns.error} onRetry={() => void recentRuns.refetch()} />
+            ) : null}
+            {extractionRuns.length > 0 ? (
+              <div className="space-y-2">
+                {extractionRuns.map((r) => (
+                  <div key={r.run_id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                    <button
+                      type="button"
+                      className="underline"
+                      onClick={() => {
+                        setActiveRunId(r.run_id);
+                        window.scrollTo({ top: 0, behavior: "smooth" });
+                      }}
+                    >
+                      {r.command} · {r.run_id}
+                    </button>
+                    <div className="flex items-center gap-2">
+                      <Badge tone={r.status === "SUCCEEDED" ? "good" : r.status === "RUNNING" ? "info" : "neutral"}>
+                        {r.status}
+                      </Badge>
+                      <Link className="text-xs underline" to={`/mesh-flattener?run=${encodeURIComponent(r.run_id)}`}>
+                        Flatten
+                      </Link>
+                    </div>
+                  </div>
+                ))}
               </div>
-            ))}
+            ) : null}
           </div>
         </Panel>
       ) : null}

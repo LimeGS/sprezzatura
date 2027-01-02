@@ -750,7 +750,7 @@ interface PendingConfirm {
   resolve: (confirmed: boolean) => void;
 }
 
-const ConfirmContext = createContext<ConfirmFn | null>(null);
+export const ConfirmContext = createContext<ConfirmFn | null>(null);
 
 const fallbackConfirm: ConfirmFn = async () => false;
 

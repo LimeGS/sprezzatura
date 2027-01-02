@@ -27,7 +27,6 @@ import {
   Empty,
   ErrorNotice,
   Field,
-  InlineNotice,
   Input,
   KeyValue,
   PageHeader,
@@ -46,12 +45,10 @@ import {
   assertProductMatchesReceipt,
   autoBindInputFilename,
   buildEngineActionOptions,
-  buildEngineContinueBody,
   buildEngineStartPayload,
   buildInlineRecipe,
   buildNativeMeshModel,
   buildSimpleModeRecipe,
-  canVerifyChunkForOperation,
   filterCompletedWfrowsRuns,
   formatEngineEvent,
   GPU_SAMPLE_RECIPE as gpuSample,
@@ -814,7 +811,6 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
   const [source, setSource] = useState(initialForm.source);
   const [budget, setBudget] = useState("");
   const [keep, setKeep] = useState("");
-  const [chunk, setChunk] = useState("");
   const [computeMode, setComputeMode] = useState<ComputeMode>("auto");
   const [inputs, setInputs] = useState(initialForm.inputs);
   const runtime = useQuery({
@@ -865,22 +861,10 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
       }>("capabilities_v1_capabilities_get"),
     retry: false,
   });
-  const run = useQuery({
-    queryKey: ["engine", project.id, runId],
-    enabled: !!runId,
-    retry: false,
-    queryFn: () =>
-      api<EngineRun>("get_engine_run_v1_projects__project_id__engine_runs__run_id__get", {
-        path: { ...path, run_id: runId! },
-      }),
-    refetchInterval: (q) => (["QUEUED", "RUNNING"].includes(q.state.data?.status ?? "") ? 1200 : false),
-  });
 
-  const data = run.data;
   const operations = runtime.data?.native_operations ?? runtime.data?.operations ?? [];
-  const selected = operations.find((op) => op.invocation === (data?.operation ?? operation));
+  const selected = operations.find((op) => op.invocation === operation);
   const unavailable = selected?.requires_provider && !capabilities.data?.engine?.inference_authorized;
-  const canChunk = canVerifyChunkForOperation(data?.operation);
   const allowZeroInputs = allowZeroInputsForOperation(operation);
   const wfrowsSessions = filterCompletedWfrowsRuns(priorRuns.data?.runs);
   const availableResources = (resources.data?.resources ?? []).filter(
@@ -910,48 +894,24 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
     Object.keys(simpleRecipeObject).length === 0 ? "{}" : JSON.stringify(simpleRecipeObject, null, 2);
 
   const submit = useMutation({
-    mutationFn: async (action: "start" | "verify" | "resume" | "stop") => {
-      const options = buildEngineActionOptions(selected, { budget, keep, until, isRunView: Boolean(runId) });
+    mutationFn: async () => {
+      const options = buildEngineActionOptions(selected, { budget, keep, until, isRunView: false });
       const activeRecipe = view === "simple" ? simpleRecipeJson : recipe;
-      const fingerprint = JSON.stringify([
-        project.id,
-        runId,
-        run.data?.attempt_id,
-        action,
-        operation,
-        activeRecipe,
-        inputs,
-        source,
-        options,
-        chunk,
-      ]);
+      const fingerprint = JSON.stringify([project.id, operation, activeRecipe, inputs, source, options]);
       if (retry.current?.fingerprint !== fingerprint) retry.current = { fingerprint, key: newIdempotencyKey() };
       const headers = { "Idempotency-Key": retry.current.key };
-      if (action !== "start")
-        return api<EngineRun>("continue_engine_run_v1_projects__project_id__engine_runs__run_id__post", {
-          path: { ...path, run_id: runId! },
-          headers,
-          body: buildEngineContinueBody(action, {
-            expectedAttemptId: run.data?.attempt_id,
-            canChunk,
-            chunk,
-            options,
-          }),
-        });
       return apiJson<EngineRun>(
         "start_engine_run_v1_projects__project_id__engine_runs_post",
         { path, headers },
         buildEngineStartPayload(operation, inputs, options, activeRecipe, source),
       );
     },
-    onSuccess: async (result) => {
+    onSuccess: (result) => {
       retry.current = null;
       setBudget("");
       setKeep("");
       setUntil("");
-      setChunk("");
-      if (!runId) navigate("/engine?run=" + result.run_id);
-      else await run.refetch();
+      navigate("/engine?run=" + result.run_id);
     },
   });
 
@@ -1050,15 +1010,7 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
       />
       {resources.error && <ErrorNotice error={resources.error} onRetry={() => void resources.refetch()} />}
       {runtime.error && <ErrorNotice error={runtime.error} onRetry={() => void runtime.refetch()} />}
-      {submit.error && (
-        <ErrorNotice
-          error={submit.error}
-          onRetry={() => {
-            if (submit.variables) submit.mutate(submit.variables);
-          }}
-        />
-      )}
-      {run.error && <ErrorNotice error={run.error} onRetry={() => void run.refetch()} />}
+      {submit.error && <ErrorNotice error={submit.error} onRetry={() => submit.mutate()} />}
       {runId ? (
         <section className="space-y-5">
           <NativeRunMonitor
@@ -1071,51 +1023,6 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
               </Link>
             }
           />
-          {data &&
-            submit.data?.status === "STOP_REQUESTED" &&
-            submit.data.attempt_id === data.attempt_id &&
-            ["RUNNING", "QUEUED"].includes(data.status) && (
-              <p role="status" className="text-sm text-amber-200">
-                Stop requested. Waiting for the worker.
-              </p>
-            )}
-          {data && !data.diagnostic && ["FAILED", "REJECTED", "RECONCILIATION_REQUIRED"].includes(data.status) && (
-            <InlineNotice as="p" tone="error" className="text-sm text-amber-200">
-              Check the input revisions and recipe. The worker log contains the diagnostic.
-            </InlineNotice>
-          )}
-          {data?.manifest_sha256 && selected?.resume && (
-            <Panel title="Continue or verify run">
-              <div className="space-y-4">
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  {selected?.budget && iterations}
-                  {retention}
-                  {selected?.resume_stages && stages}
-                  {canChunk && (
-                    <Field label="Verification chunk (optional)">
-                      <Input
-                        type="number"
-                        min={1}
-                        max={65536}
-                        value={chunk}
-                        onChange={(e) => setChunk(e.target.value)}
-                      />
-                    </Field>
-                  )}
-                </div>
-                <div className="flex flex-wrap gap-3">
-                  <Button variant="primary" disabled={submit.isPending} onClick={() => submit.mutate("resume")}>
-                    Resume
-                  </Button>
-                  {selected?.verify && (
-                    <Button variant="subtle" disabled={submit.isPending} onClick={() => submit.mutate("verify")}>
-                      Verify
-                    </Button>
-                  )}
-                </div>
-              </div>
-            </Panel>
-          )}
         </section>
       ) : view === "simple" ? (
         <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
@@ -1123,7 +1030,7 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
             className="space-y-5 lg:col-span-8"
             onSubmit={(e) => {
               e.preventDefault();
-              submit.mutate("start");
+              submit.mutate();
             }}
           >
             <Panel title="1. Workflow">
@@ -1277,7 +1184,7 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
           className="space-y-5"
           onSubmit={(e) => {
             e.preventDefault();
-            submit.mutate("start");
+            submit.mutate();
           }}
         >
           <Panel title="Operation">

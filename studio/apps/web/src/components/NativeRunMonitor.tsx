@@ -4,15 +4,25 @@ import { api } from "../api/client";
 import { newIdempotencyKey } from "../api/idempotency";
 import type { EngineAttemptReport, EngineEvent, EngineEvents } from "../api/schema";
 import { AttemptHistory, EngineProducts } from "../screens/Engine";
-import type { EngineOperation, EngineRun } from "../screens/engineHelpers";
+import {
+  buildEngineActionOptions,
+  buildEngineContinueBody,
+  canVerifyChunkForOperation,
+  type EngineOperation,
+  type EngineRun,
+} from "../screens/engineHelpers";
 import { Square } from "lucide-react";
 import {
   Badge,
   Disclosure,
   ErrorNotice,
+  Field,
+  InlineNotice,
+  Input,
   Loading,
   Panel,
   RuntimeVerificationDisclosure,
+  Select,
   useConfirm,
   useProject,
 } from "../ui";
@@ -23,24 +33,32 @@ import { extractLatestNativeProgress, isNativeTerminal, nativeStatusTone } from 
 
 type NativeLifecycleAction = "stop" | "resume" | "verify";
 
+const CONTINUE_STAGES = ["prepare", "field", "mesh", "flatten", "render"] as const;
+
 export function NativeRunMonitor({
   projectId,
   runId,
   title = "Engine run",
   actions,
+  showContinueOptions = true,
 }: {
   projectId: string;
   runId: string;
   title?: string;
   actions?: ReactNode;
+  showContinueOptions?: boolean;
 }) {
   const path = { project_id: projectId, run_id: runId };
-  const actionKeys = useRef<Partial<Record<NativeLifecycleAction, { attempt: string; key: string }>>>({});
+  const actionKeys = useRef<Partial<Record<NativeLifecycleAction, { fingerprint: string; key: string }>>>({});
   const { role } = useProject();
   const confirm = useConfirm();
   const canOperate = role === "operator" || role === "admin";
   const [eventCursor, setEventCursor] = useState(0);
   const [seenEvents, setSeenEvents] = useState<EngineEvent[]>([]);
+  const [until, setUntil] = useState("");
+  const [budget, setBudget] = useState("");
+  const [keep, setKeep] = useState("");
+  const [chunk, setChunk] = useState("");
 
   const run = useQuery({
     queryKey: ["engine", projectId, runId],
@@ -81,6 +99,13 @@ export function NativeRunMonitor({
     setSeenEvents([]);
   }, [projectId, runId, attemptId]);
 
+  useEffect(() => {
+    setUntil("");
+    setBudget("");
+    setKeep("");
+    setChunk("");
+  }, [projectId, runId]);
+
   const events = useQuery({
     queryKey: ["engine-events-monitor", projectId, runId, attemptId, eventCursor],
     enabled: Boolean(attemptId),
@@ -104,26 +129,40 @@ export function NativeRunMonitor({
     }
   }, [events.data, eventCursor]);
 
+  const operations = runtime.data?.native_operations ?? runtime.data?.operations ?? [];
+  const selectedOp = operations.find((op) => op.invocation === data?.operation);
+  const canChunk = canVerifyChunkForOperation(data?.operation);
+
   const continueRun = useMutation({
     mutationFn: (action: NativeLifecycleAction) => {
       if (!data) throw new Error("Run metadata is unavailable.");
+      const options = buildEngineActionOptions(selectedOp, { budget, keep, until, isRunView: true });
+      const body = buildEngineContinueBody(action, {
+        expectedAttemptId: data.attempt_id,
+        canChunk,
+        chunk,
+        options,
+      });
+      const fingerprint = JSON.stringify([data.attempt_id, action, body]);
       const existing = actionKeys.current[action];
-      const key = existing?.attempt === data.attempt_id ? existing.key : newIdempotencyKey();
-      actionKeys.current[action] = { attempt: data.attempt_id, key };
+      const key = existing?.fingerprint === fingerprint ? existing.key : newIdempotencyKey();
+      actionKeys.current[action] = { fingerprint, key };
       return api<EngineRun>("continue_engine_run_v1_projects__project_id__engine_runs__run_id__post", {
         path,
         headers: { "Idempotency-Key": key },
-        body: action === "stop" ? { action: "stop", expected_attempt_id: data.attempt_id } : { action },
+        body,
       });
     },
     onSuccess: async (_result, action) => {
       delete actionKeys.current[action];
+      setBudget("");
+      setKeep("");
+      setUntil("");
+      setChunk("");
       await run.refetch();
     },
   });
 
-  const operations = runtime.data?.native_operations ?? runtime.data?.operations ?? [];
-  const selectedOp = operations.find((op) => op.invocation === data?.operation);
   const progress = extractLatestNativeProgress(events.data?.events?.length ? events.data.events : seenEvents);
   const warningsCount = report.data?.warnings.length ?? 0;
   const errorsCount = report.data?.errors.length ?? 0;
@@ -131,8 +170,18 @@ export function NativeRunMonitor({
     canOperate &&
     Boolean(selectedOp?.resume) &&
     Boolean(data && ["QUEUED", "RUNNING"].includes(data.status) && !data.command.endsWith("verify"));
-  const canResume = canOperate && Boolean(data?.manifest_sha256 && selectedOp?.resume);
+  const canResume = canOperate && !active && Boolean(data?.manifest_sha256 && selectedOp?.resume);
   const canVerify = canResume && Boolean(selectedOp?.verify);
+  const hasContinueOptions = Boolean(
+    selectedOp?.resume_stages || selectedOp?.budget || selectedOp?.keep_sweeps || (canVerify && canChunk),
+  );
+  const stopRequested = Boolean(
+    data &&
+    (data.status === "STOP_REQUESTED" ||
+      (continueRun.data?.status === "STOP_REQUESTED" &&
+        continueRun.data.attempt_id === data.attempt_id &&
+        ["QUEUED", "RUNNING"].includes(data.status))),
+  );
 
   const lifecycleActions: LifecycleAction[] = [];
   if (canStop) {
@@ -209,6 +258,12 @@ export function NativeRunMonitor({
             {lifecycleActions.length > 0 ? <LifecycleActionBar primaryActions={lifecycleActions} /> : null}
           </div>
 
+          {stopRequested ? (
+            <p role="status" className="text-sm text-amber-200">
+              Stop requested. Waiting for the worker.
+            </p>
+          ) : null}
+
           {progress ? (
             <div className="space-y-1">
               <div className="flex flex-wrap justify-between gap-2 text-sm">
@@ -245,6 +300,66 @@ export function NativeRunMonitor({
             <p role="alert" className="text-sm text-amber-200">
               {data.diagnostic.field}: {data.diagnostic.hint} Attempt: {data.attempt_id}
             </p>
+          ) : ["FAILED", "REJECTED", "RECONCILIATION_REQUIRED"].includes(data.status) ? (
+            <InlineNotice as="p" tone="error" className="text-sm text-amber-200">
+              Check the input revisions and recipe. The worker log contains the diagnostic.
+            </InlineNotice>
+          ) : null}
+
+          {showContinueOptions && (canResume || canVerify) && hasContinueOptions ? (
+            <Disclosure summary="Resume and verify options" variant="bordered" contentClassName="space-y-3">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                {selectedOp?.resume_stages ? (
+                  <Field label="Stop after stage">
+                    <Select aria-label="Stop after stage" value={until} onChange={(e) => setUntil(e.target.value)}>
+                      <option value="">Full workflow</option>
+                      {CONTINUE_STAGES.map((stage) => (
+                        <option key={stage} value={stage}>
+                          {stage}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                ) : null}
+                {selectedOp?.budget ? (
+                  <Field label="Absolute iteration or sweep budget (optional)">
+                    <Input
+                      type="number"
+                      min={0}
+                      max={1000000}
+                      value={budget}
+                      onChange={(e) => setBudget(e.target.value)}
+                    />
+                  </Field>
+                ) : null}
+                {selectedOp?.keep_sweeps ? (
+                  <Field label="Latest sweep fields to keep (blank keeps all)">
+                    <Input
+                      type="number"
+                      min={1}
+                      placeholder="All"
+                      value={keep}
+                      onChange={(e) => setKeep(e.target.value)}
+                    />
+                  </Field>
+                ) : null}
+                {canVerify && canChunk ? (
+                  <Field label="Verification chunk (optional)">
+                    <Input
+                      type="number"
+                      min={1}
+                      max={65536}
+                      placeholder="Default"
+                      value={chunk}
+                      onChange={(e) => setChunk(e.target.value)}
+                    />
+                  </Field>
+                ) : null}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Entered options apply when you click Resume or Verify above.
+              </p>
+            </Disclosure>
           ) : null}
 
           <RuntimeVerificationDisclosure

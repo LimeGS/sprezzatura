@@ -2,19 +2,16 @@
 
 from __future__ import annotations
 
-import argparse
 import itertools
 import json
-from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import audit
 import controls
-import dataset
+import harness
 import numpy as np
 import recover
 import recovery as rc
-import tifffile
 import wsm
 from detector import KEEP, REVIEW, UNKNOWN
 from scipy.ndimage import maximum_filter1d
@@ -128,14 +125,15 @@ def evaluate(
     for mode, state in {"previous": old, **statuses}.items():
         if not np.array_equal(state == REVIEW, old == REVIEW):
             raise ValueError("review changed")
-        for key, code in (("keep", KEEP), ("unknown", UNKNOWN), ("review", REVIEW)):
-            result[mode + "_" + key + "_um"] = float(weights[state == code].sum())
-        if not np.isclose(
-            sum(result[mode + "_" + k + "_um"] for k in ("keep", "review", "unknown")),
-            result["in_box_um"],
-            rtol=1e-10,
-        ):
-            raise ValueError("invalid length partition")
+        result.update(
+            harness.length_partition(
+                weights,
+                state,
+                prefix=mode + "_",
+                order=harness.KEEP_UNKNOWN_REVIEW,
+                total=result["in_box_um"],
+            )
+        )
     status = statuses["joint"]
     removed = (old == KEEP) & (status == UNKNOWN)
     added = (old == UNKNOWN) & (status == KEEP)
@@ -144,18 +142,18 @@ def evaluate(
     result["conflicts"] = sum(
         len(rc.clusters(removed[a:b])) for a, b in itertools.pairwise(offsets)
     )
-    np.savez_compressed(
+    harness.write_archive(
         out / prior.name,
-        status=status,
-        previous=old,
-        eligible=eligible,
-        added=added,
-        removed=removed,
         local_zyx=points[:n],
         offsets=offsets,
         tree_id=trees,
         step_um=steps,
-        **source,
+        previous=old,
+        status=status,
+        source=source,
+        eligible=eligible,
+        added=added,
+        removed=removed,
         **vars(evidence),
     )
     print(
@@ -228,34 +226,16 @@ def report(rows: list[dict], trials: list[dict], out: Path) -> None:
 
 
 def cube(job: tuple[Path, Path, str, Path, Path]) -> tuple:
-    ct, nml, digest, fields, out = job
-    previous = out / "recovery"
-    replay = recover.cube((ct, nml, digest, fields, previous), extended=True)
-    trials = [dict(row) for row in replay[2]]
-    metrics = evaluate(
-        tifffile.memmap(ct, mode="r"),
-        digest,
-        fields,
-        previous / (ct.stem + ".npz"),
-        trials,
-        out,
+    return harness.chain_cube(
+        job, "recovery", recover.cube, evaluate, upstream_kwargs={"extended": True}
     )
-    return replay, metrics, trials
 
 
 def main() -> None:
-    cli = argparse.ArgumentParser(description=__doc__)
-    for name in ("data", "fields", "out"):
-        cli.add_argument("--" + name, type=Path, required=True)
-    cli.add_argument("--workers", type=int, default=1, choices=range(1, 5))
-    args = cli.parse_args()
-    args.out.mkdir(exist_ok=False, parents=True)
-    (args.out / "recovery" / "baseline").mkdir(parents=True)
-    jobs = [
-        (ct, nml, h, args.fields, args.out) for ct, nml, h in dataset.cases(args.data)
-    ]
-    with ProcessPoolExecutor(max_workers=args.workers) as pool:
-        replay, metrics, trials = zip(*pool.map(cube, jobs))
+    args = harness.parser(__doc__).parse_args()
+    replay, metrics, trials = zip(
+        *harness.run_cubes(cube, args, subdirs=[Path("recovery/baseline")])
+    )
     recover.report(list(replay), args.out / "recovery")
     report(list(metrics), [t for group in trials for t in group], args.out)
 

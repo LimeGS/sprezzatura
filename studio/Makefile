@@ -1,4 +1,5 @@
 PY ?= .venv/bin/python
+RUFF ?= $(if $(wildcard .venv/bin/ruff),.venv/bin/ruff,ruff)
 STUDIO_ENGINE_BIN ?= $(abspath ../build/studio/sprezzatura)
 export STUDIO_CONTRACT_PATH ?= $(CURDIR)/cli-contract.snapshot.json
 WEB := apps/web
@@ -38,8 +39,8 @@ test-web:
 	cd $(WEB) && npm run typecheck
 
 lint:
-	$(PY) -m ruff check .
-	$(PY) -m ruff format --check .
+	$(RUFF) check .
+	$(RUFF) format --check .
 	cd $(WEB) && npm run format:check
 
 .PHONY: runtime-check test-candidate-api

@@ -270,7 +270,7 @@ export function ExperimentsScreen() {
                       }}
                       aria-pressed={selected === item.id}
                       className={`w-full rounded-lg border p-4 text-left transition-colors ${
-                        selected === item.id ? "border-stone-500 bg-secondary" : "border-border hover:bg-secondary/50"
+                        selected === item.id ? "border-white bg-secondary" : "border-input hover:bg-secondary/50"
                       }`}
                     >
                       <div className="flex flex-wrap items-center gap-2">

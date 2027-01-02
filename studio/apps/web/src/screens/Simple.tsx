@@ -115,7 +115,7 @@ export function ObservationRow({
           <label
             key={value}
             className={`flex min-h-10 flex-1 cursor-pointer items-center justify-center gap-2 rounded-md border px-3 text-sm whitespace-nowrap has-[:focus-visible]:border-ring has-[:focus-visible]:ring-[3px] has-[:focus-visible]:ring-ring/50 ${
-              mode === value ? "border-white bg-secondary font-medium" : "border-border hover:border-stone-500"
+              mode === value ? "border-white bg-secondary font-medium" : "border-input hover:border-stone-400"
             }`}
           >
             <RadioGroupItem
@@ -558,7 +558,7 @@ export function SimpleScreen() {
 
   const choiceCard = (selected: boolean) =>
     `relative flex cursor-pointer flex-col rounded-lg border p-3 pr-10 transition-colors ${
-      selected ? "border-white bg-secondary" : "border-border bg-card/50 hover:border-stone-500"
+      selected ? "border-white bg-secondary" : "border-input bg-card/50 hover:border-stone-400"
     }`;
 
   return (

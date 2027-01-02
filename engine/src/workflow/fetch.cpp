@@ -23,6 +23,7 @@
 #include <memory>
 #include <mutex>
 #include <openssl/evp.h>
+#include <optional>
 #include <queue>
 #include <set>
 #include <stdexcept>
@@ -118,8 +119,12 @@ struct File {
     File& operator=(const File&) = delete;
 };
 
+int open_folder_fd(const Path& path) {
+    return ::open(path.c_str(), O_DIRECTORY | O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+}
+
 File folder(const Path& path) {
-    return File(::open(path.c_str(), O_DIRECTORY | O_RDONLY | O_CLOEXEC | O_NOFOLLOW));
+    return File(open_folder_fd(path));
 }
 
 std::string contents(const Path& path, std::size_t limit) {
@@ -904,105 +909,109 @@ void ensure_chunk_parents(const Path& root, const std::string& rel_name, bool ex
     }
 }
 
+struct StagingContext {
+    Path target;
+    Path cache;
+    Path root;
+    bool existing = false;
+    std::optional<File> lock;
+
+    StagingContext(const Path& output, const std::string& receipt, bool has_transport) {
+        require(output.has_filename() && output.filename() != "." && output.filename() != ".."
+                && output.native().find('\0') == std::string::npos, "invalid output directory");
+        target = fs::absolute(output);
+        const auto parent = target.parent_path();
+        const auto status = fs::symlink_status(target);
+        existing = fs::exists(status);
+        require(!existing || fs::is_directory(status), "destination must be a directory");
+        cache = parent / (".wf-fetch-" + sha256(receipt));
+        require(target != cache, "output conflicts with cache");
+        root = existing ? target : cache / "data";
+        if (!existing) {
+            if (!has_transport && !fs::is_directory(fs::symlink_status(cache)))
+                throw std::runtime_error("offline fetch requires a verified cache or --online");
+            ensure_directory(cache);
+        }
+        lock.emplace(open_folder_fd(existing ? target : cache));
+        require(::flock(lock->fd, (existing ? LOCK_SH : LOCK_EX) | LOCK_NB) == 0, "fetch cache is busy");
+        if (!existing) ensure_directory(root);
+    }
+
+    StagingContext(const StagingContext&) = delete;
+    StagingContext& operator=(const StagingContext&) = delete;
+    StagingContext(StagingContext&&) = delete;
+    StagingContext& operator=(StagingContext&&) = delete;
+
+    void commit(const std::string& receipt, std::set<std::string> inventory,
+                std::size_t total_chunks, std::size_t used_bytes,
+                events::Stage& watched) const {
+        const auto record = root / "FETCH.json";
+        if (!existing && !fs::exists(fs::symlink_status(record))) publish(cache, record, receipt);
+        require(contents(record, 16 << 20) == receipt, "fetch receipt mismatch");
+        verify_inventory(root, std::move(inventory));
+        if (!existing) {
+            install(root, target);
+            std::error_code ignored;
+            fs::remove(cache, ignored);
+        }
+        events::log_info("fetch", "Zarr fetch verified and installed",
+                         R"({"chunks":)" + std::to_string(total_chunks) +
+                         R"(,"bytes":)" + std::to_string(used_bytes) +
+                         R"(,"output":)" + quote_json(target.string()) + "}");
+        watched.done("ok");
+    }
+};
+
 } // namespace
 
 void detail::stage_zarr(const Path& manifest, const Path& output, const Transport& transport) {
     const auto m = parse_manifest(manifest);
     auto budget = m.budget;
-
-    require(output.has_filename() && output.filename() != "." && output.filename() != ".."
-            && output.native().find('\0') == std::string::npos, "invalid output directory");
-    const auto target = fs::absolute(output);
-    const auto parent = target.parent_path();
-    const auto status = fs::symlink_status(target);
-    const bool existing = fs::exists(status);
-    require(!existing || fs::is_directory(status), "destination must be a directory");
-    const auto cache = parent / (".wf-fetch-" + sha256(m.receipt));
-    require(target != cache, "output conflicts with cache");
-    const auto root = existing ? target : cache / "data";
-    if (!existing) {
-        if (!transport && !fs::is_directory(fs::symlink_status(cache)))
-            throw std::runtime_error("offline fetch requires a verified cache or --online");
-        ensure_directory(cache);
-    }
-    const auto lock = folder(existing ? target : cache);
-    require(::flock(lock.fd, (existing ? LOCK_SH : LOCK_EX) | LOCK_NB) == 0, "fetch cache is busy");
-    if (!existing) ensure_directory(root);
+    StagingContext ctx(output, m.receipt, bool(transport));
 
     auto get = [&](const std::string& name, const std::string& digest, std::size_t limit) {
-        const auto path = root / name;
+        const auto path = ctx.root / name;
         limit = std::min(limit, budget);
         require(limit > 0, "fetch exceeds byte budget");
         const bool cached = fs::exists(fs::symlink_status(path));
-        if (!cached) require(!existing && bool(transport), "missing object in local Zarr cache");
+        if (!cached) require(!ctx.existing && bool(transport), "missing object in local Zarr cache");
         auto bytes = cached ? contents(path, limit) : transport(m.url + name, limit);
         require(!bytes.empty() && bytes.size() <= limit, "fetched object outside budget");
         if (sha256(bytes) != digest) throw std::runtime_error("SHA-256 mismatch for " + name);
-        if (!cached) publish(cache, path, bytes);
+        if (!cached) publish(ctx.cache, path, bytes);
         budget -= bytes.size();
     };
     get(m.meta_name, m.meta_sha, metadata_limit);
-    const auto meta = parse_json(contents(root / m.meta_name, metadata_limit));
+    const auto meta = parse_json(contents(ctx.root / m.meta_name, metadata_limit));
     std::string sep;
     bool prefix_c = false;
     parse_manifest_encoding(meta, m.is_v3, sep, prefix_c);
-    auto inventory = validate_chunk_inventory(root, m, sep, prefix_c);
+    auto inventory = validate_chunk_inventory(ctx.root, m, sep, prefix_c);
     events::Stage watched("fetch");
     std::size_t done = 0;
     const std::size_t total = m.pins.size();
     const std::size_t step = std::max<std::size_t>(1, total / 20);
     for (const auto& [name, sha] : m.pins) {
-        if (sep == "/") ensure_chunk_parents(root, name, existing);
+        if (sep == "/") ensure_chunk_parents(ctx.root, name, ctx.existing);
         get(name, sha, chunk_limit);
         ++done;
         if (done % step == 0 || done == total) events::progress("fetch", done, total);
     }
-    const auto record = root / "FETCH.json";
-    if (!existing && !fs::exists(fs::symlink_status(record))) publish(cache, record, m.receipt);
-    require(contents(record, 16 << 20) == m.receipt, "fetch receipt mismatch");
-    verify_inventory(root, std::move(inventory));
-    if (!existing) {
-        install(root, target);
-        std::error_code ignored;
-        fs::remove(cache, ignored);
-    }
-    events::log_info("fetch", "Zarr fetch verified and installed",
-                     R"({"chunks":)" + std::to_string(total) +
-                     R"(,"bytes":)" + std::to_string(m.budget - budget) +
-                     R"(,"output":)" + quote_json(target.string()) + "}");
-    watched.done("ok");
+    ctx.commit(m.receipt, std::move(inventory), total, m.budget - budget, watched);
 }
 
 void detail::stage_zarr_batch(const Path& manifest, const Path& output, const BatchTransport& transport) {
     const auto m = parse_manifest(manifest);
     std::atomic<std::size_t> remaining_budget{m.budget};
-
-    require(output.has_filename() && output.filename() != "." && output.filename() != ".."
-            && output.native().find('\0') == std::string::npos, "invalid output directory");
-    const auto target = fs::absolute(output);
-    const auto parent = target.parent_path();
-    const auto status = fs::symlink_status(target);
-    const bool existing = fs::exists(status);
-    require(!existing || fs::is_directory(status), "destination must be a directory");
-    const auto cache = parent / (".wf-fetch-" + sha256(m.receipt));
-    require(target != cache, "output conflicts with cache");
-    const auto root = existing ? target : cache / "data";
-    if (!existing) {
-        if (!transport && !fs::is_directory(fs::symlink_status(cache)))
-            throw std::runtime_error("offline fetch requires a verified cache or --online");
-        ensure_directory(cache);
-    }
-    const auto lock = folder(existing ? target : cache);
-    require(::flock(lock.fd, (existing ? LOCK_SH : LOCK_EX) | LOCK_NB) == 0, "fetch cache is busy");
-    if (!existing) ensure_directory(root);
+    StagingContext ctx(output, m.receipt, bool(transport));
 
     // 1. Fetch or verify metadata (.zarray or zarr.json) first so inventory is validated before any chunk request (VOL-007).
     {
-        const auto zpath = root / m.meta_name;
+        const auto zpath = ctx.root / m.meta_name;
         const std::size_t zlimit = std::min(metadata_limit, remaining_budget.load(std::memory_order_acquire));
         require(zlimit > 0, "fetch exceeds byte budget");
         const bool cached = fs::exists(fs::symlink_status(zpath));
-        if (!cached) require(!existing && bool(transport), "missing object in local Zarr cache");
+        if (!cached) require(!ctx.existing && bool(transport), "missing object in local Zarr cache");
         std::string bytes;
         if (cached) {
             bytes = contents(zpath, zlimit);
@@ -1018,22 +1027,22 @@ void detail::stage_zarr_batch(const Path& manifest, const Path& output, const Ba
         require(!bytes.empty() && bytes.size() <= zlimit, "fetched object outside budget");
         if (sha256(bytes) != m.meta_sha) throw std::runtime_error("SHA-256 mismatch for " + m.meta_name);
         require(deduct_budget(remaining_budget, bytes.size()), "fetch exceeds byte budget");
-        if (!cached) publish(cache, zpath, bytes);
+        if (!cached) publish(ctx.cache, zpath, bytes);
     }
 
-    const auto meta = parse_json(contents(root / m.meta_name, metadata_limit));
+    const auto meta = parse_json(contents(ctx.root / m.meta_name, metadata_limit));
     std::string sep;
     bool prefix_c = false;
     parse_manifest_encoding(meta, m.is_v3, sep, prefix_c);
-    auto inventory = validate_chunk_inventory(root, m, sep, prefix_c);
+    auto inventory = validate_chunk_inventory(ctx.root, m, sep, prefix_c);
 
     // 2. Pre-create or validate slash-separated parent directories once (avoiding O(N) dir fsyncs).
     std::set<Path> touched_dirs;
-    if (!existing) touched_dirs.insert(root);
+    if (!ctx.existing) touched_dirs.insert(ctx.root);
     if (sep == "/") {
         for (const auto& [name, sha] : m.pins) {
             (void)sha;
-            ensure_chunk_parents(root, name, existing, &touched_dirs, false);
+            ensure_chunk_parents(ctx.root, name, ctx.existing, &touched_dirs, false);
         }
     }
 
@@ -1046,7 +1055,7 @@ void detail::stage_zarr_batch(const Path& manifest, const Path& output, const Ba
     std::vector<Item> missing_items;
     cached_items.reserve(m.pins.size());
     for (const auto& [name, sha] : m.pins) {
-        if (fs::exists(fs::symlink_status(root / name))) cached_items.push_back({name, sha});
+        if (fs::exists(fs::symlink_status(ctx.root / name))) cached_items.push_back({name, sha});
         else missing_items.push_back({name, sha});
     }
     events::Stage watched("fetch");
@@ -1055,9 +1064,9 @@ void detail::stage_zarr_batch(const Path& manifest, const Path& output, const Ba
                      R"(,"cached":)" + std::to_string(cached_items.size()) +
                      R"(,"missing":)" + std::to_string(missing_items.size()) +
                      R"(,"budget_bytes":)" + std::to_string(m.budget) +
-                     R"(,"existing":)" + (existing ? "true" : "false") + "}");
+                     R"(,"existing":)" + (ctx.existing ? "true" : "false") + "}");
     if (!missing_items.empty()) {
-        require(!existing && bool(transport), "missing object in local Zarr cache");
+        require(!ctx.existing && bool(transport), "missing object in local Zarr cache");
     }
 
     // 4. Verify all cached chunks in parallel across I/O threads with atomic byte accounting.
@@ -1092,7 +1101,7 @@ void detail::stage_zarr_batch(const Path& manifest, const Path& output, const Ba
                         const std::size_t avail = remaining_budget.load(std::memory_order_acquire);
                         const std::size_t lim = std::min(chunk_limit, avail);
                         require(lim > 0, "fetch exceeds byte budget");
-                        auto bytes = contents(root / it.name, lim);
+                        auto bytes = contents(ctx.root / it.name, lim);
                         require(!bytes.empty() && bytes.size() <= lim, "fetched object outside budget");
                         if (sha256(bytes) != it.sha) throw std::runtime_error("SHA-256 mismatch for " + it.name);
                         require(deduct_budget(remaining_budget, bytes.size()), "fetch exceeds byte budget");
@@ -1190,7 +1199,7 @@ void detail::stage_zarr_batch(const Path& manifest, const Path& output, const Ba
                         }
                         cv_not_full.notify_one();
                         if (sha256(wi.bytes) != wi.sha) throw std::runtime_error("SHA-256 mismatch for " + wi.name);
-                        publish(cache, root / wi.name, wi.bytes, false);
+                        publish(ctx.cache, ctx.root / wi.name, wi.bytes, false);
                         const auto done_now = completed_chunks.fetch_add(1, std::memory_order_relaxed) + 1;
                         if (done_now % progress_step == 0 || done_now == total_chunks)
                             events::progress("fetch", done_now, total_chunks);
@@ -1237,24 +1246,11 @@ void detail::stage_zarr_batch(const Path& manifest, const Path& output, const Ba
     }
 
     // 6. Batch-fsync all touched directories once before writing FETCH.json and atomic install.
-    if (!existing) {
+    if (!ctx.existing) {
         for (const auto& dir : touched_dirs) sync(dir);
     }
-    const auto record = root / "FETCH.json";
-    if (!existing && !fs::exists(fs::symlink_status(record))) publish(cache, record, m.receipt);
-    require(contents(record, 16 << 20) == m.receipt, "fetch receipt mismatch");
-    verify_inventory(root, std::move(inventory));
-    if (!existing) {
-        install(root, target);
-        std::error_code ignored;
-        fs::remove(cache, ignored);
-    }
     const std::size_t used_bytes = m.budget - remaining_budget.load(std::memory_order_acquire);
-    events::log_info("fetch", "Zarr fetch verified and installed",
-                     R"({"chunks":)" + std::to_string(total_chunks) +
-                     R"(,"bytes":)" + std::to_string(used_bytes) +
-                     R"(,"output":)" + quote_json(target.string()) + "}");
-    watched.done("ok");
+    ctx.commit(m.receipt, std::move(inventory), total_chunks, used_bytes, watched);
 }
 
 void fetch_zarr(const Path& manifest, const Path& output, bool online) {

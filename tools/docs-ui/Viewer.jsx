@@ -1,5 +1,19 @@
 import React, { useState, useRef, useEffect } from 'react'
-import { Play, Pause, Grid3X3, Minimize, Maximize, RotateCcw, Plus, Minus, Mouse } from 'lucide-react'
+import {
+  Play,
+  Pause,
+  Grid3X3,
+  Minimize,
+  Maximize,
+  RotateCcw,
+  Plus,
+  Minus,
+  Mouse,
+  ChevronUp,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+} from 'lucide-react'
 import { IconButton } from './Header.jsx'
 import { createSurface } from './surface.js'
 import { trapModalFocus } from './modalFocus.js'
@@ -102,6 +116,32 @@ export default function Viewer({ mode, measured }) {
           <IconButton icon={Plus} label="Zoom in" onClick={() => engine.current.zoom(1.2)} />
           <IconButton icon={Minus} label="Zoom out" onClick={() => engine.current.zoom(1 / 1.2)} />
         </div>
+        <div className="rotate" role="group" aria-label="Rotate 3D view">
+          <IconButton
+            icon={ChevronUp}
+            label="Tilt up"
+            data-dir="up"
+            onClick={() => engine.current.rotate(0, -0.25)}
+          />
+          <IconButton
+            icon={ChevronLeft}
+            label="Rotate left"
+            data-dir="left"
+            onClick={() => engine.current.rotate(-0.25, 0)}
+          />
+          <IconButton
+            icon={ChevronRight}
+            label="Rotate right"
+            data-dir="right"
+            onClick={() => engine.current.rotate(0.25, 0)}
+          />
+          <IconButton
+            icon={ChevronDown}
+            label="Tilt down"
+            data-dir="down"
+            onClick={() => engine.current.rotate(0, 0.25)}
+          />
+        </div>
         <svg className="triad" viewBox="0 0 72 72" aria-hidden="true">
           {colors.map((color, i) => (
             <g key={i}>
@@ -114,7 +154,7 @@ export default function Viewer({ mode, measured }) {
           <circle cx="36" cy="36" r="2.4" fill="white" />
         </svg>
         <div className="hint">
-          <Mouse size={14} /> Drag to rotate<span>·</span> Scroll to zoom
+          <Mouse size={14} aria-hidden="true" /> Drag, buttons, or arrow keys to rotate<span>·</span> Scroll to zoom
         </div>
       </div>
       <div className="timeline">

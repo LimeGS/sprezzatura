@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-import argparse
 import itertools
 import json
-from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import audit
 import controls
-import dataset
+import harness
 import numpy as np
 import recovery as rc
 import tifffile
@@ -338,18 +336,9 @@ def report(results: list[tuple], out: Path) -> None:
 
 
 def main() -> None:
-    cli = argparse.ArgumentParser(description=__doc__)
-    for name in ("data", "fields", "out"):
-        cli.add_argument("--" + name, required=True, type=Path)
-    cli.add_argument("--workers", type=int, default=1, choices=range(1, 5))
-    args = cli.parse_args()
-    args.out.mkdir(exist_ok=False, parents=True)
-    (args.out / "baseline").mkdir()
-    jobs = [
-        (ct, nml, h, args.fields, args.out) for ct, nml, h in dataset.cases(args.data)
-    ]
-    with ProcessPoolExecutor(max_workers=args.workers) as pool:
-        report(list(pool.map(cube, jobs)), args.out)
+    args = harness.parser(__doc__).parse_args()
+    results = harness.run_cubes(cube, args, subdirs=[Path("baseline")])
+    report(results, args.out)
 
 
 if __name__ == "__main__":

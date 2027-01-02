@@ -129,6 +129,7 @@ jobs:
       - uses: ./.github/actions/ubuntu-deps
         with:
           python-version: '3.12'
+          cache-dependency-path: tools/ci/locks/ci-build.txt
       - name: Build deterministic Python SDK wheel and source distribution
         run: |
           python -m pip install --require-hashes -r tools/ci/locks/ci-build.txt
@@ -161,6 +162,7 @@ jobs:
       - uses: ./.github/actions/ubuntu-deps
         with:
           python-version: '3.12'
+          cache-dependency-path: tools/ci/locks/ci-build.txt
       - name: Build and verify the Linux CPU pilot tarball
         run: |
           python -m pip install --require-hashes -r tools/ci/locks/ci-build.txt

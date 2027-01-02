@@ -254,6 +254,7 @@ export function MeshExtractorScreen() {
     setWTouched(false);
   };
 
+  const singleLevelOnly = sheetLock || source?.kind === "zarr";
   const detectedLevels = detectedW
     ? Array.from({ length: detectedW.hi - detectedW.lo + 1 }, (_, index) => detectedW.lo + index)
     : [];
@@ -261,6 +262,7 @@ export function MeshExtractorScreen() {
   const countFor = (step: number) => (detectedW ? Math.floor((detectedW.hi - detectedW.lo) / step) + 1 : 0);
   const applyStride = (step: number) => {
     if (!detectedW || detectedW.hi < detectedW.lo) return;
+    if (singleLevelOnly && countFor(step) > 1) return;
     appliedRange.current = detectedKey;
     setWTouched(true);
     setMode("w");
@@ -406,12 +408,69 @@ export function MeshExtractorScreen() {
     }
   };
 
+  const hasSources = allSources.length > 0;
+  const isMultiLevel = levels.length > 1;
+  const isMultiLevelValidationError = Boolean(isMultiLevel && validation && validation.startsWith("Multi-level"));
+  const showWSearch = windingCandidates.length > 1;
+  const detectedDefaultStride = detectedW && detectedW.hi - detectedW.lo + 1 > 200 ? 5 : 1;
+  const detectedMidpoint = (() => {
+    if (!detectedW || detectedW.hi < detectedW.lo) return null;
+    const all = Array.from(
+      { length: Math.floor((detectedW.hi - detectedW.lo) / detectedDefaultStride) + 1 },
+      (_, index) => detectedW.lo + index * detectedDefaultStride,
+    );
+    return all[Math.floor((all.length - 1) / 2)] ?? null;
+  })();
+  const isMidpointOnly =
+    mode === "w" &&
+    windings.length === 1 &&
+    detectedMidpoint !== null &&
+    windings[0] === detectedMidpoint &&
+    (windingCandidates.length > 1 || detectedLevels.length <= 1);
+
+  const selectDetectedMidpoint = () => {
+    if (!detectedW || detectedW.hi < detectedW.lo) return;
+    appliedRange.current = detectedKey;
+    setWTouched(true);
+    setMode("w");
+    const span = detectedW.hi - detectedW.lo + 1;
+    const nextStride = span > 200 ? 5 : 1;
+    setWStart(String(detectedW.lo));
+    setWEnd(String(detectedW.hi));
+    setWStep(String(nextStride));
+    setWVisibleLimit(W_PAGE_SIZE);
+    const all = Array.from(
+      { length: Math.floor((detectedW.hi - detectedW.lo) / nextStride) + 1 },
+      (_, index) => detectedW.lo + index * nextStride,
+    );
+    const midpoint = all[Math.floor((all.length - 1) / 2)];
+    setOmittedW(new Set(all.filter((value) => value !== midpoint)));
+  };
+
+  const selectMidpoint = () => {
+    if (mode === "w" && windingCandidates.length > 0) {
+      setWTouched(true);
+      const midpoint = windingCandidates[Math.floor((windingCandidates.length - 1) / 2)];
+      setOmittedW(new Set(windingCandidates.filter((value) => value !== midpoint)));
+      return;
+    }
+    if (mode !== "w" && levels.length > 0) {
+      const midpoint = levels[Math.floor((levels.length - 1) / 2)];
+      setMode("list");
+      setList(String(midpoint));
+      return;
+    }
+    selectDetectedMidpoint();
+  };
+
   const visibleSources = allSources.filter(
     (item) =>
       item.id === sourceId ||
       `${item.name} ${item.id} ${item.kind} ${item.reason ?? ""}`.toLowerCase().includes(search.toLowerCase()),
   );
-  const wFiltered = windingCandidates.filter((value) => !wSearch.trim() || String(value).includes(wSearch.trim()));
+  const wFiltered = windingCandidates.filter(
+    (value) => !showWSearch || !wSearch.trim() || String(value).includes(wSearch.trim()),
+  );
   const wVisible = wFiltered.slice(0, wVisibleLimit);
   const wHidden = wFiltered.slice(wVisibleLimit);
   const hiddenSelectedCount = wHidden.filter((value) => !omittedW.has(value)).length;
@@ -468,27 +527,35 @@ export function MeshExtractorScreen() {
             }
           >
             <div className="space-y-4">
-              <Field label="Search sources">
-                <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Filter fields" />
-              </Field>
-              <Field
-                label="Field source"
-                hint="Registered .npy field assets, streamed Zarr v2 fields, or completed C++ engine runs."
-              >
-                <Select
-                  aria-label="Field source"
-                  value={sourceId}
-                  onChange={(event) => selectSource(event.target.value)}
-                >
-                  <option value="">Select a field source…</option>
-                  {visibleSources.map((item) => (
-                    <option key={item.id} value={item.id} disabled={!item.available}>
-                      {item.name} · {item.kind}
-                      {item.available ? "" : " (unavailable)"}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
+              {hasSources ? (
+                <>
+                  <Field label="Search sources">
+                    <Input
+                      value={search}
+                      onChange={(event) => setSearch(event.target.value)}
+                      placeholder="Filter fields"
+                    />
+                  </Field>
+                  <Field
+                    label="Field source"
+                    hint="Registered .npy field assets, streamed Zarr v2 fields, or completed C++ engine runs."
+                  >
+                    <Select
+                      aria-label="Field source"
+                      value={sourceId}
+                      onChange={(event) => selectSource(event.target.value)}
+                    >
+                      <option value="">Select a field source…</option>
+                      {visibleSources.map((item) => (
+                        <option key={item.id} value={item.id} disabled={!item.available}>
+                          {item.name} · {item.kind}
+                          {item.available ? "" : " (unavailable)"}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                </>
+              ) : null}
               {catalog.hasNextPage ? (
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                   <span>
@@ -557,11 +624,22 @@ export function MeshExtractorScreen() {
             </div>
           </Panel>
 
-          <Panel title="Optional CT volume">
+          <Panel
+            title="CT volume"
+            actions={
+              isMultiLevel && !singleLevelOnly && !ctRevisionId ? (
+                <Badge tone="warn">Required for multi-layer</Badge>
+              ) : undefined
+            }
+          >
             <div className="space-y-3">
               <OptionalCtVolumeField
                 label="CT volume"
-                hint="Optional: attach a registered CT asset to render TIFXYZ texture layers or run multi-level sheets."
+                hint={
+                  isMultiLevel
+                    ? "Required when extracting more than one W layer."
+                    : "Optional: attach a registered CT asset to render TIFXYZ texture layers or run multi-level sheets."
+                }
                 ariaLabel="CT volume"
                 emptyOptionLabel="None (mesh / UV only)"
                 value={ctRevisionId}
@@ -574,7 +652,11 @@ export function MeshExtractorScreen() {
           </Panel>
 
           <Panel title="Geometry">
-            {source?.geometry ? (
+            {!source ? (
+              <p className="text-sm text-muted-foreground">
+                Select a field source to view its geometry or declare missing grid metadata.
+              </p>
+            ) : source.geometry ? (
               <KeyValue
                 rows={[
                   ["Coordinate frame", source.geometry.frame],
@@ -627,17 +709,49 @@ export function MeshExtractorScreen() {
                     Detected W {detectedW.lo} … W {detectedW.hi} ({detectedLevels.length} layers)
                   </p>
                   <div role="group" aria-label="Layer sampling" className="flex flex-wrap items-center gap-2">
-                    {[1, 2, 5, 10].map((step) => (
-                      <Button
-                        key={step}
-                        size="sm"
-                        variant={stride === step ? "primary" : "subtle"}
-                        onClick={() => applyStride(step)}
-                      >
-                        Every {step} ({countFor(step)})
-                      </Button>
-                    ))}
+                    <Button
+                      size="sm"
+                      variant={isMidpointOnly ? "primary" : "subtle"}
+                      aria-pressed={isMidpointOnly}
+                      onClick={selectDetectedMidpoint}
+                    >
+                      Midpoint only
+                    </Button>
+                    {[1, 2, 5, 10].map((step) => {
+                      const count = countFor(step);
+                      const disabled = singleLevelOnly && count > 1;
+                      const active =
+                        !isMidpointOnly &&
+                        mode === "w" &&
+                        wStart === String(detectedW.lo) &&
+                        wEnd === String(detectedW.hi) &&
+                        stride === step &&
+                        windings.length === windingCandidates.length;
+                      return (
+                        <Button
+                          key={step}
+                          size="sm"
+                          variant={active ? "primary" : "subtle"}
+                          aria-pressed={active}
+                          disabled={disabled}
+                          onClick={() => applyStride(step)}
+                        >
+                          Every {step} ({count})
+                        </Button>
+                      );
+                    })}
                   </div>
+                  {singleLevelOnly ? (
+                    <p className="text-xs text-muted-foreground">
+                      {source?.kind === "zarr"
+                        ? "Streamed Zarr fields extract one level per run. Multi-layer presets are disabled."
+                        : "Sheet-lock to CT (extract-sheet) extracts one level per run. Multi-layer presets are disabled."}
+                    </p>
+                  ) : detectedLevels.length > 1 && (!chain || !ctRevisionId) ? (
+                    <p className="text-xs text-muted-foreground">
+                      Multi-layer presets require enabling flattening and selecting a CT volume.
+                    </p>
+                  ) : null}
                 </div>
               ) : null}
 
@@ -690,17 +804,55 @@ export function MeshExtractorScreen() {
                     variant="subtle"
                     contentClassName="space-y-2"
                   >
-                    <Field label="Search W">
-                      <Input
-                        aria-label="Search W levels"
-                        value={wSearch}
-                        onChange={(e) => {
-                          setWSearch(e.target.value);
-                          setWVisibleLimit(W_PAGE_SIZE);
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        size="sm"
+                        variant="subtle"
+                        disabled={windingCandidates.length === 0}
+                        onClick={selectMidpoint}
+                      >
+                        Midpoint only
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="subtle"
+                        disabled={
+                          windingCandidates.length === 0 ||
+                          (singleLevelOnly && windingCandidates.length > 1) ||
+                          windings.length === windingCandidates.length
+                        }
+                        onClick={() => {
+                          setWTouched(true);
+                          setOmittedW(new Set());
                         }}
-                        placeholder="Filter W"
-                      />
-                    </Field>
+                      >
+                        Select all
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="subtle"
+                        disabled={windings.length === 0}
+                        onClick={() => {
+                          setWTouched(true);
+                          setOmittedW(new Set(windingCandidates));
+                        }}
+                      >
+                        Clear
+                      </Button>
+                    </div>
+                    {showWSearch ? (
+                      <Field label="Search W">
+                        <Input
+                          aria-label="Search W levels"
+                          value={wSearch}
+                          onChange={(e) => {
+                            setWSearch(e.target.value);
+                            setWVisibleLimit(W_PAGE_SIZE);
+                          }}
+                          placeholder="Filter W"
+                        />
+                      </Field>
+                    ) : null}
                     <div className="max-h-40 overflow-auto rounded border border-border p-2">
                       <ul className="flex flex-wrap gap-2" aria-label="Winding levels">
                         {wVisible.map((value) => {
@@ -843,11 +995,23 @@ export function MeshExtractorScreen() {
                   </span>
                 </span>
               </label>
-              {levels.length > 1 && (!chain || !ctRevisionId) && !sheetLock && source?.kind !== "zarr" ? (
-                <p className="rounded-md border border-amber-500/20 bg-amber-500/5 px-3 py-2 text-xs leading-relaxed text-amber-300/90">
-                  Multi-level extraction requires enabling flattening and selecting a CT volume, or selecting a single W
-                  level.
-                </p>
+              {levels.length > 1 && (!chain || !ctRevisionId) && !singleLevelOnly ? (
+                <div className="space-y-2 rounded-md border border-amber-500/20 bg-amber-500/5 px-3 py-2 text-xs leading-relaxed text-amber-300/90">
+                  <p>
+                    Multi-level extraction requires enabling flattening and selecting a CT volume, or selecting a single
+                    W level.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {!chain ? (
+                      <Button size="sm" variant="subtle" onClick={() => setChain(true)}>
+                        Enable flattening
+                      </Button>
+                    ) : null}
+                    <Button size="sm" variant="subtle" onClick={selectMidpoint}>
+                      Reset to midpoint
+                    </Button>
+                  </div>
+                </div>
               ) : null}
               {chain || sheetLock || source?.kind === "zarr" ? (
                 <FlatteningControls
@@ -870,9 +1034,23 @@ export function MeshExtractorScreen() {
                 </p>
               ) : null}
               {validation ? (
-                <p role="status" className="text-sm text-amber-200">
-                  {validation}
-                </p>
+                <div className="space-y-2">
+                  <p role="status" className="text-sm text-amber-200">
+                    {validation}
+                  </p>
+                  {isMultiLevelValidationError ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!singleLevelOnly && !chain ? (
+                        <Button size="sm" variant="subtle" onClick={() => setChain(true)}>
+                          Enable flattening
+                        </Button>
+                      ) : null}
+                      <Button size="sm" variant="subtle" onClick={selectMidpoint}>
+                        Reset to midpoint
+                      </Button>
+                    </div>
+                  ) : null}
+                </div>
               ) : submission ? (
                 <KeyValue
                   rows={[

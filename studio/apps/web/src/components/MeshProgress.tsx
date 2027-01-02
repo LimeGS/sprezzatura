@@ -1,14 +1,7 @@
 import type { MeshMonitor } from "../api/types";
+import { formatDuration } from "../lib/formatDuration";
 import { Disclosure } from "../ui";
 import { ProgressBar } from "./ui/progress";
-
-function span(seconds: number | null | undefined): string {
-  if (seconds == null || !Number.isFinite(seconds)) return "Unavailable";
-  const value = Math.max(0, Math.floor(seconds));
-  if (value < 60) return `${value}s`;
-  if (value < 3600) return `${Math.floor(value / 60)}m ${value % 60}s`;
-  return `${Math.floor(value / 3600)}h ${Math.floor(value / 60) % 60}m`;
-}
 
 function level(value: number): string {
   return String(Number(value.toFixed(6)));
@@ -52,7 +45,7 @@ export function MeshProgress({ mesh, live }: { mesh: MeshMonitor; live: boolean 
         <p className="mt-1 text-xs text-muted-foreground">
           {mesh.phase}
           {eta != null
-            ? ` · about ${span(eta)} remaining`
+            ? ` · about ${formatDuration(eta)} remaining`
             : live && mesh.phase === "Extracting tiles"
               ? " · estimating remaining time"
               : ""}

@@ -337,7 +337,7 @@ export function ExplorerScreen() {
                   <div
                     role="group"
                     aria-label="Plane"
-                    className="grid grid-cols-3 gap-1 rounded-md border border-border bg-black/20 p-1"
+                    className="grid grid-cols-3 gap-1 rounded-md border border-input bg-black/20 p-1"
                   >
                     {(Object.keys(AXES) as Plane[]).map((item) => (
                       <Button

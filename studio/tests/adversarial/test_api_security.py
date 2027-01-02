@@ -585,3 +585,80 @@ def test_array_endpoints_reject_zarr_level_traversal_and_symlinks(client, header
         assert resp_missing.status_code == 422
         assert resp_missing.json()["error"]["code"] == "NOT_A_ZARR_STORE"
         assert str(settings().data_root) not in resp_missing.text
+
+
+def _iter_v1_api_routes(app):
+    from fastapi.routing import APIRoute
+
+    for route in app.routes:
+        if hasattr(route, "effective_route_contexts"):
+            for ctx in route.effective_route_contexts():
+                if isinstance(ctx.original_route, APIRoute) and ctx.path.startswith("/v1"):
+                    yield ctx.path, ctx.methods, ctx.dependant
+        elif isinstance(route, APIRoute) and route.path.startswith("/v1"):
+            yield route.path, route.methods, route.dependant
+
+
+def _collect_dependency_calls(dependant) -> set:
+    calls = set()
+    stack = [dependant]
+    while stack:
+        current = stack.pop()
+        if current.call is not None:
+            calls.add(current.call)
+        stack.extend(current.dependencies)
+    return calls
+
+
+def test_v1_route_auth_parity(client, monkeypatch):
+    from studio_api import main as api_main
+    from studio_api.auth import current_principal
+    from studio_api.routers.workers import current_worker
+
+    principal_authenticated: set[tuple[str, str]] = set()
+    worker_authenticated: set[tuple[str, str]] = set()
+    unauthenticated: set[tuple[str, str]] = set()
+
+    for path, methods, dependant in _iter_v1_api_routes(api_main.app):
+        deps = _collect_dependency_calls(dependant)
+        for method in methods:
+            if method in {"HEAD", "OPTIONS"}:
+                continue
+            route_key = (method, path)
+            if current_principal in deps:
+                principal_authenticated.add(route_key)
+            elif current_worker in deps or route_key == ("POST", "/v1/workers/register"):
+                # POST /v1/workers/register authenticates via the deployment bootstrap token in its payload.
+                worker_authenticated.add(route_key)
+            else:
+                unauthenticated.add(route_key)
+
+    assert principal_authenticated, "expected registered /v1 routes requiring principal auth"
+    assert ("GET", "/v1/capabilities") in principal_authenticated
+
+    expected_unauthenticated = (
+        {("GET", "/v1/operations")}
+        if settings().native_only
+        else {
+            ("GET", "/v1/operations"),
+            ("GET", "/v1/recipes"),
+            ("GET", "/v1/recipes/{recipe_id}"),
+        }
+    )
+    assert unauthenticated == expected_unauthenticated
+
+    # Verify runtime enforcement: GET /v1/capabilities rejects anonymous requests with 401
+    # while GET /v1/operations remains an unauthenticated read-only catalog endpoint.
+    monkeypatch.setenv("STUDIO_AUTH_MODE", "oidc")
+    settings.cache_clear()
+    try:
+        cap_resp = client.get("/v1/capabilities")
+        assert cap_resp.status_code == 401, cap_resp.text
+        assert cap_resp.json()["error"]["code"] == "UNAUTHENTICATED"
+
+        ops_resp = client.get("/v1/operations")
+        assert ops_resp.status_code == 200, ops_resp.text
+        assert "operations" in ops_resp.json()
+    finally:
+        monkeypatch.undo()
+        settings.cache_clear()

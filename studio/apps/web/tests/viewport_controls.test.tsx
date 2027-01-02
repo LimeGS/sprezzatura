@@ -169,6 +169,10 @@ test("MeshCanvas exposes role=application, aria-roledescription, aria-describedb
     assert.ok(mesh3dHtml.includes('aria-roledescription="3D mesh viewport"'));
     assert.ok(mesh3dHtml.includes('aria-label="Interactive mesh"'));
     assert.ok(mesh3dHtml.includes('tabindex="0"'));
+    assert.ok(mesh3dHtml.includes("focus-ring-inset"));
+    assert.ok(mesh3dHtml.includes("focus-visible:ring-inset"));
+    assert.ok(mesh3dHtml.includes("focus-visible:ring-ring"));
+    assert.ok(!mesh3dHtml.includes("focus-visible:ring-ring/50"));
     assert.ok(mesh3dHtml.includes("Interactive mesh canvas."));
     assert.ok(mesh3dHtml.includes('role="toolbar"'));
     assert.ok(mesh3dHtml.includes('aria-label="Mesh viewport controls"'));

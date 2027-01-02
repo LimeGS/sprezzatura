@@ -14,7 +14,7 @@ import { listResources } from "../api/resources";
 import { ActivityInspector } from "../components/ActivityInspector";
 import { NativeRunMonitor } from "../components/NativeRunMonitor";
 import { extractLatestNativeProgress, formatSpan, nativeStatusTone } from "../components/nativeMonitorHelpers";
-import { navigate, useSearchParam, Link } from "../router";
+import { isNativeEngine, navigate, useSearchParam, Link } from "../router";
 import {
   Badge,
   Button,
@@ -29,6 +29,7 @@ import {
   Panel,
   RuntimeVerificationDisclosure,
   Select,
+  StudioViewToggle,
   Textarea,
   stateTone,
   useProject,
@@ -47,11 +48,13 @@ import {
   buildNativeMeshModel,
   buildSimpleModeRecipe,
   canVerifyChunkForOperation,
+  computeEngineLaunchBlockers,
   filterCompletedWfrowsRuns,
   formatEngineEvent,
   GPU_SAMPLE_RECIPE as gpuSample,
   initialFormStateForOperation,
   PRODUCT_ENDPOINT as productEndpoint,
+  requiresInputForEngineForm,
   SAMPLE_RECIPE as sample,
   SIMPLE_WORKFLOW_PRESETS,
   sortObjProducts,
@@ -716,7 +719,7 @@ function SimpleStatusColumn({ project }: { project: string }) {
         }
       >
         {history.error ? (
-          <ErrorNotice error={history.error} />
+          <ErrorNotice error={history.error} onRetry={() => void history.refetch()} />
         ) : latest ? (
           <div className="space-y-4">
             {progress ? (
@@ -797,7 +800,9 @@ function SimpleStatusColumn({ project }: { project: string }) {
 }
 
 export function EngineScreen({ initialOperation = "run" }: { initialOperation?: string } = {}) {
-  const { project } = useProject();
+  const { project, role } = useProject();
+  const canOperate = role === "operator" || role === "admin";
+  const native = isNativeEngine();
   const view = useStudioView();
   const path = { project_id: project.id };
   const runId = useSearchParam("run");
@@ -903,6 +908,49 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
   );
   const simpleRecipeJson =
     Object.keys(simpleRecipeObject).length === 0 ? "{}" : JSON.stringify(simpleRecipeObject, null, 2);
+  const inputRequired = requiresInputForEngineForm({
+    view,
+    operation,
+    inputFields: selected?.input_fields,
+  });
+  const noAvailableInputsForOp =
+    noAvailableRevisions && !(view === "expert" && operation === "wfrows" && wfrowsSessions.length > 0);
+  const hasMissingInputSelection =
+    view === "simple"
+      ? inputRequired && !primaryInput.id.trim()
+      : inputRequired
+        ? inputs.length === 0 || inputs.some((item) => !item.id.trim() || !item.name.trim())
+        : inputs.some((item) => !item.id.trim() || !item.name.trim());
+  const preflight = computeEngineLaunchBlockers({
+    role,
+    workerStatus,
+    capabilitiesPending: capabilities.isPending,
+    providerUnavailable: Boolean(unavailable),
+    requiresInput: inputRequired,
+    noAvailableRevisions: noAvailableInputsForOp,
+    hasMissingInputSelection,
+  });
+  const showSimpleStages = Boolean(selected?.stages || operation === "run");
+  const showSimpleComputeMode = operation === "run";
+  const showSimpleOptionsGrid = showSimpleStages || showSimpleComputeMode || Boolean(selected?.budget);
+  const preflightNotice = preflight.message ? (
+    <InlineNotice
+      tone="warning"
+      className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-950/30 px-3.5 py-2.5 text-xs text-amber-200/90"
+      actions={
+        preflight.showImportLink ? (
+          <Link
+            to="/resources"
+            className="shrink-0 font-medium text-amber-300 underline underline-offset-2 hover:text-amber-200"
+          >
+            Import assets
+          </Link>
+        ) : undefined
+      }
+    >
+      <span>{preflight.message}</span>
+    </InlineNotice>
+  ) : null;
 
   const submit = useMutation({
     mutationFn: async (action: "start" | "verify" | "resume" | "stop") => {
@@ -949,6 +997,7 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
       else await run.refetch();
     },
   });
+  const submitDisabled = submit.isPending || !selected || preflight.blocked;
 
   const selectOperation = (nextOp: string) => {
     setUntil("");
@@ -1036,10 +1085,15 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
               : "The Engine worker reads a private copy of each selected project asset revision. Use local filenames in the recipe."
         }
         actions={
-          !runId && workerStatus ? (
-            <Badge tone={stateTone(workerStatus)} title="Native worker readiness">
-              Worker · {workerStatus}
-            </Badge>
+          !runId && (native || workerStatus) ? (
+            <>
+              {native ? <StudioViewToggle /> : null}
+              {workerStatus ? (
+                <Badge tone={stateTone(workerStatus)} title="Native worker readiness">
+                  Worker · {workerStatus}
+                </Badge>
+              ) : null}
+            </>
           ) : undefined
         }
       />
@@ -1082,6 +1136,14 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
           {data?.manifest_sha256 && selected?.resume && (
             <Panel title="Continue or verify run">
               <div className="space-y-4">
+                {!canOperate ? (
+                  <InlineNotice
+                    tone="warning"
+                    className="rounded-lg border border-amber-500/30 bg-amber-950/30 px-3.5 py-2.5 text-xs text-amber-200/90"
+                  >
+                    Read-only access: operator or admin role is required to resume or verify runs.
+                  </InlineNotice>
+                ) : null}
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   {selected?.budget && iterations}
                   {retention}
@@ -1099,11 +1161,19 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
                   )}
                 </div>
                 <div className="flex flex-wrap gap-3">
-                  <Button variant="primary" disabled={submit.isPending} onClick={() => submit.mutate("resume")}>
+                  <Button
+                    variant="primary"
+                    disabled={submit.isPending || !canOperate}
+                    onClick={() => submit.mutate("resume")}
+                  >
                     Resume
                   </Button>
                   {selected?.verify && (
-                    <Button variant="subtle" disabled={submit.isPending} onClick={() => submit.mutate("verify")}>
+                    <Button
+                      variant="subtle"
+                      disabled={submit.isPending || !canOperate}
+                      onClick={() => submit.mutate("verify")}
+                    >
                       Verify
                     </Button>
                   )}
@@ -1118,6 +1188,7 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
             className="space-y-5 lg:col-span-8"
             onSubmit={(e) => {
               e.preventDefault();
+              if (submitDisabled) return;
               submit.mutate("start");
             }}
           >
@@ -1219,36 +1290,42 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
 
             <Panel title="3. Options">
               <div className="space-y-4">
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  {(selected?.stages || operation === "run") && stages}
-                  <Field label="Compute mode">
-                    <Select
-                      aria-label="Compute mode"
-                      value={computeMode}
-                      onChange={(e) => {
-                        const nextMode = e.target.value as ComputeMode;
-                        setComputeMode(nextMode);
-                        const nextRecipe = buildSimpleModeRecipe({
-                          operation,
-                          inputName: primaryInput.name || activePreset?.defaultFilename || "ct.npy",
-                          computeMode: nextMode,
-                          cudaAvailable,
-                        });
-                        setRecipe(Object.keys(nextRecipe).length === 0 ? "{}" : JSON.stringify(nextRecipe, null, 2));
-                      }}
-                    >
-                      <option value="auto">Auto GPU / CPU</option>
-                      <option value="gpu">GPU only (CUDA)</option>
-                      <option value="cpu">CPU only</option>
-                    </Select>
-                  </Field>
-                  {selected?.budget && iterations}
-                </div>
+                {showSimpleOptionsGrid ? (
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    {showSimpleStages && stages}
+                    {showSimpleComputeMode && (
+                      <Field label="Compute mode">
+                        <Select
+                          aria-label="Compute mode"
+                          value={computeMode}
+                          onChange={(e) => {
+                            const nextMode = e.target.value as ComputeMode;
+                            setComputeMode(nextMode);
+                            const nextRecipe = buildSimpleModeRecipe({
+                              operation,
+                              inputName: primaryInput.name || activePreset?.defaultFilename || "ct.npy",
+                              computeMode: nextMode,
+                              cudaAvailable,
+                            });
+                            setRecipe(
+                              Object.keys(nextRecipe).length === 0 ? "{}" : JSON.stringify(nextRecipe, null, 2),
+                            );
+                          }}
+                        >
+                          <option value="auto">Auto GPU / CPU</option>
+                          <option value="gpu">GPU only (CUDA)</option>
+                          <option value="cpu">CPU only</option>
+                        </Select>
+                      </Field>
+                    )}
+                    {selected?.budget && iterations}
+                  </div>
+                ) : null}
 
                 <Disclosure
                   summary="Inspect generated JSON"
                   variant="subtle"
-                  className="border-t border-border/70 pt-3"
+                  className={showSimpleOptionsGrid ? "border-t border-border/70 pt-3" : undefined}
                   triggerClassName="font-medium"
                 >
                   <pre className="max-h-64 overflow-auto rounded-md border border-border bg-black/30 p-3 font-mono text-xs text-stone-300">
@@ -1256,8 +1333,10 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
                   </pre>
                 </Disclosure>
 
+                {preflightNotice}
+
                 <div className="flex justify-end">
-                  <Button type="submit" variant="primary" disabled={submit.isPending || !selected || unavailable}>
+                  <Button type="submit" variant="primary" disabled={submitDisabled}>
                     Queue native run
                   </Button>
                 </div>
@@ -1272,6 +1351,7 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
           className="space-y-5"
           onSubmit={(e) => {
             e.preventDefault();
+            if (submitDisabled) return;
             submit.mutate("start");
           }}
         >
@@ -1512,7 +1592,8 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
                 {selected?.budget && iterations}
                 {retention}
               </div>
-              <Button type="submit" variant="primary" disabled={submit.isPending || !selected || unavailable}>
+              {preflightNotice}
+              <Button type="submit" variant="primary" disabled={submitDisabled}>
                 Queue native run
               </Button>
             </div>

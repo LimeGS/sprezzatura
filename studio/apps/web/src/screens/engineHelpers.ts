@@ -376,3 +376,70 @@ export function buildEngineStartPayload(
 export function filterCompletedWfrowsRuns(runs?: EngineRun[]): EngineRun[] {
   return (runs ?? []).filter((r) => r.operation === "wfrows" && r.status === "SUCCEEDED");
 }
+
+export interface EngineLaunchPreflight {
+  blocked: boolean;
+  reasons: string[];
+  message: string | null;
+  showImportLink: boolean;
+}
+
+export function requiresInputForEngineForm(args: {
+  view: "simple" | "expert";
+  operation: string;
+  inputFields?: string[] | null;
+}): boolean {
+  if (args.view === "simple") {
+    const preset = SIMPLE_WORKFLOW_PRESETS.find((item) => item.operation === args.operation);
+    if (preset) return preset.requiresInput;
+  }
+  if (args.inputFields?.length === 0) return false;
+  return !allowZeroInputsForOperation(args.operation);
+}
+
+export function computeEngineLaunchBlockers(args: {
+  role?: string | null;
+  workerStatus?: string | null;
+  capabilitiesPending?: boolean;
+  providerUnavailable?: boolean;
+  requiresInput: boolean;
+  noAvailableRevisions: boolean;
+  hasMissingInputSelection: boolean;
+}): EngineLaunchPreflight {
+  const reasons: string[] = [];
+  const canOperate = args.role === "operator" || args.role === "admin";
+  if (!canOperate) {
+    reasons.push("your project role is read-only (operator or admin required)");
+  }
+  if (args.workerStatus !== "ONLINE") {
+    reasons.push(
+      args.capabilitiesPending && !args.workerStatus ? "checking Engine worker status" : "Engine worker is offline",
+    );
+  }
+  if (args.providerUnavailable) {
+    reasons.push("no authorized inference provider is available");
+  }
+  let showImportLink = false;
+  if (args.requiresInput && args.noAvailableRevisions) {
+    reasons.push("no project assets are available");
+    showImportLink = true;
+  } else if (args.hasMissingInputSelection) {
+    reasons.push("select a project input revision");
+  }
+
+  if (reasons.length === 0) {
+    return { blocked: false, reasons, message: null, showImportLink: false };
+  }
+  const joined =
+    reasons.length === 1
+      ? reasons[0]
+      : reasons.length === 2
+        ? `${reasons[0]} and ${reasons[1]}`
+        : `${reasons.slice(0, -1).join(", ")}, and ${reasons[reasons.length - 1]}`;
+  return {
+    blocked: true,
+    reasons,
+    message: `Run cannot be queued yet: ${joined}.`,
+    showImportLink,
+  };
+}

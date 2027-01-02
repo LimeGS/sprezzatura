@@ -11,12 +11,14 @@ import {
   buildNativeMeshModel,
   buildSimpleModeRecipe,
   canVerifyChunkForOperation,
+  computeEngineLaunchBlockers,
   documentText,
   filterCompletedWfrowsRuns,
   formatEngineEvent,
   GPU_SAMPLE_RECIPE,
   initialFormStateForOperation,
   needsCapabilitiesForOperation,
+  requiresInputForEngineForm,
   SAMPLE_RECIPE,
   SIMPLE_WORKFLOW_PRESETS,
   sortObjProducts,
@@ -29,6 +31,7 @@ import {
 import { AttemptHistory, EngineHistory, EngineProducts, EngineScreen } from "../src/screens/Engine";
 import { filterNativeRuns, NativeRunsScreen, type EngineRunSummary } from "../src/screens/NativeRuns";
 import { ProjectProvider, setStudioView } from "../src/ui";
+import { ApiError } from "../src/api/client";
 import type { Project, Resource } from "../src/api/types";
 import { installBrowserEnv, makeQueryClient, renderWithQuery } from "./test_env";
 
@@ -1077,6 +1080,194 @@ test("AttemptHistory renders flat tabs, active attempt highlight, structured rep
     assert.ok(reportHtml.includes("high residual on block 3"));
     assert.ok(reportHtml.includes("block 4 diverged"));
     assert.ok(reportHtml.includes("Raw report JSON"));
+  } finally {
+    env.restore();
+  }
+});
+
+test("computeEngineLaunchBlockers and requiresInputForEngineForm enforce role, worker, provider, and input rules", () => {
+  assert.equal(requiresInputForEngineForm({ view: "simple", operation: "run" }), true);
+  assert.equal(requiresInputForEngineForm({ view: "simple", operation: "extract-sheet" }), true);
+  assert.equal(requiresInputForEngineForm({ view: "simple", operation: "demo", inputFields: [] }), false);
+  assert.equal(requiresInputForEngineForm({ view: "expert", operation: "extract-sheet" }), false);
+  assert.equal(requiresInputForEngineForm({ view: "expert", operation: "run" }), true);
+
+  const offlineEmpty = computeEngineLaunchBlockers({
+    role: "operator",
+    workerStatus: "UNKNOWN",
+    requiresInput: true,
+    noAvailableRevisions: true,
+    hasMissingInputSelection: true,
+  });
+  assert.equal(offlineEmpty.blocked, true);
+  assert.equal(offlineEmpty.showImportLink, true);
+  assert.equal(
+    offlineEmpty.message,
+    "Run cannot be queued yet: Engine worker is offline and no project assets are available.",
+  );
+
+  const viewerBlocked = computeEngineLaunchBlockers({
+    role: "viewer",
+    workerStatus: "ONLINE",
+    requiresInput: false,
+    noAvailableRevisions: true,
+    hasMissingInputSelection: false,
+  });
+  assert.equal(viewerBlocked.blocked, true);
+  assert.equal(viewerBlocked.showImportLink, false);
+  assert.ok(viewerBlocked.message?.includes("read-only"));
+
+  const demoOnlineEmpty = computeEngineLaunchBlockers({
+    role: "operator",
+    workerStatus: "ONLINE",
+    requiresInput: false,
+    noAvailableRevisions: true,
+    hasMissingInputSelection: false,
+  });
+  assert.equal(demoOnlineEmpty.blocked, false);
+  assert.equal(demoOnlineEmpty.message, null);
+
+  const missingSelection = computeEngineLaunchBlockers({
+    role: "admin",
+    workerStatus: "ONLINE",
+    requiresInput: true,
+    noAvailableRevisions: false,
+    hasMissingInputSelection: true,
+  });
+  assert.equal(missingSelection.blocked, true);
+  assert.equal(missingSelection.showImportLink, false);
+  assert.ok(missingSelection.message?.includes("select a project input revision"));
+
+  const providerBlocked = computeEngineLaunchBlockers({
+    role: "operator",
+    workerStatus: "ONLINE",
+    providerUnavailable: true,
+    requiresInput: false,
+    noAvailableRevisions: false,
+    hasMissingInputSelection: false,
+  });
+  assert.equal(providerBlocked.blocked, true);
+  assert.ok(providerBlocked.message?.includes("no authorized inference provider"));
+});
+
+test("EngineScreen renders mode toggle, hides Compute mode for non-run presets, enforces preflight and viewer guardrails, and exposes Retry in SimpleStatusColumn", () => {
+  const env = installBrowserEnv("http://localhost:5173/engine");
+  try {
+    setStudioView("simple");
+    const ops: EngineOperation[] = [
+      ...OPERATIONS,
+      {
+        invocation: "extract-sheet",
+        summary: "Extract surface sheet",
+        budget: null,
+        stages: false,
+        resume: false,
+        resume_stages: false,
+        keep_sweeps: false,
+        verify: false,
+      },
+    ];
+
+    // 1. Offline/UNKNOWN worker + zero assets + 503 history error in Simple mode
+    const offlineQc = makeQueryClient();
+    offlineQc.setQueryData(["projects", "dev"], { projects: [PROJECT] });
+    offlineQc.setQueryData(["engine-runtime"], { operations: ops, native_operations: ops });
+    offlineQc.setQueryData(["engine-inputs", "proj-1"], { resources: [] });
+    offlineQc.setQueryData(["engine-capabilities"], { engine: { worker_status: "UNKNOWN" } });
+    offlineQc
+      .getQueryCache()
+      .build(offlineQc, { queryKey: ["engine-history", "proj-1", null] })
+      .setState({
+        status: "error",
+        error: new ApiError(503, "ENGINE_UNAVAILABLE", "Engine worker is unavailable"),
+        fetchStatus: "idle",
+      });
+
+    const offlineHtml = renderWithQuery(
+      <ProjectProvider>
+        <EngineScreen />
+      </ProjectProvider>,
+      offlineQc,
+    );
+    assert.ok(offlineHtml.includes('aria-label="Studio view"'));
+    assert.ok(offlineHtml.includes("Simple"));
+    assert.ok(offlineHtml.includes("Expert"));
+    assert.ok(offlineHtml.includes("Worker · UNKNOWN"));
+    assert.ok(offlineHtml.includes("Compute mode"));
+    assert.ok(
+      offlineHtml.includes("Run cannot be queued yet: Engine worker is offline and no project assets are available."),
+    );
+    assert.match(offlineHtml, /<button[^>]*disabled=""[^>]*>Queue native run<\/button>/);
+    assert.ok(offlineHtml.includes("Engine worker is unavailable"));
+    assert.ok(offlineHtml.includes(">Retry</button>"));
+
+    // 2. Extract sheet hides Compute mode in Simple mode
+    const extractHtml = renderWithQuery(
+      <ProjectProvider>
+        <EngineScreen initialOperation="extract-sheet" />
+      </ProjectProvider>,
+      offlineQc,
+    );
+    assert.ok(!extractHtml.includes("Compute mode"));
+    assert.match(extractHtml, /<button[^>]*disabled=""[^>]*>Queue native run<\/button>/);
+
+    // 3. System check (demo) hides Compute mode and is NOT blocked by zero assets when worker is ONLINE
+    const demoOnlineQc = makeQueryClient();
+    demoOnlineQc.setQueryData(["projects", "dev"], { projects: [PROJECT] });
+    demoOnlineQc.setQueryData(["engine-runtime"], { operations: ops, native_operations: ops });
+    demoOnlineQc.setQueryData(["engine-inputs", "proj-1"], { resources: [] });
+    demoOnlineQc.setQueryData(["engine-capabilities"], { engine: { worker_status: "ONLINE" } });
+    demoOnlineQc.setQueryData(["engine-history", "proj-1", null], { runs: [], next_cursor: null });
+
+    const demoOnlineHtml = renderWithQuery(
+      <ProjectProvider>
+        <EngineScreen initialOperation="demo" />
+      </ProjectProvider>,
+      demoOnlineQc,
+    );
+    assert.ok(!demoOnlineHtml.includes("Compute mode"));
+    assert.ok(!demoOnlineHtml.includes("Run cannot be queued yet"));
+    assert.match(demoOnlineHtml, /<button(?![^>]*\sdisabled="")[^>]*>Queue native run<\/button>/);
+
+    // 4. Viewer role disables Queue native run even on demo with ONLINE worker
+    const viewerProject: Project = { ...PROJECT, role: "viewer" };
+    const viewerQc = makeQueryClient();
+    viewerQc.setQueryData(["projects", "dev"], { projects: [viewerProject] });
+    viewerQc.setQueryData(["engine-runtime"], { operations: ops, native_operations: ops });
+    viewerQc.setQueryData(["engine-inputs", "proj-1"], { resources: [] });
+    viewerQc.setQueryData(["engine-capabilities"], { engine: { worker_status: "ONLINE" } });
+    viewerQc.setQueryData(["engine-history", "proj-1", null], { runs: [], next_cursor: null });
+
+    const viewerHtml = renderWithQuery(
+      <ProjectProvider>
+        <EngineScreen initialOperation="demo" />
+      </ProjectProvider>,
+      viewerQc,
+    );
+    assert.ok(viewerHtml.includes("read-only"));
+    assert.match(viewerHtml, /<button[^>]*disabled=""[^>]*>Queue native run<\/button>/);
+
+    // 5. Viewer role on /engine?run=... disables Resume and Verify, displays read-only note, and omits StudioViewToggle
+    env.setUrl("http://localhost:5173/engine?run=run-42");
+    viewerQc.setQueryData<EngineRun>(["engine", "proj-1", "run-42"], {
+      run_id: "run-42",
+      attempt_id: "att-1",
+      operation: "run",
+      command: "sprezzatura run",
+      status: "PAUSED",
+      manifest_sha256: "man-sha",
+      binary_sha256: "bin-sha",
+    });
+    const viewerRunHtml = renderWithQuery(
+      <ProjectProvider>
+        <EngineScreen />
+      </ProjectProvider>,
+      viewerQc,
+    );
+    assert.ok(!viewerRunHtml.includes('aria-label="Studio view"'));
+    assert.ok(viewerRunHtml.includes("Read-only access: operator or admin role is required to resume or verify runs."));
+    assert.match(viewerRunHtml, /<button[^>]*disabled=""[^>]*>Resume<\/button>/);
+    assert.match(viewerRunHtml, /<button[^>]*disabled=""[^>]*>Verify<\/button>/);
   } finally {
     env.restore();
   }

@@ -720,8 +720,8 @@ def test_overwrite_existing_lru_entry_never_exceeds_disk_budget(tmp_path):
 
     target_path = "field.zarr/phi/0/0/0"
     second_path = "field.zarr/valid/0/0/0"
-    target_size = descriptor["records"][target_path]["bytes"]
-    second_size = descriptor["records"][second_path]["bytes"]
+    target_size = len(objects[target_path])
+    second_size = len(objects[second_path])
     budget = target_size + second_size
     raced = [False]
     holder = {}

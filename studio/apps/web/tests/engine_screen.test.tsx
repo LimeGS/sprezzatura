@@ -1460,16 +1460,27 @@ test("AttemptHistory advances terminal trailing burst and disables Next events a
 
     mode = "active-eof";
     const qc2 = makeQueryClient();
-    const mounted2 = await mountWithQuery(
-      <AttemptHistory project="proj-1" run={{ ...run, status: "RUNNING" }} />,
-      qc2,
-    );
+    const mounted2 = await mountWithQuery(<AttemptHistory project="proj-1" run={{ ...run, status: "RUNNING" }} />, qc2);
     try {
       await act(async () => {
         await new Promise((r) => setTimeout(r, 30));
       });
-      const html = mounted2.container.innerHTML;
-      assert.match(html, /<button[^>]*disabled=""[^>]*>Next events<\/button>/);
+      const buttons: Array<{
+        tagName?: string;
+        textContent?: string;
+        disabled?: boolean;
+        childNodes?: unknown[];
+        getAttribute?: (name: string) => string | null;
+      }> = [];
+      const walk = (node: (typeof buttons)[number] | undefined) => {
+        if (!node) return;
+        if (node.tagName === "BUTTON") buttons.push(node);
+        for (const child of node.childNodes ?? []) walk(child as (typeof buttons)[number]);
+      };
+      walk(mounted2.container as unknown as (typeof buttons)[number]);
+      const nextBtn = buttons.find((b) => (b.textContent ?? "").trim() === "Next events");
+      assert.ok(nextBtn, "expected Next events button");
+      assert.equal(Boolean(nextBtn.disabled || nextBtn.getAttribute?.("disabled") !== null), true);
     } finally {
       await mounted2.unmount();
     }

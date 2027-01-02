@@ -66,11 +66,13 @@ import {
   Button,
   ConfirmContext,
   ConfirmDialogProvider,
+  Disclosure,
   Empty,
   ErrorNotice,
   Field,
   formatBytes,
   formatDate,
+  INSET_FOCUS_RING,
   Input,
   KeyValue,
   Loading,
@@ -3630,6 +3632,69 @@ test("interactive header controls and ObservationRow standardize borders on bord
     );
     assert.ok(obsHtml.includes("border-white bg-secondary"), "Selected radio card keeps border-white");
     assert.ok(obsHtml.includes("border-input hover:border-stone-400"), "Unselected radio card uses border-input");
+  } finally {
+    env.restore();
+  }
+});
+
+test("shared inset focus ring utility covers clipped Disclosure triggers and Shell project switcher", () => {
+  const cardHtml = renderToStaticMarkup(
+    <Disclosure summary="Mesh details and diagnostics" variant="card">
+      <p>Details</p>
+    </Disclosure>,
+  );
+  assert.ok(cardHtml.includes("overflow-hidden"));
+  assert.ok(cardHtml.includes(INSET_FOCUS_RING));
+
+  const borderedHtml = renderToStaticMarkup(
+    <Disclosure summary="Register Zarr stream" variant="bordered">
+      <p>Stream</p>
+    </Disclosure>,
+  );
+  assert.ok(borderedHtml.includes("overflow-hidden"));
+  assert.ok(borderedHtml.includes(INSET_FOCUS_RING));
+
+  const subtleHtml = renderToStaticMarkup(
+    <Disclosure summary="Event details" variant="subtle">
+      <p>Event</p>
+    </Disclosure>,
+  );
+  assert.ok(!subtleHtml.includes("overflow-hidden"));
+  assert.ok(!subtleHtml.includes(INSET_FOCUS_RING));
+
+  const env = installBrowserEnv("http://localhost:5173/viewer");
+  const project: Project = {
+    id: "p1",
+    slug: "p1",
+    name: "Scroll 1",
+    description: null,
+    created_by: "dev",
+    created_at: "2026-01-01T00:00:00Z",
+    role: "admin",
+  };
+  const qc = makeQueryClient();
+  qc.setQueryData(["projects", "dev"], { projects: [project] });
+  try {
+    const shellHtml = renderWithQuery(
+      <ProjectProvider>
+        <Shell>
+          <div>Content</div>
+        </Shell>
+      </ProjectProvider>,
+      qc,
+    );
+    const selectMatch = shellHtml.match(/<select[^>]*aria-label="Active project"[^>]*>/);
+    const newButtonMatch = shellHtml.match(/<button[^>]*aria-label="New project"[^>]*>/);
+    assert.ok(selectMatch?.[0].includes(INSET_FOCUS_RING), "Active project select must use inset focus ring");
+    assert.ok(
+      !selectMatch?.[0].includes("focus-visible:outline-amber-300"),
+      "Active project select must not use outset amber outline",
+    );
+    assert.ok(newButtonMatch?.[0].includes(INSET_FOCUS_RING), "New project button must use inset focus ring");
+    assert.ok(
+      !newButtonMatch?.[0].includes("focus-visible:outline-amber-300"),
+      "New project button must not use outset amber outline",
+    );
   } finally {
     env.restore();
   }

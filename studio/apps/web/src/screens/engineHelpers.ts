@@ -1,4 +1,4 @@
-import type { EngineEvent } from "../api/schema";
+import type { EngineEvent, EngineLogs } from "../api/schema";
 import type { MeshModel } from "../mesh/geometry";
 
 export const PRODUCT_ENDPOINT =
@@ -422,4 +422,146 @@ export function computeEngineLaunchBlockers(args: {
     message: `Run cannot be queued yet: ${joined}.`,
     showImportLink,
   };
+}
+
+export const LIVE_TAIL_MAX_ITEMS = 500;
+export const LOG_EXPORT_PAGE_LIMIT = 100;
+export const LOG_EXPORT_MAX_PAGES = 100;
+export const LOG_EXPORT_MAX_LINES = 10_000;
+
+function fallbackTailKey(item: { seq?: number | null }): string {
+  const rec = item as Record<string, unknown>;
+  return JSON.stringify([
+    rec.ts ?? null,
+    rec.event ?? null,
+    rec.stage ?? null,
+    rec.level ?? null,
+    rec.component ?? null,
+    rec.message ?? null,
+  ]);
+}
+
+export function appendTailEntries<T extends { seq?: number | null }>(
+  prev: T[],
+  batch: T[],
+  maxItems = LIVE_TAIL_MAX_ITEMS,
+): T[] {
+  if (!batch.length) return prev;
+  const seenSeqs = new Set<number>();
+  const seenFallback = new Set<string>();
+  for (const item of prev) {
+    if (typeof item.seq === "number") seenSeqs.add(item.seq);
+    else seenFallback.add(fallbackTailKey(item));
+  }
+  const additions: T[] = [];
+  for (const item of batch) {
+    if (typeof item.seq === "number") {
+      if (seenSeqs.has(item.seq)) continue;
+      seenSeqs.add(item.seq);
+    } else {
+      const key = fallbackTailKey(item);
+      if (seenFallback.has(key)) continue;
+      seenFallback.add(key);
+    }
+    additions.push(item);
+  }
+  if (!additions.length) return prev;
+  const combined = prev.length ? [...prev, ...additions] : additions;
+  return combined.length > maxItems ? combined.slice(-maxItems) : combined;
+}
+
+export function formatStructuredLogLine(item: EngineEvent): string {
+  return `${item.ts ? `[${item.ts}] ` : ""}${item.level ? `[${item.level}] ` : ""}${item.component ? `[${item.component}] ` : ""}${item.message ?? formatEngineEvent(item).message}`;
+}
+
+export interface LogFilterState {
+  level: string;
+  stage: string;
+  component: string;
+  heartbeats: boolean;
+}
+
+export function describeActiveLogFilters(filters: LogFilterState): string[] {
+  const parts: string[] = [];
+  if (filters.level) parts.push(`level=${filters.level}`);
+  if (filters.stage.trim()) parts.push(`stage=${filters.stage.trim()}`);
+  if (filters.component.trim()) parts.push(`component=${filters.component.trim()}`);
+  if (filters.heartbeats) parts.push("heartbeats=on");
+  return parts;
+}
+
+export interface LogExportProgress {
+  pagesFetched: number;
+  linesFetched: number;
+}
+
+export interface LogExportResult {
+  lines: string[];
+  pagesFetched: number;
+  truncated: boolean;
+}
+
+function createExportAbortError(signal?: AbortSignal): Error | DOMException {
+  if (signal?.reason instanceof Error || signal?.reason instanceof DOMException) {
+    return signal.reason;
+  }
+  return new DOMException("Log export aborted.", "AbortError");
+}
+
+export async function fetchAllAttemptLogs(options: {
+  fetchPage: (cursor: number, limit: number, signal?: AbortSignal) => Promise<EngineLogs>;
+  formatLine?: (item: EngineLogs["logs"][number]) => string;
+  signal?: AbortSignal;
+  onProgress?: (progress: LogExportProgress) => void;
+  pageLimit?: number;
+  maxPages?: number;
+  maxLines?: number;
+}): Promise<LogExportResult> {
+  const {
+    fetchPage,
+    formatLine = formatStructuredLogLine,
+    signal,
+    onProgress,
+    pageLimit = LOG_EXPORT_PAGE_LIMIT,
+    maxPages = LOG_EXPORT_MAX_PAGES,
+    maxLines = LOG_EXPORT_MAX_LINES,
+  } = options;
+
+  const lines: string[] = [];
+  let cursor = 0;
+  let pagesFetched = 0;
+  let truncated = false;
+
+  while (true) {
+    if (signal?.aborted) throw createExportAbortError(signal);
+    const page = await fetchPage(cursor, pageLimit, signal);
+    if (signal?.aborted) throw createExportAbortError(signal);
+
+    pagesFetched += 1;
+    for (const item of page.logs) {
+      if (lines.length >= maxLines) {
+        truncated = true;
+        break;
+      }
+      lines.push(formatLine(item));
+    }
+
+    onProgress?.({ pagesFetched, linesFetched: lines.length });
+
+    if (truncated) break;
+
+    const nextCursor = page.next_cursor;
+    if (nextCursor === null || nextCursor === undefined || nextCursor <= cursor) {
+      break;
+    }
+
+    if (pagesFetched >= maxPages) {
+      truncated = true;
+      break;
+    }
+
+    cursor = nextCursor;
+  }
+
+  return { lines, pagesFetched, truncated };
 }

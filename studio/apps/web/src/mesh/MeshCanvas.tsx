@@ -412,7 +412,7 @@ export function MeshCanvas({
           aria-describedby={helpId}
           tabIndex={0}
           onKeyDown={onKeyDown}
-          className="block h-full w-full touch-none outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          className="focus-ring-inset block h-full w-full touch-none rounded-[inherit] outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring"
         >
           Interactive mesh canvas. Use the mesh viewport controls toolbar or keyboard shortcuts to rotate, pan, zoom,
           and reset the view.

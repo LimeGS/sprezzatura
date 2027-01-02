@@ -426,3 +426,131 @@ test('copy buttons announce status via shared live region and expose updated lab
   await expect(announcer).toHaveText('Code copied')
   await expect(copyCode).toHaveAccessibleName('Copied code')
 })
+
+test('aside precedes main in DOM and focus order at 1024px and 320px, skip link focuses main, and desktop keeps three columns', async ({
+  page,
+}) => {
+  for (const viewport of [
+    { width: 320, height: 720, mode: 'flex' },
+    { width: 1024, height: 720, mode: 'grid' },
+  ]) {
+    await page.setViewportSize({ width: viewport.width, height: viewport.height })
+    for (const { path, stage } of [
+      { path: 'pipeline/flattening/', stage: true },
+      { path: 'ref/sdk/', stage: false },
+    ]) {
+      await page.goto(path)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        viewport.width,
+      )
+
+      // DOM order inside .shell places <aside> before <main> with no CSS order or grid-row inversion.
+      const orderInfo = await page.evaluate(() => {
+        const aside = document.querySelector('.shell > aside')
+        const main = document.querySelector('.shell > main#portal-top')
+        const asideStyle = getComputedStyle(aside)
+        const mainStyle = getComputedStyle(main)
+        const asideRect = aside.getBoundingClientRect()
+        const mainRect = main.getBoundingClientRect()
+        return {
+          asideBeforeMain: Boolean(aside.compareDocumentPosition(main) & Node.DOCUMENT_POSITION_FOLLOWING),
+          asideBottom: asideRect.bottom,
+          mainTop: mainRect.top,
+          asideGridRow: asideStyle.gridRowStart,
+          mainGridRow: mainStyle.gridRowStart,
+          asideOrder: asideStyle.order,
+          mainOrder: mainStyle.order,
+        }
+      })
+      expect(orderInfo.asideBeforeMain).toBe(true)
+      expect(orderInfo.asideBottom).toBeLessThanOrEqual(orderInfo.mainTop + 1)
+      if (viewport.mode === 'grid') {
+        expect(orderInfo.asideGridRow).toBe('auto')
+        expect(orderInfo.mainGridRow).toBe('auto')
+      } else {
+        expect(orderInfo.asideOrder).toBe('0')
+        expect(orderInfo.mainOrder).toBe('0')
+      }
+
+      // Tabbing from the page header reaches aside TOC summary before any link or button inside <main>.
+      const themeBtn = page.locator('header button.icon').last()
+      await themeBtn.focus()
+      await expect(themeBtn).toBeFocused()
+      let reachedSummary = false
+      let reachedMainFirst = false
+      for (let step = 0; step < 80; step++) {
+        await page.keyboard.press('Tab')
+        const state = await page.evaluate(() => {
+          const active = document.activeElement
+          return {
+            isSummary: active === document.querySelector('aside details.toc-disclosure > summary'),
+            inMain: Boolean(document.querySelector('main')?.contains(active)),
+          }
+        })
+        if (state.isSummary) {
+          reachedSummary = true
+          break
+        }
+        if (state.inMain) {
+          reachedMainFirst = true
+          break
+        }
+      }
+      expect(reachedMainFirst).toBe(false)
+      expect(reachedSummary).toBe(true)
+
+      // On stage pages, Tab visits Open notebook and Notebook setup before entering <main>.
+      if (stage) {
+        await page.keyboard.press('Tab')
+        await expect(page.locator('aside a[data-notebook]')).toBeFocused()
+        await page.keyboard.press('Tab')
+        await expect(page.locator('aside').getByRole('link', { name: 'Notebook setup' })).toBeFocused()
+      }
+      await page.keyboard.press('Tab')
+      expect(
+        await page.evaluate(() => document.querySelector('main').contains(document.activeElement)),
+      ).toBe(true)
+
+      // Activating "Skip to content" focuses #portal-top and the next Tab enters <main> directly.
+      const skip = page.locator('a.skip')
+      await skip.focus()
+      await expect(skip).toBeFocused()
+      await page.keyboard.press('Enter')
+      await expect(page.locator('main#portal-top')).toBeFocused()
+      await page.keyboard.press('Tab')
+      await expect(page.locator('main .crumb a').first()).toBeFocused()
+    }
+  }
+
+  // Desktop 1280x800 keeps three left-to-right columns with sticky sidebars and working skip link.
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('pipeline/flattening/')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1280)
+  const desktop = await page.evaluate(() => {
+    const sidebar = document.querySelector('.shell > .sidebar')
+    const main = document.querySelector('.shell > main#portal-top')
+    const aside = document.querySelector('.shell > aside')
+    return {
+      sidebarRect: sidebar.getBoundingClientRect().toJSON(),
+      mainRect: main.getBoundingClientRect().toJSON(),
+      asideRect: aside.getBoundingClientRect().toJSON(),
+      sidebarPosition: getComputedStyle(sidebar).position,
+      asidePosition: getComputedStyle(aside).position,
+    }
+  })
+  expect(desktop.sidebarRect.left).toBeLessThan(desktop.mainRect.left)
+  expect(desktop.mainRect.left).toBeLessThan(desktop.asideRect.left)
+  expect(desktop.sidebarRect.right).toBeLessThanOrEqual(desktop.mainRect.left + 1)
+  expect(desktop.mainRect.right).toBeLessThanOrEqual(desktop.asideRect.left + 1)
+  expect(Math.abs(desktop.sidebarRect.top - desktop.mainRect.top)).toBeLessThanOrEqual(1)
+  expect(Math.abs(desktop.mainRect.top - desktop.asideRect.top)).toBeLessThanOrEqual(1)
+  expect(desktop.sidebarPosition).toBe('sticky')
+  expect(desktop.asidePosition).toBe('sticky')
+
+  const skip = page.locator('a.skip')
+  await skip.focus()
+  await page.keyboard.press('Enter')
+  await expect(page.locator('main#portal-top')).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(page.locator('main .crumb a').first()).toBeFocused()
+})

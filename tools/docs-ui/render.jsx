@@ -211,7 +211,8 @@ export function render({ page, tree, script, style, previous, next }) {
       />
       <div className="shell">
         <Side base={base} page={page} tree={tree} />
-        <main id="portal-top">
+        <Contents base={base} page={page} items={toc} />
+        <main id="portal-top" tabIndex={-1}>
           <div className="crumb">
             <a href={base + (group?.children[0].url || '')}>
               <Layers size={15} />
@@ -240,7 +241,6 @@ export function render({ page, tree, script, style, previous, next }) {
             )}
           </footer>
         </main>
-        <Contents base={base} page={page} items={toc} />
       </div>
     </>,
   )

@@ -383,4 +383,4 @@ jobs:
             ${{ runner.temp }}/native.xml
             ${{ runner.temp }}/studio.xml
           retention-days: 3
-          if-no-files-found: ${{ failure() && 'warn' || 'error' }}
+          if-no-files-found: warn

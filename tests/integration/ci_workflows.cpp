@@ -36,6 +36,35 @@ void excludes(const std::string& text, Strings probes) {
         require(text.find(probe) == std::string::npos, "unexpected " + probe);
 }
 
+void check_expression_scopes(const Json& node, bool in_if = false) {
+    static const std::regex status_check(
+        R"(\b(failure|success|always|cancelled)\s*\()",
+        std::regex::ECMAScript | std::regex::icase);
+    if (node.is_object()) {
+        for (const auto& [key, value] : node.items()) {
+            check_expression_scopes(value, key == "if");
+        }
+    } else if (node.is_array()) {
+        for (const auto& item : node) {
+            check_expression_scopes(item, false);
+        }
+    } else if (node.is_string() && !in_if) {
+        const auto& text = node.get_ref<const std::string&>();
+        std::size_t pos = 0;
+        while ((pos = text.find("${{", pos)) != std::string::npos) {
+            const auto start = pos + 3;
+            const auto end = text.find("}}", start);
+            if (end == std::string::npos) break;
+            const auto expr = text.substr(start, end - start);
+            std::smatch match;
+            if (std::regex_search(expr, match, status_check)) {
+                throw std::runtime_error("status check function outside if: " + match[1].str() + "()");
+            }
+            pos = end + 2;
+        }
+    }
+}
+
 std::string steps(const Json& list, bool allow_local_deps = false) {
     static const std::regex pinned(R"(^actions/[-\w/]+@[a-f0-9]{40}$)");
     static const std::regex forbidden(R"(\bsudo\b|apt-get|--with-deps)");
@@ -308,8 +337,10 @@ void job(const std::string& workflow_name, const std::string& name, const Json& 
                                 "/usr/share/nginx/html/index.html", "nginx"});
         } else {
             require(setup.at("with").at("python-version") == "3.12", "unexpected Python version");
-            require(list.back().at("with").at("if-no-files-found") != "error",
-                    "test result upload masks setup failure");
+            const auto if_no_files_found = list.back().at("with").at("if-no-files-found").get<std::string>();
+            require(if_no_files_found != "error", "test result upload masks setup failure");
+            require(if_no_files_found == "warn" || if_no_files_found == "ignore",
+                    "invalid if-no-files-found: " + if_no_files_found);
             check_node_cache(list, "studio/apps/web/package-lock.json");
             has_cache(list, "CCACHE_DIR", "ccache-installed-science");
             has_cache(list, "UV_CACHE_DIR", "studio/uv.lock");
@@ -430,6 +461,10 @@ int main(int argc, char** argv) try {
     if (argc < 3) return 2;
     const auto docs = Json::parse(std::cin);
     keys(docs, {"migration", "lean-pilot", "gpu-qualification", "ci-fast", "pages", "release", "action", "ubuntu-deps"});
+    for (const auto& [doc_name, doc] : docs.items()) {
+        context = doc_name;
+        check_expression_scopes(doc);
+    }
     workflow(docs, "migration", {"schedule", "workflow_dispatch"},
              {"preflight", "native-sanitizers", "cpp", "pilot", "studio-web", "installed-science", "native-arm64"});
     workflow(docs, "lean-pilot", {"workflow_call", "schedule", "workflow_dispatch"}, {"proofs-and-bridges"});

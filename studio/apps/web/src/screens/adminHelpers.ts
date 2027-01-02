@@ -1,4 +1,4 @@
-import type { Artifact, Bookmark, Resource, Run } from "../api/types";
+import type { Artifact, Bookmark, Resource, RestoreJob, Run } from "../api/types";
 
 export type AdminTab = "runtimes" | "storage" | "bookmarks" | "registry" | "audit";
 
@@ -120,4 +120,49 @@ export function bookmarkHref(bookmark: Pick<Bookmark, "target_type" | "target_id
   if (bookmark.target_type === "run") return `/runs/${bookmark.target_id}`;
   if (bookmark.target_type === "artifact") return `/explorer?artifact=${encodeURIComponent(bookmark.target_id)}`;
   return `/resources?resource=${encodeURIComponent(bookmark.target_id)}`;
+}
+
+export interface AdminQueryFlags {
+  capabilities: boolean;
+  runtimes: boolean;
+  workers: boolean;
+  roots: boolean;
+  pins: boolean;
+  reservations: boolean;
+  archives: boolean;
+  restores: boolean;
+  bookmarks: boolean;
+  modelTools: boolean;
+  audit: boolean;
+}
+
+export function adminQueryFlags(activeTab: AdminTab, isAdmin: boolean): AdminQueryFlags {
+  const onStorage = activeTab === "storage";
+  return {
+    capabilities: isAdmin && activeTab === "runtimes",
+    runtimes: isAdmin,
+    workers: isAdmin,
+    roots: true,
+    pins: onStorage,
+    reservations: onStorage,
+    archives: onStorage,
+    restores: onStorage,
+    bookmarks: !isAdmin || activeTab === "bookmarks",
+    modelTools: isAdmin && activeTab === "registry",
+    audit: isAdmin && activeTab === "audit",
+  };
+}
+
+export const TERMINAL_RESTORE_STATES = ["COMPLETED", "FAILED"] as const;
+
+export function isTerminalRestoreState(state: string | null | undefined): boolean {
+  return Boolean(state && (TERMINAL_RESTORE_STATES as readonly string[]).includes(state));
+}
+
+export function restoresRefetchInterval(
+  activeTab: AdminTab,
+  restores?: ReadonlyArray<Pick<RestoreJob, "state">> | null,
+): number | false {
+  if (activeTab !== "storage") return false;
+  return restores?.some((job) => !isTerminalRestoreState(job.state)) ? 8_000 : false;
 }

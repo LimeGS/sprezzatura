@@ -115,19 +115,21 @@ On Linux, install `flock` and `unzip` for the native and local SSH tests.
 
 | Command | Scope |
 | --- | --- |
-| `make doctor` | List available tools (including `ruff` and `pre-commit`). This command does not test them. |
-| `make install-hooks` | Install local `.pre-commit-config.yaml` Git hooks for staged Python, Studio web, and generated docs checks. |
-| `make check-local` | Run local root/SDK Ruff, `make -C studio lint`, `make -C studio env-docs-check`, Studio web `typecheck` and `test:unit`, and `make docs-portal-test`. |
+| `make doctor` | List available tools (including `ruff`, `shellcheck`, and `pre-commit`). This command does not test them. |
+| `make install-hooks` | Install local `.pre-commit-config.yaml` Git hooks for staged Python, `shellcheck`, Studio web, generated docs, and CI workflow contract checks. |
+| `make check-local` | Run local root/SDK Ruff, `shellcheck`, `make -C studio lint`, `make -C studio env-docs-check`, conditional `make -C studio client-check`, Studio web `typecheck`, `test:unit`, and `build`, `make docs-portal-test`, and `bash tests/integration/ci_workflows.sh`. |
 | `make affected BASE=<commit>` | Select pilot checks for your changes. |
 | `make check-fast` | Check specifications, sources and root unit tests. |
 | `make verify-pilot BINARY=build/cpp/sprezzatura-native` | Add native tests, the catalog and numerical comparisons. Run this after the full CPU build. |
 | `make qualify PLAN=1` | Examine the release plan. This command does not start the campaign. |
 
-Run targeted lint, format, and unit checks when editing Python or Studio components:
+Run targeted lint, format, and unit checks when editing shell scripts, Python, Studio, or CI workflow components:
 
+- Shell scripts: `shellcheck -S warning $(git ls-files '*.sh' ':!**/vendor/**' ':!**/third_party/**')`.
 - Root and SDK Python: `ruff check tools tests benchmarks python/sprezzatura deploy/native studio/tools studio/tests/standalone` and `ruff format --check tools tests benchmarks python/sprezzatura deploy/native studio/tools studio/tests/standalone`.
 - Studio backend: `make -C studio lint`, `make -C studio test`, and `make -C studio env-docs-check`.
-- Studio web (in `studio/apps/web`): `npm run format:check`, `npm run typecheck`, and `npm run test:unit`.
+- Studio web (in `studio/apps/web`): `npm run format:check`, `npm run typecheck`, `npm run test:unit`, and `npm run build`.
+- CI workflow contracts: `bash tests/integration/ci_workflows.sh`.
 
 Both `make check-fast` and `make verify-pilot` run `make bench-check`.
 Install the [benchmark dependencies](https://limegs.github.io/sprezzatura/migration/benchmarks/#commands)

@@ -68,9 +68,16 @@ repos:
         pass_filenames: false
         files: ^studio/(services/|packages/|tools/generate_env_reference\.py|docs/ENVIRONMENT\.md)
 
+      - id: shellcheck
+        name: shellcheck -S warning
+        entry: shellcheck -S warning -x
+        language: system
+        files: \.sh$
+        exclude: (^|/)(vendor|third_party)/
+
       - id: ci-workflows-check
         name: check CI workflow contracts
         entry: bash tests/integration/ci_workflows.sh
         language: system
         pass_filenames: false
-        files: ^(\.github/|tools/ci/locks/|tests/integration/ci_workflows\.(sh|cpp)$)
+        files: ^(\.github/|tools/ci/|tests/integration/ci_workflows\.(sh|cpp)$|Makefile$|\.clang-tidy$)

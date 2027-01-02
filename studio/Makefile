@@ -36,7 +36,7 @@ test: contract-check client-check env-docs-check test-web
 	STUDIO_TEST_ENGINE="$(STUDIO_ENGINE_BIN)" PYTHONPATH= $(PY) -m pytest -q
 
 test-web:
-	cd $(WEB) && npm run typecheck
+	cd $(WEB) && npm run typecheck && npm run test:unit
 
 lint:
 	$(RUFF) check .

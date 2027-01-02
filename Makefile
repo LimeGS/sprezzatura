@@ -114,6 +114,8 @@ install-hooks:
 check-local:
 	@ruff check --extend-exclude '**/vendor/**,**/surface_render.py' tools tests benchmarks python/sprezzatura deploy/native studio/tools studio/tests/standalone
 	@ruff format --check --extend-exclude '**/vendor/**,**/surface_render.py' tools tests benchmarks python/sprezzatura deploy/native studio/tools studio/tests/standalone
+	@command -v shellcheck >/dev/null || { echo "check-local needs shellcheck" >&2; exit 1; }
+	@git ls-files -z '*.sh' ':!**/vendor/**' ':!**/third_party/**' | xargs -0 shellcheck -S warning
 	@$(MAKE) -C studio lint
 	@$(MAKE) -C studio env-docs-check PY="$(if $(wildcard studio/.venv/bin/python),.venv/bin/python,$(PYTHON))"
 	@if [ -x studio/.venv/bin/python ]; then $(MAKE) -C studio client-check; else echo "Skipping studio client-check (studio/.venv/bin/python not found; run 'cd studio && uv sync --frozen --extra test --extra dev')"; fi

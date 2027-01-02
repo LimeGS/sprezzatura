@@ -114,6 +114,26 @@ export function matchRoute(pathname: string): Match | null {
   return null;
 }
 
+const PROJECT_SCOPED_QUERY_KEYS = ["run", "resource", "artifact", "mesh"] as const;
+
+export function sanitizeRouteForProjectChange(location: string): string {
+  const hashIndex = location.indexOf("#");
+  const withoutHash = hashIndex >= 0 ? location.slice(0, hashIndex) : location;
+  const hash = hashIndex >= 0 ? location.slice(hashIndex) : "";
+  const queryIndex = withoutHash.indexOf("?");
+  const rawPathname = queryIndex >= 0 ? withoutHash.slice(0, queryIndex) : withoutHash;
+  const rawSearch = queryIndex >= 0 ? withoutHash.slice(queryIndex + 1) : "";
+
+  const match = matchRoute(rawPathname);
+  const nextPathname = match?.screen === "run" ? "/runs" : rawPathname;
+  const params = new URLSearchParams(rawSearch);
+  for (const key of PROJECT_SCOPED_QUERY_KEYS) {
+    params.delete(key);
+  }
+  const nextSearch = params.toString();
+  return `${nextPathname}${nextSearch ? `?${nextSearch}` : ""}${hash}`;
+}
+
 export const NATIVE_REDIRECT_SCREENS = new Set<ScreenName>(["catalog", "simple", "plan", "experiments"]);
 
 const ROUTE_TITLES: Record<ScreenName, string> = {

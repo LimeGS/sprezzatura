@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import math
@@ -17,7 +18,7 @@ from ..errors import ApiError
 from ..models import AuditEvent, Resource, ResourceLocation, ResourceRevision
 from ..storage import npy_header, secure_join
 from . import science
-from .resources import resolve_revision_path
+from .resources import resolve_loaded_revision_path, resolve_revision_path
 
 KINDS = {"field_array": "npy", "field_zarr": "zarr"}
 ENGINE_SOURCE_RE = re.compile(r"^engine:([0-9a-f]{32})/([A-Za-z0-9][A-Za-z0-9_.~-]{0,255})$")
@@ -141,102 +142,150 @@ def _engine_context(session, project_id: str, run_id: str) -> Path:
     return folder
 
 
-def resolve_source(session, project_id, source_id, *, lock=False):
-    if not isinstance(source_id, str) or ":" not in source_id:
-        raise ApiError(422, "MESH_SOURCE_REQUIRED", "Select an existing field.")
-    kind, identifier = source_id.split(":", 1)
+def _resolve_asset_source(
+    session,
+    project_id: str,
+    source_id: str,
+    revision: ResourceRevision | None,
+    resource: Resource | None,
+    location: ResourceLocation | None,
+    *,
+    import_roots: list[Path] | None = None,
+    use_preloaded_location: bool = False,
+) -> dict:
     result = dict(id=source_id, available=True, reason=None, diagnostic=True, geometry=None, shape_zyx=None, url=None)
     try:
-        if kind == "asset":
-            revision = session.get(ResourceRevision, identifier)
-            resource = session.get(Resource, revision.resource_id) if revision else None
-            if resource is None or resource.project_id != project_id:
-                raise ApiError(404, "MESH_SOURCE_NOT_FOUND", "Field source not found.")
-            if resource.kind not in KINDS:
-                raise ApiError(422, "MESH_SOURCE_UNSUPPORTED", "Unsupported field format.")
-            path = resolve_revision_path(session, project_id, identifier)
-            inspection = (revision.scientific_meta or {}).get("inspection") or {}
-            info = path.stat()
-            result.update(
-                name=resource.name,
-                kind=KINDS[resource.kind],
-                binding=dict(
-                    revision_id=identifier,
-                    sha256=revision.content_sha256,
-                    stat=[info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns],
-                ),
-            )
-            if result["kind"] == "zarr":
-                descriptor, sha = metadata(path)
-                if sha != revision.content_sha256:
-                    raise ApiError(409, "MESH_SOURCE_CHANGED", "Stream descriptor changed.")
-                source_info = descriptor.get("source") if isinstance(descriptor.get("source"), dict) else {}
-                result.update(
-                    geometry=descriptor["geometry"],
-                    shape_zyx=descriptor["geometry"]["shape_zyx"],
-                    url=source_info.get("base_url") or source_info.get("url") or descriptor.get("url"),
-                    field=dict(kind="zarr", path=str(path), sha256=sha),
-                )
-            else:
-                result.update(
-                    shape_zyx=inspection.get("shape") or inspection.get("shape_zyx"),
-                    geometry=inspection.get("geometry") or (revision.scientific_meta or {}).get("declared_geometry"),
-                    field=dict(kind="npy", path=str(path), sha256=revision.content_sha256),
-                )
-                sidecar = path.with_name(path.name + ".json")
-                if sidecar.exists():
-                    declared, sidecar_sha = metadata(sidecar)
-                    if declared.get("field_sha256") != revision.content_sha256:
-                        raise ApiError(
-                            409, "MESH_GEOMETRY_UNBOUND", "Field sidecar is not bound to the selected field bytes."
-                        )
-                    result["geometry"] = {
-                        key: declared.get(key)
-                        for key in ("frame", "voxel_um", "origin_xyz", "spacing_xyz", "shape_zyx")
-                    }
-                    result["geometry"]["sheet_step"] = declared.get("sheet_step", declared.get("step"))
-                    result["binding"]["sidecar_sha256"] = sidecar_sha
-        elif kind == "engine":
-            match = ENGINE_SOURCE_RE.fullmatch(source_id)
-            if not match or ".." in match.group(2) or not match.group(2).endswith(".npy"):
-                raise ApiError(422, "MESH_SOURCE_UNSUPPORTED", "Select a valid native C++ engine field product.")
-            run_id, product_name = match.groups()
-            from .engine import queue
-
-            folder = _engine_context(session, project_id, run_id)
-            state = queue().status(folder)
-            if state["status"] not in {"SUCCEEDED", "PAUSED"}:
-                raise ApiError(409, "MESH_SOURCE_ACTIVE", "Native engine run is not complete or paused.")
-            if product_name not in (state.get("products") or {}):
-                raise ApiError(404, "MESH_SOURCE_NOT_FOUND", "Field product not found on native engine run.")
-            geom, shape = _engine_recipe_geometry(folder)
-            result.update(
-                name=f"C++ {state['command']} · {run_id[:8]} · {product_name}",
-                kind="npy",
-                diagnostic=False,
-                geometry=geom,
-                shape_zyx=shape,
-                field=dict(
-                    kind="engine",
-                    run_id=run_id,
-                    product=product_name,
-                    sha256=state["products"][product_name],
-                ),
-                binding=dict(run_id=run_id, product=product_name, sha256=state["products"][product_name]),
-            )
-        elif kind == "run":
-            raise ApiError(
-                422,
-                "MESH_SOURCE_UNSUPPORTED",
-                "Legacy winding-field Python runs are unsupported; use a native C++ engine run or registered field asset.",
+        if revision is None or resource is None or resource.project_id != project_id:
+            raise ApiError(404, "MESH_SOURCE_NOT_FOUND", "Field source not found.")
+        if resource.kind not in KINDS:
+            raise ApiError(422, "MESH_SOURCE_UNSUPPORTED", "Unsupported field format.")
+        if use_preloaded_location:
+            path = resolve_loaded_revision_path(
+                session, project_id, revision, resource, location, import_roots=import_roots
             )
         else:
-            raise ApiError(422, "MESH_SOURCE_UNSUPPORTED", "Unsupported source selection.")
+            path = resolve_revision_path(session, project_id, revision.id)
+        inspection = (revision.scientific_meta or {}).get("inspection") or {}
+        info = path.stat()
+        result.update(
+            name=resource.name,
+            kind=KINDS[resource.kind],
+            binding=dict(
+                revision_id=revision.id,
+                sha256=revision.content_sha256,
+                stat=[info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns],
+            ),
+        )
+        if result["kind"] == "zarr":
+            descriptor, sha = metadata(path)
+            if sha != revision.content_sha256:
+                raise ApiError(409, "MESH_SOURCE_CHANGED", "Stream descriptor changed.")
+            source_info = descriptor.get("source") if isinstance(descriptor.get("source"), dict) else {}
+            result.update(
+                geometry=descriptor["geometry"],
+                shape_zyx=descriptor["geometry"]["shape_zyx"],
+                url=source_info.get("base_url") or source_info.get("url") or descriptor.get("url"),
+                field=dict(kind="zarr", path=str(path), sha256=sha),
+            )
+        else:
+            result.update(
+                shape_zyx=inspection.get("shape") or inspection.get("shape_zyx"),
+                geometry=inspection.get("geometry") or (revision.scientific_meta or {}).get("declared_geometry"),
+                field=dict(kind="npy", path=str(path), sha256=revision.content_sha256),
+            )
+            sidecar = path.with_name(path.name + ".json")
+            if sidecar.exists():
+                declared, sidecar_sha = metadata(sidecar)
+                if declared.get("field_sha256") != revision.content_sha256:
+                    raise ApiError(
+                        409, "MESH_GEOMETRY_UNBOUND", "Field sidecar is not bound to the selected field bytes."
+                    )
+                result["geometry"] = {
+                    key: declared.get(key) for key in ("frame", "voxel_um", "origin_xyz", "spacing_xyz", "shape_zyx")
+                }
+                result["geometry"]["sheet_step"] = declared.get("sheet_step", declared.get("step"))
+                result["binding"]["sidecar_sha256"] = sidecar_sha
         if result["geometry"] is not None:
             result["geometry"] = geometry(result["geometry"], result["shape_zyx"])
         return result
     except (OSError, ValueError, KeyError, TypeError, QueueError) as error:
         raise ApiError(409, "MESH_SOURCE_UNAVAILABLE", "Field metadata is missing, changed or incompatible.") from error
+
+
+def _resolve_engine_source(
+    source_id: str,
+    run_id: str,
+    product_name: str,
+    folder: Path,
+    state: dict,
+    *,
+    recipe_cache: dict[str, tuple[dict | None, list[int] | None]] | None = None,
+) -> dict:
+    result = dict(id=source_id, available=True, reason=None, diagnostic=True, geometry=None, shape_zyx=None, url=None)
+    try:
+        if state["status"] not in {"SUCCEEDED", "PAUSED"}:
+            raise ApiError(409, "MESH_SOURCE_ACTIVE", "Native engine run is not complete or paused.")
+        if product_name not in (state.get("products") or {}):
+            raise ApiError(404, "MESH_SOURCE_NOT_FOUND", "Field product not found on native engine run.")
+        if recipe_cache is not None and run_id in recipe_cache:
+            geom, shape = recipe_cache[run_id]
+        else:
+            geom, shape = _engine_recipe_geometry(folder)
+            if recipe_cache is not None:
+                recipe_cache[run_id] = (geom, shape)
+        result.update(
+            name=f"C++ {state['command']} · {run_id[:8]} · {product_name}",
+            kind="npy",
+            diagnostic=False,
+            geometry=geom,
+            shape_zyx=shape,
+            field=dict(
+                kind="engine",
+                run_id=run_id,
+                product=product_name,
+                sha256=state["products"][product_name],
+            ),
+            binding=dict(run_id=run_id, product=product_name, sha256=state["products"][product_name]),
+        )
+        if result["geometry"] is not None:
+            result["geometry"] = geometry(result["geometry"], result["shape_zyx"])
+        return result
+    except (OSError, ValueError, KeyError, TypeError, QueueError) as error:
+        raise ApiError(409, "MESH_SOURCE_UNAVAILABLE", "Field metadata is missing, changed or incompatible.") from error
+
+
+def resolve_source(session, project_id, source_id, *, lock=False):
+    if not isinstance(source_id, str) or ":" not in source_id:
+        raise ApiError(422, "MESH_SOURCE_REQUIRED", "Select an existing field.")
+    kind, identifier = source_id.split(":", 1)
+    if kind == "asset":
+        revision = session.get(ResourceRevision, identifier)
+        resource = session.get(Resource, revision.resource_id) if revision else None
+        return _resolve_asset_source(
+            session, project_id, source_id, revision, resource, None, use_preloaded_location=False
+        )
+    if kind == "engine":
+        match = ENGINE_SOURCE_RE.fullmatch(source_id)
+        if not match or ".." in match.group(2) or not match.group(2).endswith(".npy"):
+            raise ApiError(422, "MESH_SOURCE_UNSUPPORTED", "Select a valid native C++ engine field product.")
+        run_id, product_name = match.groups()
+        from .engine import queue
+
+        try:
+            folder = _engine_context(session, project_id, run_id)
+            state = queue().status(folder)
+        except (OSError, ValueError, KeyError, TypeError, QueueError) as error:
+            raise ApiError(
+                409, "MESH_SOURCE_UNAVAILABLE", "Field metadata is missing, changed or incompatible."
+            ) from error
+        return _resolve_engine_source(source_id, run_id, product_name, folder, state)
+    if kind == "run":
+        raise ApiError(
+            422,
+            "MESH_SOURCE_UNSUPPORTED",
+            "Legacy winding-field Python runs are unsupported; use a native C++ engine run or registered field asset.",
+        )
+    raise ApiError(422, "MESH_SOURCE_UNSUPPORTED", "Unsupported source selection.")
 
 
 def public_source(value):
@@ -298,8 +347,96 @@ def field_range(session, project_id, source_id):
     return {"available": True, "phi_min": lo, "phi_max": hi, "shape_zyx": shape}
 
 
-def _native_engine_sources(session, project_id: str) -> list[tuple[str, str]]:
-    """Return (source_id, fallback_name) pairs for completed/paused native engine field outputs."""
+def _encode_source_cursor(phase: str, key: str, product: str | None = None) -> str:
+    payload: dict[str, str] = {"p": phase, "k": key}
+    if product is not None:
+        payload["prod"] = product
+    raw = json.dumps(payload, separators=(",", ":")).encode()
+    return base64.urlsafe_b64encode(raw).decode()
+
+
+def _decode_source_cursor(cursor: str | None) -> tuple[str, str | None, str | None]:
+    if not cursor or not isinstance(cursor, str) or len(cursor) > 1024:
+        return "asset", None, None
+    try:
+        padded = cursor + "=" * (-len(cursor) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(padded.encode()).decode())
+    except (ValueError, UnicodeDecodeError):
+        return "asset", None, None
+    if not isinstance(payload, dict):
+        return "asset", None, None
+    phase = payload.get("p")
+    key = payload.get("k")
+    product = payload.get("prod")
+    if phase not in {"asset", "engine"} or not isinstance(key, str) or "\x00" in key or len(key) > 256:
+        return "asset", None, None
+    if product is not None and (
+        phase != "engine" or not isinstance(product, str) or not product or "\x00" in product or len(product) > 256
+    ):
+        return "asset", None, None
+    return phase, key, product
+
+
+def _batch_asset_rows(
+    session, project_id: str, limit: int, after_revision_id: str | None
+) -> list[tuple[ResourceRevision, Resource, ResourceLocation | None]]:
+    """Fetch up to limit + 1 latest field-asset revisions with their Resource and ResourceLocation in one query."""
+    latest_rev = (
+        select(
+            ResourceRevision.resource_id,
+            func.max(ResourceRevision.revision_no).label("max_revision_no"),
+        )
+        .join(Resource, Resource.id == ResourceRevision.resource_id)
+        .where(Resource.project_id == project_id, Resource.kind.in_(KINDS))
+        .group_by(ResourceRevision.resource_id)
+        .subquery()
+    )
+    page_revs = (
+        select(ResourceRevision.id)
+        .join(Resource, Resource.id == ResourceRevision.resource_id)
+        .join(
+            latest_rev,
+            (latest_rev.c.resource_id == ResourceRevision.resource_id)
+            & (latest_rev.c.max_revision_no == ResourceRevision.revision_no),
+        )
+        .where(Resource.project_id == project_id, Resource.kind.in_(KINDS))
+    )
+    if after_revision_id:
+        page_revs = page_revs.where(ResourceRevision.id > after_revision_id)
+    page_revs_sq = page_revs.order_by(ResourceRevision.id).limit(limit + 1).subquery()
+    first_loc = (
+        select(
+            ResourceLocation.revision_id,
+            func.min(ResourceLocation.id).label("location_id"),
+        )
+        .where(ResourceLocation.revision_id.in_(select(page_revs_sq.c.id)))
+        .group_by(ResourceLocation.revision_id)
+        .subquery()
+    )
+    stmt = (
+        select(ResourceRevision, Resource, ResourceLocation)
+        .join(page_revs_sq, page_revs_sq.c.id == ResourceRevision.id)
+        .join(Resource, Resource.id == ResourceRevision.resource_id)
+        .outerjoin(first_loc, first_loc.c.revision_id == ResourceRevision.id)
+        .outerjoin(ResourceLocation, ResourceLocation.id == first_loc.c.location_id)
+        .order_by(ResourceRevision.id)
+    )
+    return list(session.execute(stmt).all())
+
+
+def _native_engine_sources_page(
+    session,
+    project_id: str,
+    target_count: int,
+    after_run_id: str | None = None,
+    after_product: str | None = None,
+) -> list[tuple[str, str, str, str, Path, dict, bool]]:
+    """Collect up to target_count eligible native engine field outputs using keyset batches.
+
+    Returns tuples of (source_id, fallback_name, run_id, product, folder, state, has_more_products_in_run).
+    """
+    if target_count <= 0:
+        return []
     try:
         from .engine import project_dir, queue
 
@@ -307,7 +444,8 @@ def _native_engine_sources(session, project_id: str) -> list[tuple[str, str]]:
         client = queue()
     except (ApiError, QueueError, OSError):
         return []
-    ids = session.scalars(
+
+    base_query = (
         select(AuditEvent.object_id)
         .where(
             AuditEvent.project_id == project_id,
@@ -316,76 +454,161 @@ def _native_engine_sources(session, project_id: str) -> list[tuple[str, str]]:
         )
         .distinct()
         .order_by(AuditEvent.object_id)
-    ).all()
-    found: list[tuple[str, str]] = []
-    for run_id in ids:
-        if not re.fullmatch(r"[0-9a-f]{32}", run_id):
-            continue
-        folder = folder_root / run_id
-        if not (folder / "current.json").is_file():
-            continue
-        try:
-            state = client.status(folder)
-        except (QueueError, OSError):
-            continue
-        if state.get("status") not in {"SUCCEEDED", "PAUSED"}:
-            continue
-        for product in _engine_field_products(state):
-            found.append(
-                (f"engine:{run_id}/{product}", f"C++ {state.get('command', 'run')} · {run_id[:8]} · {product}")
-            )
+    )
+    batch_size = max(target_count, 50)
+    found: list[tuple[str, str, str, str, Path, dict, bool]] = []
+    scan_key = after_run_id or None
+    inclusive_first = bool(scan_key and after_product)
+
+    while len(found) < target_count:
+        page_query = base_query
+        if scan_key is not None:
+            if inclusive_first:
+                page_query = page_query.where(AuditEvent.object_id >= scan_key)
+                inclusive_first = False
+            else:
+                page_query = page_query.where(AuditEvent.object_id > scan_key)
+        batch = session.scalars(page_query.limit(batch_size)).all()
+        if not batch:
+            break
+        for run_id in batch:
+            if not re.fullmatch(r"[0-9a-f]{32}", run_id):
+                continue
+            folder = folder_root / run_id
+            if not (folder / "current.json").is_file():
+                continue
+            try:
+                state = client.status(folder)
+            except (QueueError, OSError):
+                continue
+            if state.get("status") not in {"SUCCEEDED", "PAUSED"}:
+                continue
+            products = _engine_field_products(state)
+            if after_product and run_id == after_run_id:
+                after_rank = (0 if after_product == "field.npy" else 1, after_product)
+                products = [p for p in products if (0 if p == "field.npy" else 1, p) > after_rank]
+            for index, product in enumerate(products):
+                has_more_in_run = index + 1 < len(products)
+                found.append(
+                    (
+                        f"engine:{run_id}/{product}",
+                        f"C++ {state.get('command', 'run')} · {run_id[:8]} · {product}",
+                        run_id,
+                        product,
+                        folder,
+                        state,
+                        has_more_in_run,
+                    )
+                )
+                if len(found) >= target_count:
+                    return found
+        if len(batch) < batch_size:
+            break
+        scan_key = batch[-1]
     return found
 
 
-def sources(session, project_id, limit, offset):
-    """Page catalog field assets, then completed native C++ engine field outputs."""
-    assets = (
-        select(ResourceRevision.id, Resource.id.label("resource_id"))
-        .join(Resource, Resource.id == ResourceRevision.resource_id)
-        .where(
-            Resource.project_id == project_id,
-            Resource.kind.in_(KINDS),
-            ResourceRevision.revision_no
-            == select(func.max(ResourceRevision.revision_no))
-            .where(ResourceRevision.resource_id == Resource.id)
-            .correlate(Resource)
-            .scalar_subquery(),
-        )
-    )
-    count = session.scalar(select(func.count()).select_from(assets.subquery()))
-    ids: list[tuple[str, object]] = []
-    if offset < count:
-        ids += [
-            ("asset:" + row.id, session.get(Resource, row.resource_id))
-            for row in session.execute(assets.order_by(ResourceRevision.id).offset(offset).limit(limit + 1))
-        ]
-    if len(ids) <= limit:
-        native = _native_engine_sources(session, project_id)
-        start = max(0, offset - count)
-        for src_id, label in native[start : start + limit + 1 - len(ids)]:
-            ids.append((src_id, label))
-    more = len(ids) > limit
+def sources(session, project_id, limit, cursor: str | None = None):
+    """Page catalog field assets, then completed native C++ engine field outputs via keyset cursor."""
+    limit = max(1, min(int(limit), 200))
+    phase, key, after_product = _decode_source_cursor(cursor)
+
+    entries: list[tuple[str, tuple]] = []
+    if phase == "asset":
+        asset_rows = _batch_asset_rows(session, project_id, limit, key)
+        for revision, resource, location in asset_rows:
+            entries.append(("asset", (revision, resource, location)))
+
+    if len(entries) <= limit:
+        remaining = limit + 1 - len(entries)
+        engine_after_run = key if phase == "engine" else None
+        engine_after_product = after_product if phase == "engine" else None
+        for item in _native_engine_sources_page(
+            session, project_id, remaining, after_run_id=engine_after_run, after_product=engine_after_product
+        ):
+            entries.append(("engine", item))
+
+    more = len(entries) > limit
+    page_entries = entries[:limit]
     values = []
-    for identifier, record in ids[:limit]:
-        try:
-            values.append(public_source(resolve_source(session, project_id, identifier)))
-        except ApiError as error:
-            name = record if isinstance(record, str) else getattr(record, "name", identifier)
-            kind = "npy" if identifier.startswith("engine:") else KINDS.get(getattr(record, "kind", ""), "npy")
-            values.append(
-                dict(
-                    id=identifier,
-                    name=name,
-                    kind=kind,
-                    available=False,
-                    reason=error.message,
-                    diagnostic=True,
-                    geometry=None,
-                    shape_zyx=None,
-                    url=None,
+    import_roots_cache: list[Path] | None = None
+    recipe_cache: dict[str, tuple[dict | None, list[int] | None]] = {}
+
+    for kind, payload in page_entries:
+        if kind == "asset":
+            revision, resource, location = payload
+            identifier = "asset:" + revision.id
+            if location is not None and not location.is_managed and import_roots_cache is None:
+                from ..settings import settings
+                from .import_roots import effective_import_roots
+
+                import_roots_cache = effective_import_roots(session, project_id, settings())
+            try:
+                resolved = _resolve_asset_source(
+                    session,
+                    project_id,
+                    identifier,
+                    revision,
+                    resource,
+                    location,
+                    import_roots=import_roots_cache,
+                    use_preloaded_location=True,
                 )
-            )
-    return values, more
+                values.append(public_source(resolved))
+            except ApiError as error:
+                values.append(
+                    dict(
+                        id=identifier,
+                        name=getattr(resource, "name", identifier),
+                        kind=KINDS.get(getattr(resource, "kind", ""), "npy"),
+                        available=False,
+                        reason=error.message,
+                        diagnostic=True,
+                        geometry=None,
+                        shape_zyx=None,
+                        url=None,
+                    )
+                )
+        else:
+            identifier, fallback_name, run_id, product_name, folder, state, _has_more_in_run = payload
+            try:
+                resolved = _resolve_engine_source(
+                    identifier, run_id, product_name, folder, state, recipe_cache=recipe_cache
+                )
+                values.append(public_source(resolved))
+            except ApiError as error:
+                values.append(
+                    dict(
+                        id=identifier,
+                        name=fallback_name,
+                        kind="npy",
+                        available=False,
+                        reason=error.message,
+                        diagnostic=True,
+                        geometry=None,
+                        shape_zyx=None,
+                        url=None,
+                    )
+                )
+
+    next_page_cursor: str | None = None
+    if more and page_entries:
+        last_kind, last_payload = page_entries[-1]
+        next_kind, _next_payload = entries[limit]
+        if last_kind == "asset":
+            if next_kind == "asset":
+                last_revision = last_payload[0]
+                next_page_cursor = _encode_source_cursor("asset", last_revision.id)
+            else:
+                next_page_cursor = _encode_source_cursor("engine", "")
+        else:
+            _id, _label, run_id, product_name, _folder, _state, has_more_in_run = last_payload
+            if has_more_in_run:
+                next_page_cursor = _encode_source_cursor("engine", run_id, product_name)
+            else:
+                next_page_cursor = _encode_source_cursor("engine", run_id)
+
+    return values, next_page_cursor
 
 
 def register_stream(session, project_id, actor, url, name):

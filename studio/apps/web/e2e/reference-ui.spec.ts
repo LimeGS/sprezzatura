@@ -71,7 +71,7 @@ test("runs: independent outcomes, live filters and honest loaded-row metrics", a
   await installReferenceApi(page, "runs");
   await page.goto("/runs");
   await expect(page.getByRole("heading", { name: "Runs", exact: true })).toBeVisible();
-  await expect(page.getByText("Auto-refresh · 4s")).toBeVisible();
+  await expect(page.getByText("Auto-refresh · paused")).toBeVisible();
   const first = page.getByRole("row").filter({ hasText: "Full scroll" });
   await expect(first.getByRole("cell").nth(2)).toHaveText("Exited");
   await expect(first.getByRole("cell").nth(3)).toHaveText("Unmeasured");

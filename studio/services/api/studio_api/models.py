@@ -363,7 +363,10 @@ class Event(Base):
 
 class AuditEvent(Base):
     __tablename__ = "audit_events"
-    __table_args__ = (Index("ix_audit_project_created", "project_id", "created_at"),)
+    __table_args__ = (
+        Index("ix_audit_project_created", "project_id", "created_at"),
+        Index("ix_audit_project_action_object", "project_id", "action", "object_type", "object_id"),
+    )
     id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
     project_id: Mapped[str | None] = mapped_column(ForeignKey("projects.id", ondelete="SET NULL"))
     actor: Mapped[str] = mapped_column(String(300))

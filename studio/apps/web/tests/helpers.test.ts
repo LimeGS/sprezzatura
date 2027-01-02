@@ -59,9 +59,19 @@ import {
   clampInt,
   componentKind,
   defaultRunName,
+  didActiveImportFinish,
   displayState,
+  experimentDetailRefetchInterval,
+  experimentsRefetchInterval,
+  hasActiveImports,
+  importsRefetchInterval,
   initialWindow,
+  isExperimentActive,
+  isTerminalImportState,
+  isTerminalRunState,
   parseObject,
+  resourcesRefetchInterval,
+  runsRefetchInterval,
 } from "../src/screens/screenHelpers";
 import {
   computeSinceSweepSeconds,
@@ -667,6 +677,149 @@ test("screenHelpers handles Explorer, Experiments, Resources, Simple, and Runs h
   assert.match(defaultRunName("Demo"), /^Demo · \d\d:\d\d:\d\d$/);
   assert.equal(displayState("STOP_REQUESTED"), "Stop requested");
   assert.equal(displayState("COMPLETED"), "Completed");
+});
+
+test("screenHelpers polling predicates gate runs, imports, resources, and experiments on active jobs", () => {
+  // Runs polling
+  assert.equal(isTerminalRunState("COMPLETED"), true);
+  assert.equal(isTerminalRunState("FAILED"), true);
+  assert.equal(isTerminalRunState("CANCELLED"), true);
+  assert.equal(isTerminalRunState("EXITED_NO_RECEIPT"), true);
+  assert.equal(isTerminalRunState("QUEUED"), false);
+  assert.equal(isTerminalRunState("DISPATCHED"), false);
+  assert.equal(isTerminalRunState("RUNNING"), false);
+  assert.equal(isTerminalRunState("STOP_REQUESTED"), false);
+  assert.equal(isTerminalRunState("RECONCILIATION_REQUIRED"), false);
+  assert.equal(isTerminalRunState(null), false);
+  assert.equal(isTerminalRunState(undefined), false);
+
+  assert.equal(runsRefetchInterval(undefined), false);
+  assert.equal(runsRefetchInterval([]), false);
+  assert.equal(
+    runsRefetchInterval([
+      { state: "COMPLETED" },
+      { state: "FAILED" },
+      { state: "CANCELLED" },
+      { state: "EXITED_NO_RECEIPT" },
+    ]),
+    false,
+  );
+  assert.equal(runsRefetchInterval([{ state: "COMPLETED" }, { state: "RUNNING" }]), 4_000);
+  assert.equal(runsRefetchInterval([{ state: "QUEUED" }]), 4_000);
+
+  // Imports and resources polling
+  assert.equal(isTerminalImportState("COMPLETED"), true);
+  assert.equal(isTerminalImportState("FAILED"), true);
+  assert.equal(isTerminalImportState("QUEUED"), false);
+  assert.equal(isTerminalImportState("RUNNING"), false);
+  assert.equal(isTerminalImportState(null), false);
+
+  assert.equal(hasActiveImports(undefined), false);
+  assert.equal(hasActiveImports([]), false);
+  assert.equal(hasActiveImports([{ state: "COMPLETED" }, { state: "FAILED" }]), false);
+  assert.equal(hasActiveImports([{ state: "COMPLETED" }, { state: "QUEUED" }]), true);
+
+  assert.equal(importsRefetchInterval(undefined), false);
+  assert.equal(importsRefetchInterval([{ state: "COMPLETED" }, { state: "FAILED" }]), false);
+  assert.equal(importsRefetchInterval([{ state: "RUNNING" }]), 2_000);
+
+  assert.equal(resourcesRefetchInterval(false), false);
+  assert.equal(resourcesRefetchInterval(true), 8_000);
+
+  const initial = didActiveImportFinish(new Set(), [{ id: "imp-1", state: "RUNNING" }]);
+  assert.equal(initial.finished, false);
+  assert.deepEqual(Array.from(initial.nextActiveIds), ["imp-1"]);
+
+  const stillRunning = didActiveImportFinish(initial.nextActiveIds, [
+    { id: "imp-1", state: "RUNNING" },
+    { id: "imp-2", state: "QUEUED" },
+  ]);
+  assert.equal(stillRunning.finished, false);
+  assert.deepEqual(Array.from(stillRunning.nextActiveIds), ["imp-1", "imp-2"]);
+
+  const oneFinished = didActiveImportFinish(stillRunning.nextActiveIds, [
+    { id: "imp-1", state: "COMPLETED" },
+    { id: "imp-2", state: "RUNNING" },
+  ]);
+  assert.equal(oneFinished.finished, true);
+  assert.deepEqual(Array.from(oneFinished.nextActiveIds), ["imp-2"]);
+
+  const allFinished = didActiveImportFinish(oneFinished.nextActiveIds, [
+    { id: "imp-1", state: "COMPLETED" },
+    { id: "imp-2", state: "FAILED" },
+  ]);
+  assert.equal(allFinished.finished, true);
+  assert.deepEqual(Array.from(allFinished.nextActiveIds), []);
+
+  const steadyIdle = didActiveImportFinish(allFinished.nextActiveIds, [
+    { id: "imp-1", state: "COMPLETED" },
+    { id: "imp-2", state: "FAILED" },
+  ]);
+  assert.equal(steadyIdle.finished, false);
+
+  // Experiments polling
+  const makeTrial = (state: string, run_id: string | null, run_state: string | null) => ({
+    id: "t1",
+    index: 0,
+    state,
+    parameters: {},
+    run_id,
+    run_state,
+    execution_state: null,
+    numerical_state: null,
+    physical_review: null,
+    evaluations: [],
+  });
+
+  assert.equal(isExperimentActive(null), false);
+  assert.equal(isExperimentActive(undefined), false);
+  assert.equal(isExperimentActive({ state: "FROZEN", trials: [makeTrial("PLANNED", null, null)] }), false);
+  assert.equal(isExperimentActive({ state: "BLOCKED", trials: [makeTrial("BLOCKED", null, null)] }), false);
+  assert.equal(isExperimentActive({ state: "RUNNING", trials: [] }), true);
+  assert.equal(isExperimentActive({ state: "RUNNING", trials: [makeTrial("QUEUED", "r1", null)] }), true);
+  assert.equal(isExperimentActive({ state: "RUNNING", trials: [makeTrial("QUEUED", "r1", "RUNNING")] }), true);
+  assert.equal(
+    isExperimentActive({
+      state: "RUNNING",
+      trials: [makeTrial("QUEUED", "r1", "COMPLETED"), makeTrial("BLOCKED", null, null)],
+    }),
+    false,
+  );
+  assert.equal(
+    isExperimentActive({
+      state: "FROZEN",
+      trials: [makeTrial("QUEUED", "r1", "QUEUED")],
+    }),
+    true,
+  );
+
+  assert.equal(experimentsRefetchInterval(undefined), false);
+  assert.equal(experimentsRefetchInterval([]), false);
+  assert.equal(
+    experimentsRefetchInterval([
+      { state: "FROZEN", trials: [makeTrial("PLANNED", null, null)] },
+      { state: "RUNNING", trials: [makeTrial("QUEUED", "r1", "COMPLETED")] },
+    ]),
+    false,
+  );
+  assert.equal(
+    experimentsRefetchInterval([
+      { state: "FROZEN", trials: [makeTrial("PLANNED", null, null)] },
+      { state: "RUNNING", trials: [makeTrial("QUEUED", "r2", "RUNNING")] },
+    ]),
+    6_000,
+  );
+
+  assert.equal(experimentDetailRefetchInterval(null), false);
+  assert.equal(experimentDetailRefetchInterval({ state: "FROZEN", trials: [] }), false);
+  assert.equal(
+    experimentDetailRefetchInterval({ state: "RUNNING", trials: [makeTrial("QUEUED", "r1", "COMPLETED")] }),
+    false,
+  );
+  assert.equal(
+    experimentDetailRefetchInterval({ state: "RUNNING", trials: [makeTrial("QUEUED", "r1", "QUEUED")] }),
+    5_000,
+  );
 });
 
 /* -------------------------------------------------------- monitorHelpers.ts */

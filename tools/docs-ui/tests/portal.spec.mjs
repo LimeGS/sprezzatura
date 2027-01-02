@@ -426,3 +426,36 @@ test('copy buttons announce status via shared live region and expose updated lab
   await expect(announcer).toHaveText('Code copied')
   await expect(copyCode).toHaveAccessibleName('Copied code')
 })
+
+test('header search button matches visible label across viewports and active nav exposes aria-current', async ({
+  page,
+}) => {
+  for (const [path, section] of [
+    ['./', 'Documentation'],
+    ['ref/commands/', 'API Reference'],
+    ['notebooks/patch/', 'Notebooks'],
+  ]) {
+    await page.goto(path)
+    const currentLinks = page.locator('nav[aria-label="Main"] a[aria-current="page"]')
+    await expect(currentLinks).toHaveCount(1)
+    await expect(currentLinks).toHaveText(section)
+    await expect(currentLinks).toHaveClass(/\bcurrent\b/)
+  }
+
+  for (const viewport of [
+    { width: 1270, height: 790 },
+    { width: 390, height: 820 },
+  ]) {
+    await page.setViewportSize(viewport)
+    await page.goto('./')
+    const searchBtn = page.getByRole('button', { name: 'Search docs' })
+    await expect(searchBtn).toBeVisible()
+    await expect(searchBtn.locator('kbd')).toHaveAttribute('aria-hidden', 'true')
+    await searchBtn.click()
+    const dialog = page.getByRole('dialog', { name: 'Search documentation' })
+    await expect(dialog).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    await expect(searchBtn).toBeFocused()
+  }
+})

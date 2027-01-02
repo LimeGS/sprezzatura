@@ -288,11 +288,8 @@ void job(const std::string& workflow_name, const std::string& name, const Json& 
     } else if (name == "cpp") {
         has_cache(list, "CCACHE_DIR", "ccache-cpp");
         includes(commands, {"-DCMAKE_CXX_COMPILER_LAUNCHER=ccache"});
-    } else if (workflow_name == "migration" && name == "studio-web") {
-        includes(predicate, {"github.event_name == 'schedule'", "inputs.target == 'linux'"});
-        check_node_cache(list, "studio/apps/web/package-lock.json");
-        has_cache(list, "PLAYWRIGHT_BROWSERS_PATH", "studio/apps/web/package-lock.json");
-    } else if (name == "pilot" || name == "native-sanitizers" || name == "installed-science") {
+    } else if (name == "pilot" || name == "native-sanitizers" || name == "installed-science" ||
+               (workflow_name == "migration" && name == "studio-web")) {
         includes(predicate, {"github.event_name == 'schedule'", "inputs.target == 'linux'"});
         if (name == "pilot") {
             has_cache(list, "CCACHE_DIR", "ccache-pilot");
@@ -304,6 +301,11 @@ void job(const std::string& workflow_name, const std::string& name, const Json& 
             has_cache(list, "CCACHE_DIR", "ccache-native-sanitizers");
             includes(commands, {"-DWF_FUZZ=ON"});
             sanitizers(list);
+        } else if (name == "studio-web") {
+            check_node_cache(list, "studio/apps/web/package-lock.json");
+            has_cache(list, "PLAYWRIGHT_BROWSERS_PATH", "studio/apps/web/package-lock.json");
+            includes(commands, {"docker build", "-f deploy/Dockerfile.web", "--add-host api:127.0.0.1",
+                                "/usr/share/nginx/html/index.html", "nginx"});
         } else {
             require(setup.at("with").at("python-version") == "3.12", "unexpected Python version");
             require(list.back().at("with").at("if-no-files-found") != "error",

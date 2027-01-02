@@ -224,7 +224,10 @@ test("MeshExtractorScreen renders recent runs 503 error with clickable Retry but
   try {
     const client = makeQueryClient();
     client.setQueryData(["projects", "dev"], { projects: [PROJECT] });
-    client.setQueryData(["mesh-sources", PROJECT.id], []);
+    client.setQueryData(["mesh-sources", PROJECT.id], {
+      pages: [{ sources: [], next_cursor: null }],
+      pageParams: [null],
+    });
     client.setQueryData(["mesh-extractor-ct", PROJECT.id], { resources: [] });
     client.setQueryData(["engine-runtime"], { runtime_identity: {} });
     client.setQueryData(["engine-capabilities"], { engine: { worker_status: "OFFLINE" } });

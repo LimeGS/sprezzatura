@@ -1423,14 +1423,23 @@ def revision_scope(revision: ResourceRevision, path: Path | None) -> str | None:
 
 
 def _check_registered_payload(
-    revision: ResourceRevision, location: ResourceLocation, session: Session, project_id: str, *, rehash: bool
+    revision: ResourceRevision,
+    location: ResourceLocation,
+    session: Session,
+    project_id: str,
+    *,
+    rehash: bool,
+    import_roots: list[Path] | None = None,
 ) -> None:
     from ..settings import settings
 
     config = settings()
-    from .import_roots import effective_import_roots
+    if import_roots is None:
+        from .import_roots import effective_import_roots
 
-    roots = effective_import_roots(session, project_id, config)
+        roots = effective_import_roots(session, project_id, config)
+    else:
+        roots = list(import_roots)
     if location.is_managed:
         roots.append(managed_data_root(project_id))
     scope = (revision.scientific_meta or {}).get("verification_scope")
@@ -1482,16 +1491,21 @@ def _linked_path(path: Path) -> bool:
     return any(part.is_symlink() for part in (*reversed(path.parents), path))
 
 
-def resolve_revision_path(session: Session, project_id: str, revision_id: str) -> Path:
-    revision = session.get(ResourceRevision, revision_id)
+def resolve_loaded_revision_path(
+    session: Session,
+    project_id: str,
+    revision: ResourceRevision | None,
+    resource: Resource | None,
+    location: ResourceLocation | None,
+    *,
+    import_roots: list[Path] | None = None,
+) -> Path:
     if revision is None:
         raise ApiError(404, "REVISION_NOT_FOUND", "resource revision not found")
-    resource = session.get(Resource, revision.resource_id)
     if resource is None or resource.project_id != project_id:
         raise ApiError(403, "FORBIDDEN", "revision is not part of this project")
     if resource.status != "AVAILABLE":
         raise ApiError(409, "RESOURCE_NOT_AVAILABLE", f"resource is {resource.status}")
-    location = session.scalar(select(ResourceLocation).where(ResourceLocation.revision_id == revision.id))
     if location is None:
         raise ApiError(409, "LOCATION_MISSING", "revision has no resolvable location")
     if location.scheme == "remote":
@@ -1506,14 +1520,14 @@ def resolve_revision_path(session: Session, project_id: str, revision_id: str) -
     if not path.exists():
         raise ApiError(409, "PAYLOAD_UNAVAILABLE", "payload location is no longer present")
     if ((revision.scientific_meta or {}).get("inspection") or {}).get("local_lasagna_binding"):
-        _check_registered_payload(revision, location, session, project_id, rehash=False)
+        _check_registered_payload(revision, location, session, project_id, rehash=False, import_roots=import_roots)
         path = secure_join(path, "bound.lasagna.json", must_exist=True)
     elif ((revision.scientific_meta or {}).get("inspection") or {}).get("streaming_lasagna"):
         for _ in _tree_files(path, max_bytes=MAX_METADATA_READ * 4):
             pass
         path = secure_join(path, "stream.lasagna.json", must_exist=True)
     elif not location.is_managed:
-        _check_registered_payload(revision, location, session, project_id, rehash=False)
+        _check_registered_payload(revision, location, session, project_id, rehash=False, import_roots=import_roots)
     inspection = (revision.scientific_meta or {}).get("inspection") or {}
     if component_kind("receipt", inspection) == "lasagna":
         # Descriptors select paths/URLs; compare their registered JSON without hashing channel bytes.
@@ -1522,6 +1536,19 @@ def resolve_revision_path(session: Session, project_id: str, revision_id: str) -
                 409, "REGISTERED_METADATA_CHANGED", "Lasagna execution descriptor changed; import a new revision"
             )
     return path
+
+
+def resolve_revision_path(session: Session, project_id: str, revision_id: str) -> Path:
+    revision = session.get(ResourceRevision, revision_id)
+    if revision is None:
+        raise ApiError(404, "REVISION_NOT_FOUND", "resource revision not found")
+    resource = session.get(Resource, revision.resource_id)
+    if resource is None or resource.project_id != project_id:
+        raise ApiError(403, "FORBIDDEN", "revision is not part of this project")
+    if resource.status != "AVAILABLE":
+        raise ApiError(409, "RESOURCE_NOT_AVAILABLE", f"resource is {resource.status}")
+    location = session.scalar(select(ResourceLocation).where(ResourceLocation.revision_id == revision.id))
+    return resolve_loaded_revision_path(session, project_id, revision, resource, location)
 
 
 def verify_revision(session: Session, revision: ResourceRevision, actor: str, correlation_id: str) -> Verification:

@@ -1063,64 +1063,10 @@ inline void query_winding_manifest_dims(
     const std::string& manifest_path,
     size_t& full_nz, size_t& full_ny, size_t& full_nx,
     double& min_ox, double& min_oy, double& min_oz, double& voxel_um) {
-    const std::filesystem::path mpath(manifest_path);
-    const std::filesystem::path mdir = mpath.parent_path();
-    std::ifstream mf(manifest_path, std::ios::binary);
-    check(bool(mf), "open winding manifest failed: " + manifest_path);
-    std::ostringstream ms;
-    ms << mf.rdbuf();
-    const MiniJson j = parse_json(ms.str());
-    const std::string schema = j.at("schema").as_str();
-    check(schema == "winding-tiles-v1" || schema == "winding-tiles-paged-v1",
-          "unsupported winding manifest schema: " + schema);
-    voxel_um = j.at("voxel_um").as_num();
-    check(voxel_um > 0.0 && std::isfinite(voxel_um), "invalid voxel_um in winding manifest");
-
-    bool first = true;
-    double max_ex = 0.0, max_ey = 0.0, max_ez = 0.0;
-    auto visit_tile = [&](const MiniJson& tj) {
-        const auto& o = tj.at("origin_xyz").as_arr();
-        const auto& s = tj.at("shape_zyx").as_arr();
-        check(o.size() == 3 && s.size() == 3, "invalid tile origin/shape in manifest");
-        const double ox = o[0].as_num(), oy = o[1].as_num(), oz = o[2].as_num();
-        const size_t nz = s[0].as_sz(), ny = s[1].as_sz(), nx = s[2].as_sz();
-        if (first) {
-            min_ox = ox; min_oy = oy; min_oz = oz;
-            max_ex = ox + double(nx) * voxel_um;
-            max_ey = oy + double(ny) * voxel_um;
-            max_ez = oz + double(nz) * voxel_um;
-            first = false;
-        } else {
-            min_ox = std::min(min_ox, ox);
-            min_oy = std::min(min_oy, oy);
-            min_oz = std::min(min_oz, oz);
-            max_ex = std::max(max_ex, ox + double(nx) * voxel_um);
-            max_ey = std::max(max_ey, oy + double(ny) * voxel_um);
-            max_ez = std::max(max_ez, oz + double(nz) * voxel_um);
-        }
-    };
-    if (schema == "winding-tiles-v1") {
-        for (const auto& tj : j.at("tiles").as_arr()) visit_tile(tj);
-    } else {
-        const auto& pages = j.at("pages").as_arr();
-        for (size_t pi = 0; pi < pages.size(); ++pi) {
-            const std::string ppath = (mdir / ("signed-tiles-" + std::to_string(pi) + ".json")).string();
-            std::ifstream pf(ppath, std::ios::binary);
-            check(bool(pf), "open signed tile page failed: " + ppath);
-            std::ostringstream ps;
-            ps << pf.rdbuf();
-            const MiniJson pj = parse_json(ps.str());
-            for (const auto& pair : pj.as_arr()) {
-                const auto& pa = pair.as_arr();
-                check(pa.size() == 2, "invalid paged tile entry");
-                visit_tile(pa[0]);
-            }
-        }
-    }
-    check(!first, "empty winding manifest");
-    full_nz = static_cast<size_t>(std::llround((max_ez - min_oz) / voxel_um));
-    full_ny = static_cast<size_t>(std::llround((max_ey - min_oy) / voxel_um));
-    full_nx = static_cast<size_t>(std::llround((max_ex - min_ox) / voxel_um));
+    const auto pm = parse_winding_manifest(manifest_path);
+    full_nz = pm.full_nz; full_ny = pm.full_ny; full_nx = pm.full_nx;
+    min_ox = pm.min_ox; min_oy = pm.min_oy; min_oz = pm.min_oz;
+    voxel_um = pm.voxel_um;
 }
 
 // Downsample fine Z-slice window [z_off, z_off + z_count) of src into dst coarse rows starting at cz_dst_off.

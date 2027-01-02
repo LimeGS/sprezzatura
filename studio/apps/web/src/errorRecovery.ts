@@ -1,11 +1,17 @@
 import { ApiError } from "./api/client";
 import { ERROR_CODE_SUMMARIES } from "./copy";
 
+export interface ErrorRecoveryAction {
+  kind: "reload";
+  label: string;
+}
+
 export interface ErrorPresentation {
   code?: string;
   title: string;
   guidance?: string;
   technicalDetails?: string;
+  recommendedAction?: ErrorRecoveryAction;
 }
 
 export function isEngineUnavailableError(error: unknown): boolean {
@@ -46,6 +52,10 @@ export function describeError(error: unknown): ErrorPresentation {
         title: "Sign-in required",
         guidance: "Your session may have expired. Reload the page to sign in again.",
         technicalDetails: formatTechnicalDetails(apiError.code, rawMessage, apiError.details),
+        recommendedAction: {
+          kind: "reload",
+          label: "Reload page",
+        },
       };
     }
     if (apiError.status === 403) {

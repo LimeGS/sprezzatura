@@ -319,14 +319,15 @@ Each change passes through four tiers (GitHub-hosted `ubuntu-latest` for CPU and
 
 | Tier | Trigger | Checks | Target |
 |---|---|---|---|
-| Local | Before a push | `make affected`, `make check-fast` | Under 1 minute |
-| Fast | Pull request, push to `main` | `check-fast`, documentation, Release CTest for the solver, CT and CPU inference, and `verify-pilot` | 15-minute job limit |
+| Local | Before a push | `make install-hooks`, `make check-local`, `make affected`, `make check-fast` | Under 1 minute |
+| Fast | Pull request (branches and forks), push to `main` | Seven `ubuntu-latest` jobs: `plan`, `docs`, `native`, `python-lint`, `studio-web`, `studio-backend`, `fast` | 30-minute maximum job timeout |
 | Lean | 06:30 UTC on `main`; manual | Proofs and axiom audit | 25 minutes |
 | Nightly | 06:00 UTC on `main`; manual Linux run | Full Release CTest including SDK and fuzzers, Studio, sanitizers, clang-tidy when installed, coverage and installed science | Overnight |
 
 `bash tools/repo/check.sh affected` selects the fast checks from the changed paths.
-A pull request that changes only guides skips the engine build. The 15 minutes
-start when the runner starts the job. Queue time is separate.
+A pull request that changes only guides skips the engine build.
+The 30-minute maximum job timeout starts when the runner starts each job.
+Queue time is separate.
 The nightly run tests the tip of `main`. A failure there blocks the next release.
 GPU and Apple Silicon checks remain manual.
 Check the tested commit and individual results before promotion.

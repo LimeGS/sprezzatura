@@ -138,7 +138,7 @@ def vit(x):
         co = m.cos(v)
         si = m.sin(v)
 
-        def rot(z, nm):
+        def rot(z, nm, k=k, co=co, si=si):
             z = m.fast.rms_norm(z, W[k + "attn." + nm + "_norm.weight"], 1e-6)
             a, b = m.split(z, 2, axis=-1)
             return m.concatenate([a * co - b * si, b * co + a * si], axis=-1)

@@ -3,19 +3,18 @@
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ProcessPoolExecutor
 import json
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
-
-import numpy as np
-import tifffile
 
 import audit
 import dataset
+import numpy as np
+import scale_audit as ms
+import tifffile
+import wsm
 from detector import KEEP, REVIEW, UNKNOWN
 from identity import RADII, Evidence, Field, solve
-import scale_audit as ms
-import wsm
 
 
 def score(
@@ -105,18 +104,18 @@ def evaluate(
     def length(mask):
         return float(weights[mask].sum())
 
-    metrics = dict(
-        cube=prior.stem,
-        in_box_um=float(weights.sum()),
-        contact_um=length(active),
-        assessed_um=length(assessed),
-        previous_keep_um=length(previous == KEEP),
-        keep_um=length(status == KEEP),
-        review_um=length(status == REVIEW),
-        unknown_um=length(status == UNKNOWN),
-        withdrawn_um=length(removed),
-        single_veto_um=length(ev.wins().any(1)),
-    )
+    metrics = {
+        "cube": prior.stem,
+        "in_box_um": float(weights.sum()),
+        "contact_um": length(active),
+        "assessed_um": length(assessed),
+        "previous_keep_um": length(previous == KEEP),
+        "keep_um": length(status == KEEP),
+        "review_um": length(status == REVIEW),
+        "unknown_um": length(status == UNKNOWN),
+        "withdrawn_um": length(removed),
+        "single_veto_um": length(ev.wins().any(1)),
+    }
     if not np.isclose(
         sum(metrics[k + "_um"] for k in ("keep", "review", "unknown")),
         weights.sum(),
@@ -156,14 +155,16 @@ def comparison(pairs: list[dict], kind: str) -> dict:
         row = {"n": len(selected)}
         for key in ("original", kind):
             sample = [p[key] for p in selected]
-            row[key] = dict(
-                previous=sum(r["ms_keep"] for r in sample),
-                keep=sum(r["identity_keep"] for r in sample),
-                withdrawn=sum(r["ms_keep"] - r["identity_keep"] for r in sample),
-                single_veto=sum(r["wins"] > 0 for r in sample),
-                contact=sum(bool(r["ms_keep"] and r["ms_separated"]) for r in sample),
-                assessed=sum(r["supported"] >= 2 for r in sample),
-            )
+            row[key] = {
+                "previous": sum(r["ms_keep"] for r in sample),
+                "keep": sum(r["identity_keep"] for r in sample),
+                "withdrawn": sum(r["ms_keep"] - r["identity_keep"] for r in sample),
+                "single_veto": sum(r["wins"] > 0 for r in sample),
+                "contact": sum(
+                    bool(r["ms_keep"] and r["ms_separated"]) for r in sample
+                ),
+                "assessed": sum(r["supported"] >= 2 for r in sample),
+            }
         report[label] = row
     return report
 

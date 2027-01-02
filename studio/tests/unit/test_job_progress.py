@@ -26,7 +26,7 @@ def test_copy_reports_bytes_and_keeps_verified_payload(tmp_path):
     source.write_bytes(b"payload" * (1 << 18))
     target = tmp_path / "target"
     with observe("project", "imports", "copy", "Importing"):
-        sha, size, _ = _copy_file_safe(source, target, max_bytes=source.stat().st_size)
+        sha, size = _copy_file_safe(source, target, max_bytes=source.stat().st_size)
     progress = read_progress("project", "imports", "copy")
     assert target.read_bytes() == source.read_bytes()
     assert sha == hashlib.sha256(source.read_bytes()).hexdigest()

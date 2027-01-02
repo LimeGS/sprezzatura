@@ -327,3 +327,162 @@ def test_components_support_if_none_match_304_and_invalidate_on_tamper(client, h
     png_path.write_bytes(png_path.read_bytes() + b"tampered")
     assert client.get(tex_url, headers={**headers, "If-None-Match": tex_etag}).status_code == 409
     assert client.get(tex_url, headers=headers).status_code == 409
+
+
+def test_list_models_100_fanout_and_component_single_pass_resolution(client, headers, project_id, worker, monkeypatch):
+    import os
+    import sqlite3
+
+    import numpy as np
+    import pytest
+    from PIL import Image
+    from sqlalchemy import event
+    from studio_api import db
+    from studio_api.errors import ApiError
+    from studio_api.services import mesh_viewer, science
+
+    run_id, root = output(client, headers, project_id, worker)
+    directory = root / "flat"
+    directory.mkdir(parents=True)
+    vertices = np.array([[0.0, 0.0, 1.0], [2.0, 0.0, 2.0], [0.0, 1.0, 1.5]])
+    faces = np.array([[0, 1, 2]], dtype=np.int64)
+    uv = np.array([[0.0, 0.0], [2.0, 0.0], [0.0, 1.0]])
+    (directory / "IDENTITY.json").write_text(
+        json.dumps(dict(mesh="a" * 64, chart_faces=1024, algorithm="lscm-linked-charts-v2", ct_previews=True))
+    )
+    png_img = Image.fromarray(np.full((16, 16, 4), [64, 64, 64, 255], dtype=np.uint8))
+    obj_text = (
+        "".join("v %s %s %s\n" % tuple(row) for row in vertices)
+        + "".join("vt %s %s\n" % tuple(row) for row in uv)
+        + "f 1/1 2/2 3/3\n"
+    )
+    flat_text = (
+        "".join("v %s %s 0.0\n" % tuple(row) for row in uv)
+        + "".join("vt %s %s\n" % tuple(row) for row in uv)
+        + "f 1/1 2/2 3/3\n"
+    )
+    with sqlite3.connect(directory / "atlas.sqlite") as conn:
+        conn.execute("CREATE TABLE charts(name TEXT PRIMARY KEY,sha TEXT,faces INTEGER,quality TEXT,exports TEXT)")
+        for i in range(100):
+            name = f"chart-{i:09d}"
+            npz = directory / f"{name}.npz"
+            np.savez(npz, vertices=vertices, faces=faces, uv=uv)
+            obj = directory / f"{name}.obj"
+            flat = directory / f"{name}-flat.obj"
+            png = directory / f"{name}.png"
+            obj.write_text(obj_text)
+            flat.write_text(flat_text)
+            png_img.save(png)
+            exports = {obj.name: sha(obj), flat.name: sha(flat), png.name: sha(png)}
+            conn.execute("INSERT INTO charts VALUES(?,?,?,?,?)", (name, sha(npz), 1, "{}", json.dumps(exports)))
+
+    counts = {"walk": 0, "attempt_sql": 0, "rpcs": [], "resolve_model": 0}
+    orig_walk = os.walk
+    orig_call = science.call
+    orig_resolve = mesh_viewer.resolve_model
+
+    def counted_walk(*args, **kwargs):
+        counts["walk"] += 1
+        return orig_walk(*args, **kwargs)
+
+    def counted_call(name, **kwargs):
+        counts["rpcs"].append(name)
+        return orig_call(name, **kwargs)
+
+    def counted_resolve(*args, **kwargs):
+        counts["resolve_model"] += 1
+        return orig_resolve(*args, **kwargs)
+
+    def before_sql(conn, cursor, statement, parameters, context, executemany):
+        if "attempts" in statement.lower():
+            counts["attempt_sql"] += 1
+
+    monkeypatch.setattr(os, "walk", counted_walk)
+    monkeypatch.setattr(science, "call", counted_call)
+    monkeypatch.setattr(mesh_viewer, "resolve_model", counted_resolve)
+    engine = db.engine()
+    event.listen(engine, "before_cursor_execute", before_sql)
+    try:
+        with SessionLocal() as session:
+            run = session.get(Run, run_id)
+            models, more = mesh_viewer.list_models(session, run, 100, 0)
+            assert len(models) == 100 and more is False
+            assert counts["walk"] == 1
+            assert counts["attempt_sql"] == 1
+            assert counts["rpcs"] == ["mesh.describe_batch"]
+
+            for part in ("geometry", "texture"):
+                counts["walk"] = 0
+                counts["attempt_sql"] = 0
+                counts["rpcs"].clear()
+                counts["resolve_model"] = 0
+                resp = mesh_viewer.component(session, run, models[0]["id"], part)
+                assert resp.status_code == 200
+                assert counts["walk"] == 1
+                assert counts["attempt_sql"] == 1
+                assert counts["rpcs"] == ["mesh.describe"]
+                assert counts["resolve_model"] == 1
+
+            # Concurrent mutation of a tracked file during render must still fail with 409.
+            orig_call_bytes = science.call_bytes
+
+            def mutating_call_bytes(name, **kwargs):
+                result = orig_call_bytes(name, **kwargs)
+                target = directory / "chart-000000000.png"
+                target.write_bytes(target.read_bytes() + b"race")
+                return result
+
+            monkeypatch.setattr(science, "call_bytes", mutating_call_bytes)
+            with pytest.raises(ApiError) as err:
+                mesh_viewer.component(session, run, models[0]["id"], "geometry")
+            assert err.value.status_code == 409
+            assert err.value.code == "MESH_DISPLAY_UNAVAILABLE"
+    finally:
+        event.remove(engine, "before_cursor_execute", before_sql)
+
+
+def test_list_models_batch_matches_single_describe_with_errors_and_unsafe_entries(
+    client, headers, project_id, worker, monkeypatch
+):
+    from studio_api.services import mesh_viewer
+    from studio_science import mesh as science_mesh
+
+    from tests.unit.test_science_mesh import surface
+
+    run_id, root = output(client, headers, project_id, worker)
+    # Valid chart with missing texture.
+    directory, name, *_ = chart(root)
+    (directory / (name + ".png")).unlink()
+    # Oversized plain obj.
+    big_obj = root / "big.obj"
+    big_obj.write_text("v 0 0 0\n" * 60)
+    # Valid plain obj.
+    small_obj = root / "ok.obj"
+    small_obj.write_text("v 0 0 0\n")
+    # Surface with an unsafe symlinked artifact that triggers ScienceError inside describe.
+    surf_dir = surface(root)
+    outside = root.parent / "outside.png"
+    outside.write_bytes(b"outside")
+    (surf_dir / "ct_preview.png").unlink()
+    (surf_dir / "ct_preview.png").symlink_to(outside)
+
+    monkeypatch.setattr(science_mesh, "ENCODED", 300)
+    with SessionLocal() as session:
+        run = session.get(Run, run_id)
+        batched, more = mesh_viewer.list_models(session, run, 50, 0)
+        assert more is False
+
+        expected = []
+        for path in mesh_viewer.candidates(root):
+            try:
+                expected.append(mesh_viewer.public(mesh_viewer.describe(session, run, path)))
+            except Exception:
+                continue
+        assert batched == expected
+        by_path = {m["path"]: m for m in batched}
+        assert f"flat/{name}.obj" in by_path
+        assert by_path[f"flat/{name}.obj"]["modes"]["3d"]["available"] is True
+        assert by_path[f"flat/{name}.obj"]["modes"]["3d-ct"]["available"] is False
+        assert by_path["big.obj"]["modes"]["3d"]["available"] is False
+        assert by_path["ok.obj"]["modes"]["3d"]["available"] is True
+        assert "surfaces/surf-0001/surface.obj" not in by_path

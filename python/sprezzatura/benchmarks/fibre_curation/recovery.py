@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
+import itertools
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.ndimage import maximum_filter1d
-from scipy.spatial import cKDTree
-
+import wsm
 from dataset import UM
 from detector import BAND, INNER, KEEP, REVIEW, UNKNOWN, clusters
-import wsm
+from scipy.ndimage import maximum_filter1d
+from scipy.spatial import cKDTree
 
 FLANK = 6
 R = 12
@@ -38,7 +38,7 @@ def interior(offsets: np.ndarray, margin: int) -> np.ndarray:
     return np.concatenate(
         [
             np.arange(a + margin, b - margin, dtype=int)
-            for a, b in zip(offsets[:-1], offsets[1:])
+            for a, b in itertools.pairwise(offsets)
         ]
     )
 
@@ -66,7 +66,7 @@ class Neighbours:
                         np.arange(b - 1 - FLANK, a + FLANK - 1, -10),
                     ]
                 )
-                for a, b in zip(offsets[:-1], offsets[1:])
+                for a, b in itertools.pairwise(offsets)
             ]
         )
         indices = centres[:, None] + np.array([-FLANK, 0, FLANK])

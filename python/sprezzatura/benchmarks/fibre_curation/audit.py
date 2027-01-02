@@ -3,19 +3,19 @@
 from __future__ import annotations
 
 import argparse
-from functools import partial
 import csv
+import itertools
 import json
+from functools import partial
 from pathlib import Path
-
-import numpy as np
-from scipy.ndimage import maximum_filter1d
 
 import controls
 import dataset
-from dataset import UM, digest
-from detector import KEEP, REVIEW, UNKNOWN, RADIUS, STEP, Scores, classify, clusters
+import numpy as np
 import wsm
+from dataset import UM, digest
+from detector import KEEP, RADIUS, REVIEW, STEP, UNKNOWN, Scores, classify, clusters
+from scipy.ndimage import maximum_filter1d
 
 
 def owners(points: np.ndarray, side: int) -> np.ndarray:
@@ -57,7 +57,7 @@ def score_cube(
     scores = Scores.empty(len(points))
     owner = owners(points, len(ct))
     # An eligible centre has a complete window on the same connected path.
-    for a, b in zip(offsets[:-1], offsets[1:]):
+    for a, b in itertools.pairwise(offsets):
         owner[a : min(a + RADIUS, b)] = -1
         owner[max(a, b - RADIUS) : b] = -1
     test = []
@@ -72,7 +72,7 @@ def score_cube(
     for k, start, width in wsm.layout(len(ct)):
         path = fields / f"{ct_path.stem}-{k}.npz"
         band, phase = wsm.tile(path, start, width, ct_hash)
-        records.append(dict(file=path.name, sha256=digest(path)))
+        records.append({"file": path.name, "sha256": digest(path)})
         centres = np.flatnonzero(owner == k)
         # Sample only the required neighbourhoods. Never subtract two tile gauges.
         take = maximum_filter1d((owner == k).astype("u1"), 2 * RADIUS + 1) > 0
@@ -88,16 +88,16 @@ def score_cube(
                 curve, ct, mean, sd, start, width, band, phase
             )
             trials.append(
-                dict(
-                    cube=ct_path.stem,
-                    first_index=i,
-                    second_index=j,
-                    tile=k,
-                    kind=kind,
-                    assessed=int(assessed),
-                    alert=int(hit),
-                    priority=int(priority),
-                )
+                {
+                    "cube": ct_path.stem,
+                    "first_index": i,
+                    "second_index": j,
+                    "tile": k,
+                    "kind": kind,
+                    "assessed": int(assessed),
+                    "alert": int(hit),
+                    "priority": int(priority),
+                }
             )
     status = np.zeros(len(points), np.uint8)
     events = []
@@ -106,7 +106,7 @@ def score_cube(
         for name in ("in_box_um", "assessed_um", "review_um", "keep_um", "unknown_um")
     }
     sensitivity = {"alerts_040": 0, "alerts_060": 0}
-    for cid, (a, b) in enumerate(zip(offsets[:-1], offsets[1:])):
+    for cid, (a, b) in enumerate(itertools.pairwise(offsets)):
         sc = Scores(*(v[a:b] for v in vars(scores).values()))
         flags, hits = classify(sc)
         status[a:b] = flags
@@ -125,24 +125,24 @@ def score_cube(
             z, y, x = points[a + i] + origin
             u, v = links[cid][i]
             events.append(
-                dict(
-                    cube=ct_path.stem,
-                    tree_id=trees[cid],
-                    chain=cid,
-                    node_a=u,
-                    node_b=v,
-                    bin_index=a + i,
-                    x=x,
-                    y=y,
-                    z=z,
-                    tile=sc.tile[i],
-                    delta_turns=sc.delta[i],
-                    flank_range=sc.spread[i],
-                    band=sc.support[i],
-                    ct_drop_sd=sc.contrast[i],
-                    ct_min_z=sc.trough[i],
-                    priority=int(high),
-                )
+                {
+                    "cube": ct_path.stem,
+                    "tree_id": trees[cid],
+                    "chain": cid,
+                    "node_a": u,
+                    "node_b": v,
+                    "bin_index": a + i,
+                    "x": x,
+                    "y": y,
+                    "z": z,
+                    "tile": sc.tile[i],
+                    "delta_turns": sc.delta[i],
+                    "flank_range": sc.spread[i],
+                    "band": sc.support[i],
+                    "ct_drop_sd": sc.contrast[i],
+                    "ct_min_z": sc.trough[i],
+                    "priority": int(high),
+                }
             )
     partition = totals["keep_um"] + totals["unknown_um"] + totals["review_um"]
     if not np.isclose(totals["in_box_um"], partition, rtol=1e-10):
@@ -199,14 +199,14 @@ def aggregate(rows: list[dict], trials: list[dict]) -> dict:
             **{k: sum(r[k] for r in sample) for k in ("assessed", "alert", "priority")},
         }
     ctrls["paired"] = controls.paired(trials)
-    return dict(
-        cubes=len(rows),
-        wsm=wsm.PIN,
-        phase_threshold=STEP,
-        physical_confirmation=None,
-        metrics=metrics,
-        controls=ctrls,
-    )
+    return {
+        "cubes": len(rows),
+        "wsm": wsm.PIN,
+        "phase_threshold": STEP,
+        "physical_confirmation": None,
+        "metrics": metrics,
+        "controls": ctrls,
+    }
 
 
 def main() -> None:
@@ -257,12 +257,38 @@ def main() -> None:
     write_csv(
         args.out / "events.csv",
         events,
-        "cube tree_id chain node_a node_b bin_index x y z tile delta_turns flank_range band ct_drop_sd ct_min_z priority".split(),
+        [
+            "cube",
+            "tree_id",
+            "chain",
+            "node_a",
+            "node_b",
+            "bin_index",
+            "x",
+            "y",
+            "z",
+            "tile",
+            "delta_turns",
+            "flank_range",
+            "band",
+            "ct_drop_sd",
+            "ct_min_z",
+            "priority",
+        ],
     )
     write_csv(
         args.out / "controls.csv",
         trials,
-        "cube first_index second_index tile kind assessed alert priority".split(),
+        [
+            "cube",
+            "first_index",
+            "second_index",
+            "tile",
+            "kind",
+            "assessed",
+            "alert",
+            "priority",
+        ],
     )
     write_csv(args.out / "fields.csv", fields)
     summary = json.dumps(aggregate(cubes, trials), allow_nan=False, indent=2)

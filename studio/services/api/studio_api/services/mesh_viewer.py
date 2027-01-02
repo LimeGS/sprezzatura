@@ -20,12 +20,24 @@ from . import science
 from .paths import data_root, mesh_output_path
 
 MODES = ("3d", "flat", "3d-ct", "flat-ct")
+_UNSET = object()
 
 
-def output_root(session, run) -> Path:
-    attempt = session.scalar(
-        select(Attempt).where(Attempt.run_id == run.id).order_by(Attempt.attempt_no.desc()).limit(1)
+def _latest_attempt(session, run):
+    return session.scalar(select(Attempt).where(Attempt.run_id == run.id).order_by(Attempt.attempt_no.desc()).limit(1))
+
+
+def _uncommitted_ok(run, attempt) -> bool:
+    return not (
+        run.state in {"QUEUED", "DISPATCHED", "RUNNING", "STOP_REQUESTED", "RECONCILIATION_REQUIRED"}
+        or not attempt
+        or attempt.state != "EXITED"
     )
+
+
+def output_root(session, run, *, attempt=_UNSET) -> Path:
+    if attempt is _UNSET:
+        attempt = _latest_attempt(session, run)
     chosen = ((attempt.compiled or {}).get("output_path") if attempt else None) or (run.frozen_request or {}).get(
         "output"
     )
@@ -36,6 +48,11 @@ def output_root(session, run) -> Path:
         return secure_join(workspace, str(Path(chosen).relative_to(workspace)))
     except ValueError:
         raise ApiError(409, "MESH_OUTPUT_INVALID", "Mesh output is outside its assigned workspace.") from None
+
+
+def _request_context(session, run) -> tuple[Path, bool]:
+    attempt = _latest_attempt(session, run)
+    return output_root(session, run, attempt=attempt), _uncommitted_ok(run, attempt)
 
 
 ENCODED = 256 << 20
@@ -86,33 +103,33 @@ def candidates(root: Path) -> list[Path]:
     return sorted(result)
 
 
-def describe(session, run, path: Path) -> dict:
-    root = output_root(session, run)
-    relative = str(path.relative_to(root))
-    path = secure_join(root, relative, must_exist=True)
-    info = path.stat()
+def _compute_binding(root: Path, files: list[Path | str]) -> tuple[str, list[Path]]:
+    tracked: list[Path] = []
+    signatures = []
+    for item in files:
+        safe = secure_join(root, str(Path(item).relative_to(root)))
+        tracked.append(safe)
+        if not safe.exists():
+            signatures.append([str(safe.relative_to(root)), None])
+            continue
+        info = safe.stat()
+        signatures.append([str(safe.relative_to(root)), info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns])
+    return hashlib.sha256(json.dumps(signatures).encode()).hexdigest(), tracked
+
+
+def _assemble_model(root: Path, path: Path, relative: str, info: os.stat_result, found: dict) -> dict:
     model = dict(
         id=hashlib.sha256(relative.encode()).hexdigest()[:32],
         name=relative,
         path=relative,
-        format="obj",
+        format=found["format"],
         bytes=info.st_size,
         modes={},
         _path=path,
-        _family="obj",
+        _root=root,
+        _family=found["family"],
         _signature=signature(info),
     )
-    attempt = session.scalar(
-        select(Attempt).where(Attempt.run_id == run.id).order_by(Attempt.attempt_no.desc()).limit(1)
-    )
-    uncommitted_ok = not (
-        run.state in {"QUEUED", "DISPATCHED", "RUNNING", "STOP_REQUESTED", "RECONCILIATION_REQUIRED"}
-        or not attempt
-        or attempt.state != "EXITED"
-    )
-    # Publication records, archives and textures are read in the CLI image.
-    found = science.call("mesh.describe", root=str(root), path=str(path), uncommitted_ok=uncommitted_ok)
-    model.update(format=found["format"], _family=found["family"])
     if found.get("faces") is not None:
         model["faces"] = found["faces"]
     if found.get("notice"):
@@ -121,15 +138,9 @@ def describe(session, run, path: Path) -> dict:
         model["texture"] = found["texture"]
     error, texture_error = found.get("error"), found.get("texture_error")
     flat, textured = found.get("flat") is True, found.get("textured") is True
-    signatures = []
-    for file in (Path(item) for item in found["files"]):
-        safe = secure_join(root, str(file.relative_to(root)))
-        if not safe.exists():
-            signatures.append([str(safe.relative_to(root)), None])
-            continue
-        info = safe.stat()
-        signatures.append([str(safe.relative_to(root)), info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns])
-    model["binding"] = hashlib.sha256(json.dumps(signatures).encode()).hexdigest()
+    binding, tracked = _compute_binding(root, found["files"])
+    model["_files"] = tracked
+    model["binding"] = binding
     for mode in MODES:
         reason = error or (
             "Flattening unavailable"
@@ -142,31 +153,86 @@ def describe(session, run, path: Path) -> dict:
     return model
 
 
+def describe(
+    session,
+    run,
+    path: Path,
+    *,
+    root: Path | None = None,
+    uncommitted_ok: bool | None = None,
+) -> dict:
+    if root is None or uncommitted_ok is None:
+        ctx_root, ctx_uncommitted = _request_context(session, run)
+        if root is None:
+            root = ctx_root
+        if uncommitted_ok is None:
+            uncommitted_ok = ctx_uncommitted
+    relative = str(path.relative_to(root))
+    path = secure_join(root, relative, must_exist=True)
+    info = path.stat()
+    # Publication records, archives and textures are read in the CLI image.
+    found = science.call("mesh.describe", root=str(root), path=str(path), uncommitted_ok=uncommitted_ok)
+    return _assemble_model(root, path, relative, info, found)
+
+
 def public(model: dict) -> dict:
     return {key: value for key, value in model.items() if not key.startswith("_")}
 
 
 def list_models(session, run, limit: int, offset: int, mesh: str | None = None) -> tuple[list[dict], bool]:
-    root = output_root(session, run)
+    root, uncommitted_ok = _request_context(session, run)
     paths = candidates(root)
     if mesh:
         canonical = mesh[:-9] + ".obj" if mesh.endswith("-flat.obj") else mesh
         paths = [p for p in paths if str(p.relative_to(root)) in {mesh, canonical}]
-    values = []
+    entries: list[tuple[Path, str, os.stat_result]] = []
     for path in paths[offset : offset + limit]:
         try:
-            values.append(public(describe(session, run, path)))
+            relative = str(path.relative_to(root))
+            safe_path = secure_join(root, relative, must_exist=True)
+            info = safe_path.stat()
         except (OSError, ValueError, ApiError):
             continue  # Unsafe filesystem entries never become selectable resources.
+        entries.append((safe_path, relative, info))
+    values = []
+    if entries:
+        try:
+            described = science.call(
+                "mesh.describe_batch",
+                root=str(root),
+                paths=[str(safe_path) for safe_path, _, _ in entries],
+                uncommitted_ok=uncommitted_ok,
+            )
+        except (OSError, ValueError, ApiError):
+            described = []
+        for (safe_path, relative, info), found in zip(entries, described):
+            if not isinstance(found, dict):
+                continue
+            try:
+                values.append(public(_assemble_model(root, safe_path, relative, info, found)))
+            except (OSError, ValueError, ApiError):
+                continue  # Unsafe filesystem entries never become selectable resources.
     return values, len(paths) > offset + limit
 
 
-def resolve_model(session, run, model_id: str) -> dict:
-    root = output_root(session, run)
+def resolve_model(
+    session,
+    run,
+    model_id: str,
+    *,
+    root: Path | None = None,
+    uncommitted_ok: bool | None = None,
+) -> dict:
+    if root is None or uncommitted_ok is None:
+        ctx_root, ctx_uncommitted = _request_context(session, run)
+        if root is None:
+            root = ctx_root
+        if uncommitted_ok is None:
+            uncommitted_ok = ctx_uncommitted
     for path in candidates(root):
         relative = str(path.relative_to(root))
         if hashlib.sha256(relative.encode()).hexdigest()[:32] == model_id:
-            return describe(session, run, path)
+            return describe(session, run, path, root=root, uncommitted_ok=uncommitted_ok)
     raise ApiError(404, "MESH_MODEL_NOT_FOUND", "Mesh model not found in this run")
 
 
@@ -227,13 +293,14 @@ def component(
             dimensions = model.get("texture")
             raw, media = science.call_bytes(
                 "mesh.render",
-                root=str(output_root(session, run)),
+                root=str(model["_root"]),
                 path=str(model["_path"]),
                 family=model["_family"],
                 part=part,
                 texture_size=[dimensions["width"], dimensions["height"]] if dimensions else None,
             )
-        if resolve_model(session, run, model_id)["binding"] != model["binding"]:
+        current_binding, _ = _compute_binding(model["_root"], model["_files"])
+        if current_binding != model["binding"]:
             raise ValueError("Display source changed while reading")
         if ranged:
             stream = tempfile.TemporaryFile()

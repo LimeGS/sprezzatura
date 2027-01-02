@@ -3402,7 +3402,10 @@ def reconstruct(
     columns: int | None = None,
     stitch: bool = False,
     stitch_tolerance_um: float | None = None,
-    flatten: Literal["lscm", "slim", "cuda-slim", "fibre-slim", "turn-slim", "isospiral"] | None = None,
+    flatten: Literal[
+        "lscm", "slim", "cuda-slim", "fibre-slim", "turn-slim", "isospiral"
+    ]
+    | None = None,
     sheet_lock: bool = False,
     cudss: str | os.PathLike[str] | None = None,
     pitch_um: float | None = None,
@@ -3411,7 +3414,8 @@ def reconstruct(
     audit: bool = False,
     max_error_sheets: float | None = None,
     max_stretch: float | None = None,
-    until: Literal["fibres", "winding", "field", "calibrate", "surfaces", "audit"] | None = None,
+    until: Literal["fibres", "winding", "field", "calibrate", "surfaces", "audit"]
+    | None = None,
     level_range: str | None = None,
     batch_size: int | None = None,
     surface_side: Literal["mid", "recto", "verso"] | None = None,
@@ -3628,7 +3632,8 @@ def benchmark(
     fibres_batch: int | None = None,
     fibres_precision: Literal["bf16", "fp32"] | None = None,
     field_nodes: int | None = None,
-    preconditioner: Literal["amg", "geometric", "jacobi", "schwarz", "schwarz-cuda"] | None = None,
+    preconditioner: Literal["amg", "geometric", "jacobi", "schwarz", "schwarz-cuda"]
+    | None = None,
     cuda_solver: str | os.PathLike[str] | None = None,
     scroll_iterations: int | None = None,
     mesh_nodes: int | None = None,

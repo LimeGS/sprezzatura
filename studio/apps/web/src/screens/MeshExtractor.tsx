@@ -1,9 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { api, apiJson } from "../api/client";
-import { newIdempotencyKey } from "../api/idempotency";
 import { listResources } from "../api/resources";
 import type { MeshFieldRange, MeshSource } from "../api/types";
+import { FlatteningControls, OptionalCtVolumeField } from "../components/NativeMeshControls";
+import {
+  filterAvailableResources,
+  useEngineCapabilities,
+  useIdempotentNativeSubmit,
+} from "../components/nativeMeshHooks";
 import { NativeRunMonitor } from "../components/NativeRunMonitor";
 import { Link } from "../router";
 import {
@@ -74,27 +79,16 @@ export function MeshExtractorScreen() {
   const [streamUrl, setStreamUrl] = useState("");
   const [streamName, setStreamName] = useState("");
   const [registering, setRegistering] = useState(false);
-  const [starting, setStarting] = useState(false);
-  const [error, setError] = useState<unknown>(null);
   const [streamError, setStreamError] = useState<unknown>(null);
   const [activeRunId, setActiveRunId] = useState<string>("");
-  const alive = useRef(true);
-  const submitLock = useRef(false);
   const registerLock = useRef(false);
-  const retryKey = useRef<{ fp: string; key: string } | null>(null);
   const prevProjectId = useRef(project.id);
-
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
+  const { alive, starting, error, setError, resetRetryKey, run: submitNative } = useIdempotentNativeSubmit();
 
   useEffect(() => {
     if (prevProjectId.current === project.id) return;
     prevProjectId.current = project.id;
-    retryKey.current = null;
+    resetRetryKey();
     appliedRange.current = "";
     setSearch("");
     setSourceId("");
@@ -162,9 +156,7 @@ export function MeshExtractorScreen() {
     queryKey: ["mesh-extractor-ct", project.id],
     queryFn: () => listResources(project.id),
   });
-  const ctAssets = (resources.data?.resources ?? []).filter(
-    (r) => r.status === "AVAILABLE" && r.latest_revision_id && r.kind === "ct",
-  );
+  const ctAssets = filterAvailableResources(resources.data?.resources, "ct");
 
   const runtime = useQuery({
     queryKey: ["engine-runtime"],
@@ -178,20 +170,7 @@ export function MeshExtractorScreen() {
     retry: false,
   });
 
-  const capabilities = useQuery({
-    queryKey: ["engine-capabilities"],
-    queryFn: () =>
-      api<{
-        engine?: {
-          cudss_authorized?: boolean;
-          surface_cuda_authorized?: boolean;
-          surface_cuda_probe_matches?: boolean;
-          online_fetch_authorized?: boolean;
-          worker_status?: string;
-        };
-      }>("capabilities_v1_capabilities_get"),
-    retry: false,
-  });
+  const { cudssOk, surfCudaOk, onlineFetchOk } = useEngineCapabilities();
 
   const recentRuns = useQuery({
     queryKey: ["engine-history", project.id, "mesh-extractor"],
@@ -361,55 +340,47 @@ export function MeshExtractorScreen() {
       ctRevisionId: ctRevisionId || undefined,
       cudssSha256: runtime.data?.runtime_identity?.cudss_sha256,
       surfaceCudaSha256: runtime.data?.runtime_identity?.surface_cuda_sha256,
-      cudssAuthorized: capabilities.data?.engine?.cudss_authorized,
-      surfaceCudaAuthorized: Boolean(
-        capabilities.data?.engine?.surface_cuda_authorized && capabilities.data?.engine?.surface_cuda_probe_matches,
-      ),
-      onlineFetchAuthorized: capabilities.data?.engine?.online_fetch_authorized,
+      cudssAuthorized: cudssOk,
+      surfaceCudaAuthorized: surfCudaOk,
+      onlineFetchAuthorized: onlineFetchOk,
     });
   } catch (reason) {
     validation = (reason as Error).message;
   }
 
   const start = async () => {
-    if (!canOperate || !submission || starting || submitLock.current) return;
-    submitLock.current = true;
-    setStarting(true);
-    setError(null);
-    try {
-      if (saveGeometry && declarable && declaredGeometry && source) {
-        const { shape_zyx: _shape, ...values } = declaredGeometry;
-        await api("declare_mesh_geometry_v1_projects__project_id__mesh_sources_geometry_put", {
-          path: { project_id: project.id },
-          body: { source_id: source.id, geometry: values },
-        });
-        void queryClient.invalidateQueries({ queryKey: ["mesh-sources", project.id] });
-      }
-      const fp = JSON.stringify([project.id, submission]);
-      if (retryKey.current?.fp !== fp) retryKey.current = { fp, key: newIdempotencyKey() };
-      const bodyObj: Record<string, unknown> = {
-        operation: submission.operation,
-        inputs: submission.inputs,
-        recipe: submission.recipe,
-        ...(submission.until ? { until: submission.until } : {}),
-      };
-      const run = await apiJson<EngineRun>(
-        "start_engine_run_v1_projects__project_id__engine_runs_post",
-        { path: { project_id: project.id }, headers: { "Idempotency-Key": retryKey.current.key } },
-        JSON.stringify(bodyObj),
-      );
-      if (alive.current) {
-        retryKey.current = null;
+    if (!canOperate || !submission) return;
+    await submitNative({
+      beforeSubmit:
+        saveGeometry && declarable && declaredGeometry && source
+          ? async () => {
+              const { shape_zyx: _shape, ...values } = declaredGeometry;
+              await api("declare_mesh_geometry_v1_projects__project_id__mesh_sources_geometry_put", {
+                path: { project_id: project.id },
+                body: { source_id: source.id, geometry: values },
+              });
+              void queryClient.invalidateQueries({ queryKey: ["mesh-sources", project.id] });
+            }
+          : undefined,
+      fingerprint: [project.id, submission],
+      submit: (idempotencyKey) => {
+        const bodyObj: Record<string, unknown> = {
+          operation: submission.operation,
+          inputs: submission.inputs,
+          recipe: submission.recipe,
+          ...(submission.until ? { until: submission.until } : {}),
+        };
+        return apiJson<EngineRun>(
+          "start_engine_run_v1_projects__project_id__engine_runs_post",
+          { path: { project_id: project.id }, headers: { "Idempotency-Key": idempotencyKey } },
+          JSON.stringify(bodyObj),
+        );
+      },
+      onSuccess: (run) => {
         setActiveRunId(run.run_id);
         void recentRuns.refetch();
-        window.scrollTo({ top: 0, behavior: "smooth" });
-      }
-    } catch (reason) {
-      if (alive.current) setError(reason);
-    } finally {
-      submitLock.current = false;
-      if (alive.current) setStarting(false);
-    }
+      },
+    });
   };
 
   const register = async () => {
@@ -446,10 +417,6 @@ export function MeshExtractorScreen() {
   const wHidden = wFiltered.slice(wVisibleLimit);
   const hiddenSelectedCount = wHidden.filter((value) => !omittedW.has(value)).length;
   const nextWBatch = Math.min(W_PAGE_SIZE, wHidden.length);
-  const cudssOk = Boolean(capabilities.data?.engine?.cudss_authorized);
-  const surfCudaOk = Boolean(
-    capabilities.data?.engine?.surface_cuda_authorized && capabilities.data?.engine?.surface_cuda_probe_matches,
-  );
 
   return (
     <div className="space-y-6">
@@ -593,26 +560,17 @@ export function MeshExtractorScreen() {
 
           <Panel title="Optional CT volume">
             <div className="space-y-3">
-              <Field
+              <OptionalCtVolumeField
                 label="CT volume"
                 hint="Optional: attach a registered CT asset to render TIFXYZ texture layers or run multi-level sheets."
-              >
-                <Select
-                  aria-label="CT volume"
-                  value={ctRevisionId}
-                  onChange={(event) => setCtRevisionId(event.target.value)}
-                >
-                  <option value="">None (mesh / UV only)</option>
-                  {ctAssets.map((r) => (
-                    <option key={r.id} value={r.latest_revision_id!}>
-                      {r.name} · v{r.latest_revision_no}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              {resources.error ? (
-                <ErrorNotice error={resources.error} onRetry={() => void resources.refetch()} />
-              ) : null}
+                ariaLabel="CT volume"
+                emptyOptionLabel="None (mesh / UV only)"
+                value={ctRevisionId}
+                onChange={setCtRevisionId}
+                assets={ctAssets}
+                error={resources.error}
+                onRetry={() => void resources.refetch()}
+              />
             </div>
           </Panel>
 
@@ -893,36 +851,14 @@ export function MeshExtractorScreen() {
                 </p>
               ) : null}
               {chain || sheetLock || source?.kind === "zarr" ? (
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <Field label="Flattening algorithm">
-                    <Select
-                      aria-label="Flattening algorithm"
-                      value={sheetLock || source?.kind === "zarr" ? "fibre-slim" : flattening}
-                      onChange={(e) => setFlattening(e.target.value as NativeFlatteningMode)}
-                    >
-                      {sheetLock || source?.kind === "zarr" ? (
-                        <option value="fibre-slim">C++ Fibre-aligned SLIM (extract-sheet)</option>
-                      ) : (
-                        <>
-                          <option value="slim">C++ CPU SLIM</option>
-                          <option value="lscm">C++ LSCM</option>
-                          <option value="fibre-slim">C++ Fibre-aligned SLIM</option>
-                          <option value="cuda-slim" disabled={!cudssOk && !surfCudaOk}>
-                            C++ CUDA SLIM (FP64){!cudssOk && !surfCudaOk ? " (unauthorized)" : ""}
-                          </option>
-                        </>
-                      )}
-                    </Select>
-                  </Field>
-                  <Field label="Pixel pitch (µm)">
-                    <Input
-                      aria-label="Pixel pitch"
-                      value={pitchUm}
-                      onChange={(e) => setPitchUm(e.target.value)}
-                      placeholder="19.2"
-                    />
-                  </Field>
-                </div>
+                <FlatteningControls
+                  flattening={flattening}
+                  onFlatteningChange={setFlattening}
+                  pitchUm={pitchUm}
+                  onPitchUmChange={setPitchUm}
+                  cudaAllowed={cudssOk || surfCudaOk}
+                  lockedFibreSlim={sheetLock || source?.kind === "zarr"}
+                />
               ) : null}
             </div>
           </Panel>

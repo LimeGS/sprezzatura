@@ -205,6 +205,7 @@ struct Plan {
     bool use_prob_peaks=false;
     ProbPeaksOptions prob_peaks_options{};
     Path source,validity,normal,phase,winding_embedding,winding_feather,fibre_pairs_path;
+    std::unique_ptr<ArrayReader> source_reader,validity_reader,normal_reader,phase_reader;
     Recipe fibre_settings;
     std::map<Path,std::string> terms;
     Object solve;
@@ -333,12 +334,17 @@ struct Plan {
               (!j.has("threshold") || j.has("ct")),"select one preparation route");
         if (j.has("ct")) {
             source=input(j,"ct");
+            source_reader=std::make_unique<ArrayReader>(source);
             cut=j.has("threshold") ? j.at("threshold").number() : otsu();
         } else if (j.has("presence")) {
             const auto& p=j.at("presence");
             keys(p,{"probability","validity"});
             source=input(p,"probability");
-            if (p.has("validity")) validity=input(p,"validity");
+            source_reader=std::make_unique<ArrayReader>(source);
+            if (p.has("validity")) {
+                validity=input(p,"validity");
+                validity_reader=std::make_unique<ArrayReader>(validity);
+            }
             presence=true;
             cut=std::nextafter(0.5,0.);
         } else if (j.has("winding_manifest")) {
@@ -368,6 +374,9 @@ struct Plan {
             source=input(w,"probability");
             normal=input(w,"normal",true,true);
             phase=input(w,"phase");
+            source_reader=std::make_unique<ArrayReader>(source);
+            normal_reader=std::make_unique<ArrayReader>(normal);
+            phase_reader=std::make_unique<ArrayReader>(phase);
             if (w.has("embedding")) {
                 winding_embedding=input(w,"embedding",false);
                 const auto dims=array_shape(winding_embedding);
@@ -571,7 +580,8 @@ struct Plan {
         }
         std::vector<double> data;
         std::string dtype;
-        ArrayReader reader(source);
+        std::unique_ptr<ArrayReader> fallback_reader;
+        const ArrayReader& reader = source_reader ? *source_reader : *(fallback_reader = std::make_unique<ArrayReader>(source));
         for (auto z:starts[0]) for (auto y:starts[1]) for (auto x:starts[2]) {
             auto a=reader.crop({z,y,x},{z+width[0],y+width[1],x+width[2]});
             data.insert(data.end(),a.data.begin(),a.data.end());
@@ -592,16 +602,17 @@ struct Plan {
             std::iota(all.begin(),all.end(),0);
             return blend(tiles,signs,all,box,confidence_weights);
         }
-        const auto values=load_crop(source,box.lo,box.hi);
+        const auto values=source_reader ? source_reader->crop(box.lo,box.hi) : load_crop(source,box.lo,box.hi);
         if (!sign) {
-            const auto mask=validity.empty()?Array{}:load_crop(validity,box.lo,box.hi);
+            const auto mask=validity.empty()?Array{}:(validity_reader ? validity_reader->crop(box.lo,box.hi) : load_crop(validity,box.lo,box.hi));
             return prep::material(values,mask,box.local,box.extent,geo,cut,presence);
         }
         arrays::Dims lo(box.lo.begin(),box.lo.end()),hi(box.hi.begin(),box.hi.end());
         lo.push_back(0);
         hi.push_back(3);
-        return prep::winding_core(values,load_crop(normal,lo,hi),load_crop(phase,box.lo,box.hi),
-                                  box.local,box.extent,geo);
+        const auto norm=normal_reader ? normal_reader->crop(lo,hi) : load_crop(normal,lo,hi);
+        const auto ph=phase_reader ? phase_reader->crop(box.lo,box.hi) : load_crop(phase,box.lo,box.hi);
+        return prep::winding_core(values,norm,ph,box.local,box.extent,geo);
     }
 
     void confirm() const {

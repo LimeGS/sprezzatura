@@ -9,22 +9,20 @@ verification.
 from __future__ import annotations
 
 import hashlib
-import json
 import mimetypes
 import os
-import stat
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
 
-import numpy as np
 from fastapi.responses import FileResponse
+from studio_contracts import files as _contract_files
+from studio_contracts.files import MAX_METADATA_READ, FileSafetyError
 
 from .errors import ApiError
 
 MAX_WALK_FILES = 200_000
-MAX_METADATA_READ = 8 << 20
 
 
 class ProductResponse(FileResponse):
@@ -48,33 +46,17 @@ class ProductResponse(FileResponse):
 
 
 def _reject_parts(relative: str) -> None:
-    if "\x00" in relative:
-        raise ApiError(422, "UNSAFE_PATH", "NUL byte in path")
-    path = Path(relative)
-    if path.is_absolute() or any(part == ".." for part in path.parts):
-        raise ApiError(422, "UNSAFE_PATH", "path traversal is not allowed", field_path="path")
+    try:
+        _contract_files._reject_parts(relative)
+    except FileSafetyError as err:
+        raise ApiError(err.status, err.code, err.message, field_path=err.field_path) from err
 
 
 def secure_join(root: Path, relative: str, *, must_exist: bool = False) -> Path:
-    _reject_parts(relative)
-    root = root.expanduser().resolve()
-    candidate = (root / relative).resolve()
-    if candidate != root and not candidate.is_relative_to(root):
-        raise ApiError(422, "UNSAFE_PATH", "path escapes the managed root", field_path="path")
-    current = root
-    for part in Path(relative).parts:
-        current = current / part
-        try:
-            info = current.lstat()
-        except FileNotFoundError:
-            if must_exist:
-                raise ApiError(404, "NOT_FOUND", f"missing path: {relative}")
-            break
-        if stat.S_ISLNK(info.st_mode):
-            raise ApiError(422, "SYMLINK_REJECTED", "symlinks are not allowed in managed paths", field_path="path")
-    if must_exist and not candidate.exists():
-        raise ApiError(404, "NOT_FOUND", f"missing path: {relative}")
-    return candidate
+    try:
+        return _contract_files.secure_join(root, relative, must_exist=must_exist)
+    except FileSafetyError as err:
+        raise ApiError(err.status, err.code, err.message, field_path=err.field_path) from err
 
 
 def secure_import_path(roots: Iterable[Path], requested: str, *, must_exist: bool = True) -> tuple[Path, Path]:
@@ -134,17 +116,10 @@ def zarr_metadata(root: Path) -> dict | None:
 
 
 def npy_header(path: Path) -> dict:
-    with path.open("rb") as stream:
-        version = np.lib.format.read_magic(stream)
-        if version == (1, 0):
-            shape, fortran, dtype = np.lib.format.read_array_header_1_0(stream)
-        elif version == (2, 0):
-            shape, fortran, dtype = np.lib.format.read_array_header_2_0(stream)
-        else:
-            raise ApiError(422, "UNSUPPORTED_NPY", f"unsupported NPY version {version}")
-    if dtype.hasobject:
-        raise ApiError(422, "PICKLE_REJECTED", "object arrays are not accepted")
-    return {"kind": "npy", "shape": list(shape), "dtype": dtype.str, "fortran": fortran}
+    try:
+        return _contract_files.npy_header(path)
+    except FileSafetyError as err:
+        raise ApiError(err.status, err.code, err.message, field_path=err.field_path) from err
 
 
 def npz_manifest(path: Path) -> dict:
@@ -190,13 +165,10 @@ def sqlite_manifest(path: Path) -> dict:
 
 
 def json_receipt(path: Path, limit: int = MAX_METADATA_READ) -> dict:
-    if path.stat().st_size > limit:
-        raise ApiError(413, "RECEIPT_TOO_LARGE", "JSON receipt exceeds the read budget")
     try:
-        payload = json.loads(path.read_bytes())
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise ApiError(422, "INVALID_JSON", f"invalid JSON: {error}") from error
-    return {"kind": "json", "payload": payload, "raw": payload}
+        return _contract_files.json_receipt(path, limit=limit)
+    except FileSafetyError as err:
+        raise ApiError(err.status, err.code, err.message, field_path=err.field_path) from err
 
 
 def image_metadata(path: Path) -> dict:

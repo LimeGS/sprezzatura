@@ -2243,7 +2243,9 @@ struct ZarrCache::Impl {
             }
         } pin_guard(io_mu, active_pins, all_keys);
         ensure_crop(lo, hi, true);
-        return reader ? reader->crop(lo, hi) : load_crop(local_root, lo, hi);
+        if (reader) return reader->crop(lo, hi);
+        if (byte_reader) return byte_reader->crop(lo, hi);
+        return load_crop(local_root, lo, hi);
     }
 
     void wait_prefetch() {

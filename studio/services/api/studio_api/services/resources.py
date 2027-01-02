@@ -14,6 +14,7 @@ import os
 import shutil
 import stat
 import tempfile
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -54,6 +55,8 @@ from .paths import managed_data_root, upload_root
 
 HASH_FULL_LIMIT = 512 << 20
 MAX_BUNDLE_MEMBERS = 10_000
+TERMINAL_IMPORT_STATES = frozenset({"COMPLETED", "FAILED"})
+_UNSET = object()
 
 
 def _utcnow() -> datetime:
@@ -397,18 +400,23 @@ def _tree_files(root: Path, *, max_bytes: int):
             yield path, relative, size
 
 
-def _tree_digest(root: Path, *, max_bytes: int) -> tuple[str, int, list[dict]]:
+def _tree_digest(root: Path, *, max_bytes: int) -> tuple[str, int]:
     from .job_progress import begin, report
 
     begin("Hashing source tree", unit="files")
+    hasher = hashlib.sha256()
     total = 0
-    entries: list[dict] = []
+    count = 0
     for path, relative, size in _tree_files(root, max_bytes=max_bytes):
         sha, _ = payload_sha(path, limit=max_bytes - total)
-        entries.append({"path": relative, "sha256": sha, "bytes": size})
+        hasher.update(relative.encode())
+        hasher.update(b"\0")
+        hasher.update(sha.encode())
+        hasher.update(b"\n")
         total += size
-        report(len(entries), verified_bytes=total)
-    return tree_identity(entries), total, entries
+        count += 1
+        report(count, verified_bytes=total)
+    return hasher.hexdigest(), total
 
 
 def tree_identity(entries: list[dict]) -> str:
@@ -466,7 +474,7 @@ def _estimate_import_bytes(source: Path, dest_root: Path, *, max_bytes: int) -> 
     return reserved
 
 
-def _copy_file_safe(source: Path, target: Path, *, max_bytes: int, on_progress=None) -> tuple[str, int, list[dict]]:
+def _copy_file_safe(source: Path, target: Path, *, max_bytes: int, on_progress=None) -> tuple[str, int]:
     from .job_progress import begin, report
 
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -495,12 +503,12 @@ def _copy_file_safe(source: Path, target: Path, *, max_bytes: int, on_progress=N
         sha, _ = payload_sha(staged, limit=max_bytes)
         os.replace(staged, target)
         _sync_managed_parents(target)
-        return sha, copied, [{"path": target.name, "sha256": sha, "bytes": copied}]
+        return sha, copied
     finally:
         staged.unlink(missing_ok=True)
 
 
-def _copy_tree_safe(source: Path, target: Path, *, max_bytes: int, on_progress=None) -> tuple[str, int, list[dict]]:
+def _copy_tree_safe(source: Path, target: Path, *, max_bytes: int, on_progress=None) -> tuple[str, int]:
     from .job_progress import begin, report
 
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -533,11 +541,11 @@ def _copy_tree_safe(source: Path, target: Path, *, max_bytes: int, on_progress=N
                         if on_progress is not None:
                             on_progress()
                 shutil.copystat(path, destination, follow_symlinks=False)
-        sha, copied, entries = _tree_digest(staged, max_bytes=max_bytes)
+        sha, copied = _tree_digest(staged, max_bytes=max_bytes)
         if copied != total:
             raise ApiError(409, "COPY_CHANGED", "source tree changed during copy")
         os.replace(staged, target)
-        return sha, copied, entries
+        return sha, copied
     finally:
         if staged.exists():
             shutil.rmtree(staged, ignore_errors=True)
@@ -611,7 +619,7 @@ def _registered_dependencies(
         if requested in records:
             continue
         if path.is_dir():
-            sha, size, _ = _tree_digest(path, max_bytes=config.max_import_bytes - total)
+            sha, size = _tree_digest(path, max_bytes=config.max_import_bytes - total)
         elif path.is_file():
             sha, size = payload_sha(path, limit=config.max_import_bytes - total)
         elif path.exists():
@@ -679,38 +687,23 @@ def _process_managed_copy_import(
         directory.mkdir()
         session.info["managed_import"] = directory
         base = directory / "r1"
-        member_entries: list[dict] = []
-        quarantined = False
         if source.is_file():
             target = base / (upload_name or source.name)
-            sha, size, member_entries = _copy_file_safe(
-                source, target, max_bytes=config.max_import_bytes, on_progress=refresh
-            )
+            sha, size = _copy_file_safe(source, target, max_bytes=config.max_import_bytes, on_progress=refresh)
             scope = "FULL_FILE_SHA256"
             if mode == "upload" and (size != expected_upload_bytes or sha != expected_upload_sha):
                 raise ApiError(422, "UPLOAD_HASH_MISMATCH", "completed upload changed before import")
         else:
             target = base
-            sha, size, member_entries = _copy_tree_safe(
-                source, target, max_bytes=config.max_import_bytes, on_progress=refresh
-            )
+            sha, size = _copy_tree_safe(source, target, max_bytes=config.max_import_bytes, on_progress=refresh)
             scope = "FULL_TREE_SHA256"
         location_path = str(target.resolve())
-        if resource_kind == "bundle_manifest":
-            ok, results = _verify_bundle_manifest(
-                target if target.is_file() else target / source.name,
-                inspection.get("payload") or {},
-                max_bytes=config.max_import_bytes,
-            )
-            inspection["bundle_verification"] = {"ok": ok, "members": results}
-            quarantined = not ok
-
-        if resource_kind in {"unknown"}:
-            status = "UNSUPPORTED"
-        elif quarantined:
-            status = "QUARANTINED"
-        else:
-            status = "AVAILABLE"
+        status = _verify_and_classify_import(
+            resource_kind,
+            target if target.is_file() else target / source.name,
+            inspection,
+            max_bytes=config.max_import_bytes,
+        )
 
         # Phase 3: Finalize metadata and release staging reservation under short lock.
         lock_storage_admission(session)
@@ -729,7 +722,7 @@ def _process_managed_copy_import(
             current_upload = session.get(UploadSession, upload_id)
             if current_upload is not None:
                 current_upload.state = "CONSUMED"
-        revision = _record_revision(
+        finalize_import_revision(
             session,
             resource,
             job,
@@ -740,9 +733,8 @@ def _process_managed_copy_import(
             scheme="managed",
             is_managed=True,
             verification_scope=scope,
-            members=member_entries,
+            correlation_id=correlation_id,
         )
-        _finish(session, job, resource, revision, correlation_id)
         release_storage_reservation(session, reservation_id)
         session.commit()
         return resource
@@ -819,29 +811,12 @@ def _process_import_job(session: Session, job: ImportJob, config: Settings, *, c
 
             base = managed_data_root(resource.project_id) / resource.id / "r1"
             _path, inspection = materialize_stream(session, resource.project_id, job.request, base)
-            resource.kind = "receipt"
-            resource.status = "AVAILABLE"
-            sha, size, members = _tree_digest(base, max_bytes=MAX_METADATA_READ * 4)
-            revision = _record_revision(
-                session,
-                resource,
-                job,
-                sha=sha,
-                size=size,
-                inspection=inspection,
-                location_path=str(base),
-                scheme="managed",
-                is_managed=True,
-                verification_scope="FULL_TREE_SHA256",
-                members=members,
-            )
-            _finish(session, job, resource, revision, correlation_id)
-            return resource
+            return _finalize_managed_receipt(session, resource, job, base, inspection, correlation_id=correlation_id)
         if mode == "remote":
             resource.status = "REMOTE_UNVERIFIED"
             resource.kind = (job.request or {}).get("kind_hint") or "remote_reference"
             inspection = {"kind": "remote", "url": job.source_path}
-            revision = _record_revision(
+            finalize_import_revision(
                 session,
                 resource,
                 job,
@@ -852,9 +827,8 @@ def _process_import_job(session: Session, job: ImportJob, config: Settings, *, c
                 scheme="remote",
                 is_managed=False,
                 verification_scope="REMOTE_UNVERIFIED",
-                members=[],
+                correlation_id=correlation_id,
             )
-            _finish(session, job, resource, revision, correlation_id)
             return resource
 
         assert source is not None
@@ -872,24 +846,7 @@ def _process_import_job(session: Session, job: ImportJob, config: Settings, *, c
 
             base = managed_data_root(resource.project_id) / resource.id / "r1"
             inspection = materialize_local_binding(session, job.project_id, job.request, source, base, config)
-            resource.kind = "receipt"
-            resource.status = "AVAILABLE"
-            sha, size, members = _tree_digest(base, max_bytes=MAX_METADATA_READ * 4)
-            revision = _record_revision(
-                session,
-                resource,
-                job,
-                sha=sha,
-                size=size,
-                inspection=inspection,
-                location_path=str(base),
-                scheme="managed",
-                is_managed=True,
-                verification_scope="FULL_TREE_SHA256",
-                members=members,
-            )
-            _finish(session, job, resource, revision, correlation_id)
-            return resource
+            return _finalize_managed_receipt(session, resource, job, base, inspection, correlation_id=correlation_id)
         inspection["registered_dependencies"] = _registered_dependencies(
             source, inspection, config, effective_import_roots(session, job.project_id, config)
         )
@@ -897,40 +854,26 @@ def _process_import_job(session: Session, job: ImportJob, config: Settings, *, c
         if inspection.get("kind") == "run_bundle":
             job.state = "VALIDATING"
 
-        member_entries: list[dict] = []
-        quarantined = False
         resolved = source.resolve()
         if resolved.is_file():
             sha, size = payload_sha(resolved, limit=config.max_import_bytes)
             scope = "FULL_FILE_SHA256"
         else:
-            sha, size, member_entries = _tree_digest(resolved, max_bytes=config.max_import_bytes)
+            sha, size = _tree_digest(resolved, max_bytes=config.max_import_bytes)
             scope = "FULL_TREE_SHA256"
         location_path = str(resolved)
         is_managed = False
         scheme = "local"
-        if resource.kind == "bundle_manifest":
-            ok, results = _verify_bundle_manifest(
-                resolved, inspection.get("payload") or {}, max_bytes=config.max_import_bytes
-            )
-            inspection["bundle_verification"] = {"ok": ok, "members": results}
-            quarantined = not ok
-        if resolved.is_dir() and (resolved / "RUN.json").is_file():
-            hashed = {entry["path"]: entry["sha256"] for entry in member_entries}
-            if "RUN.json" not in hashed:
-                sha_file = file_sha256(resolved / "RUN.json")
-                member_entries.append(
-                    {"path": "RUN.json", "sha256": sha_file, "bytes": (resolved / "RUN.json").stat().st_size}
-                )
+        status = _verify_and_classify_import(
+            resource.kind,
+            resolved,
+            inspection,
+            max_bytes=config.max_import_bytes,
+        )
 
-        if resource.kind in {"unknown"}:
-            resource.status = "UNSUPPORTED"
-        elif quarantined:
-            resource.status = "QUARANTINED"
-        else:
-            resource.status = "AVAILABLE"
+        resource.status = status
 
-        revision = _record_revision(
+        finalize_import_revision(
             session,
             resource,
             job,
@@ -941,9 +884,8 @@ def _process_import_job(session: Session, job: ImportJob, config: Settings, *, c
             scheme=scheme,
             is_managed=is_managed,
             verification_scope=scope,
-            members=member_entries,
+            correlation_id=correlation_id,
         )
-        _finish(session, job, resource, revision, correlation_id)
         return resource
     except BaseException as error:
         job.state = "FAILED"
@@ -965,7 +907,6 @@ def _record_revision(
     scheme: str,
     is_managed: bool,
     verification_scope: str,
-    members: list[dict],
 ) -> ResourceRevision:
     if job.source_kind == "register":
         from .runs import lock_storage_admission
@@ -1014,8 +955,6 @@ def _record_revision(
         )
     )
 
-    _ = members
-
     derived = (job.request or {}).get("derived_from_revision_id")
     if derived:
         session.add(
@@ -1029,9 +968,84 @@ def _record_revision(
     return revision
 
 
-def _finish(
-    session: Session, job: ImportJob, resource: Resource, revision: ResourceRevision, correlation_id: str
-) -> None:
+def _verify_and_classify_import(
+    resource_kind: str,
+    manifest_path: Path,
+    inspection: dict,
+    *,
+    max_bytes: int,
+) -> str:
+    quarantined = False
+    if resource_kind == "bundle_manifest":
+        ok, results = _verify_bundle_manifest(
+            manifest_path,
+            inspection.get("payload") or {},
+            max_bytes=max_bytes,
+        )
+        inspection["bundle_verification"] = {"ok": ok, "members": results}
+        quarantined = not ok
+
+    if resource_kind in {"unknown"}:
+        return "UNSUPPORTED"
+    if quarantined:
+        return "QUARANTINED"
+    return "AVAILABLE"
+
+
+def _finalize_managed_receipt(
+    session: Session,
+    resource: Resource,
+    job: ImportJob,
+    base: Path,
+    inspection: dict,
+    *,
+    correlation_id: str,
+) -> Resource:
+    resource.kind = "receipt"
+    resource.status = "AVAILABLE"
+    sha, size = _tree_digest(base, max_bytes=MAX_METADATA_READ * 4)
+    finalize_import_revision(
+        session,
+        resource,
+        job,
+        sha=sha,
+        size=size,
+        inspection=inspection,
+        location_path=str(base),
+        scheme="managed",
+        is_managed=True,
+        verification_scope="FULL_TREE_SHA256",
+        correlation_id=correlation_id,
+    )
+    return resource
+
+
+def finalize_import_revision(
+    session: Session,
+    resource: Resource,
+    job: ImportJob,
+    *,
+    sha: str,
+    size: int,
+    inspection: dict,
+    location_path: str,
+    scheme: str,
+    is_managed: bool,
+    verification_scope: str,
+    correlation_id: str,
+) -> ResourceRevision:
+    revision = _record_revision(
+        session,
+        resource,
+        job,
+        sha=sha,
+        size=size,
+        inspection=inspection,
+        location_path=location_path,
+        scheme=scheme,
+        is_managed=is_managed,
+        verification_scope=verification_scope,
+    )
     job.resource_id = resource.id
     job.state = "COMPLETED"
     job.error = None
@@ -1046,6 +1060,7 @@ def _finish(
         detail={"kind": resource.kind, "status": resource.status, "revision": revision.id},
         correlation_id=correlation_id,
     )
+    return revision
 
 
 # ---------------------------------------------------------------- views
@@ -1072,7 +1087,13 @@ def component_kind(kind: str, inspection: dict) -> str:
 
 
 def resource_source(
-    session: Session, resource: Resource, revision: ResourceRevision | None, *, include_paths: bool, locations=None
+    session: Session,
+    resource: Resource,
+    revision: ResourceRevision | None,
+    *,
+    include_paths: bool,
+    locations=None,
+    lasagna_source_path: str | None | object = _UNSET,
 ) -> dict:
     if revision is None:
         return {"kind": "unknown", "uri": None}
@@ -1117,16 +1138,19 @@ def resource_source(
         location = next(iter(remote or local), None)
         uri = location.path if location else None
         if inspection.get("local_lasagna_binding"):
-            job = session.scalar(
-                select(ImportJob)
-                .where(
-                    ImportJob.resource_id == resource.id,
-                    ImportJob.source_kind == "register",
-                    ImportJob.state == "COMPLETED",
+            if lasagna_source_path is _UNSET:
+                job = session.scalar(
+                    select(ImportJob)
+                    .where(
+                        ImportJob.resource_id == resource.id,
+                        ImportJob.source_kind == "register",
+                        ImportJob.state == "COMPLETED",
+                    )
+                    .order_by(ImportJob.created_at.desc())
                 )
-                .order_by(ImportJob.created_at.desc())
-            )
-            uri = job.source_path if job else uri
+                uri = job.source_path if job else uri
+            elif lasagna_source_path is not None:
+                uri = lasagna_source_path
     if uri and kind in {"remote", "mixed"}:
         uri = _sanitize_remote_url(uri)
     return {"kind": kind, "uri": uri}
@@ -1146,12 +1170,13 @@ def _sanitize_remote_url(uri: str | None) -> str | None:
         return None
 
 
-def resource_page(session: Session, rows, *, include_paths: bool):
+def resource_page(session: Session, rows: Sequence[Resource], *, include_paths: bool) -> list[dict]:
     if not rows:
         return []
+    resource_ids = list(dict.fromkeys(row.id for row in rows))
     latest = (
         select(ResourceRevision.resource_id, func.max(ResourceRevision.revision_no).label("number"))
-        .where(ResourceRevision.resource_id.in_([row.id for row in rows]))
+        .where(ResourceRevision.resource_id.in_(resource_ids))
         .group_by(ResourceRevision.resource_id)
         .subquery()
     )
@@ -1166,10 +1191,32 @@ def resource_page(session: Session, rows, *, include_paths: bool):
         )
     }
     locations = {item.id: [] for item in revisions.values()}
-    for location in session.scalars(
-        select(ResourceLocation).where(ResourceLocation.revision_id.in_(list(locations))).order_by(ResourceLocation.id)
-    ):
-        locations[location.revision_id].append(location)
+    if locations:
+        for location in session.scalars(
+            select(ResourceLocation)
+            .where(ResourceLocation.revision_id.in_(list(locations)))
+            .order_by(ResourceLocation.id)
+        ):
+            locations[location.revision_id].append(location)
+    lasagna_source_paths: dict[str, str] = {}
+    if include_paths:
+        lasagna_resource_ids = [
+            resource_id
+            for resource_id, rev in revisions.items()
+            if ((rev.scientific_meta or {}).get("inspection") or {}).get("local_lasagna_binding")
+        ]
+        if lasagna_resource_ids:
+            for resource_id, source_path in session.execute(
+                select(ImportJob.resource_id, ImportJob.source_path)
+                .where(
+                    ImportJob.resource_id.in_(lasagna_resource_ids),
+                    ImportJob.source_kind == "register",
+                    ImportJob.state == "COMPLETED",
+                )
+                .order_by(ImportJob.resource_id, ImportJob.created_at.desc(), ImportJob.id.desc())
+            ):
+                if resource_id not in lasagna_source_paths:
+                    lasagna_source_paths[resource_id] = source_path
     return [
         _resource_dict(
             session,
@@ -1177,6 +1224,7 @@ def resource_page(session: Session, rows, *, include_paths: bool):
             revisions.get(row.id),
             include_paths,
             locations[revisions[row.id].id] if row.id in revisions else [],
+            lasagna_source_path=lasagna_source_paths.get(row.id),
         )
         for row in rows
     ]
@@ -1191,7 +1239,7 @@ def resource_dict(session: Session, resource: Resource, *, include_paths: bool =
     return _resource_dict(session, resource, latest, include_paths)
 
 
-def _resource_dict(session, resource, latest, include_paths, locations=None):
+def _resource_dict(session, resource, latest, include_paths, locations=None, *, lasagna_source_path=_UNSET):
     return {
         "id": resource.id,
         "project_id": resource.project_id,
@@ -1208,7 +1256,14 @@ def _resource_dict(session, resource, latest, include_paths, locations=None):
         "latest_revision_id": latest.id if latest else None,
         "latest_revision_no": latest.revision_no if latest else None,
         "verification_scope": (latest.scientific_meta or {}).get("verification_scope") if latest else None,
-        "source": resource_source(session, resource, latest, include_paths=include_paths, locations=locations),
+        "source": resource_source(
+            session,
+            resource,
+            latest,
+            include_paths=include_paths,
+            locations=locations,
+            lasagna_source_path=lasagna_source_path,
+        ),
     }
 
 
@@ -1278,10 +1333,13 @@ def revision_dict(session: Session, revision: ResourceRevision) -> dict:
     }
 
 
-def import_job_dict(session: Session, job: ImportJob, *, include_paths: bool = False) -> dict:
-    from .job_progress import read_progress
-
-    resource = session.get(Resource, job.resource_id) if job.resource_id else None
+def _import_job_dict(
+    job: ImportJob,
+    *,
+    resource_payload: dict | None,
+    progress: dict | None,
+    include_paths: bool,
+) -> dict:
     request = job.request or {}
     raw_url = request.get("source_url")
     if raw_url:
@@ -1300,13 +1358,50 @@ def import_job_dict(session: Session, job: ImportJob, *, include_paths: bool = F
         "source": source,
         "resource_id": job.resource_id,
         "producer_run_id": request.get("producer_run_id"),
-        "progress": read_progress(job.project_id, "imports", job.id),
-        "resource": resource_dict(session, resource, include_paths=include_paths) if resource else None,
+        "progress": progress,
+        "resource": resource_payload,
         "error": job.error,
         "created_by": job.created_by,
         "created_at": job.created_at.isoformat(),
         "updated_at": job.updated_at.isoformat(),
     }
+
+
+def import_job_page(session: Session, jobs: Sequence[ImportJob], *, include_paths: bool = False) -> list[dict]:
+    if not jobs:
+        return []
+    from .job_progress import read_progress
+
+    resource_ids = list(dict.fromkeys(job.resource_id for job in jobs if job.resource_id))
+    serialized_resources: dict[str, dict] = {}
+    if resource_ids:
+        resources = list(session.scalars(select(Resource).where(Resource.id.in_(resource_ids))))
+        serialized_resources = {
+            item["id"]: item for item in resource_page(session, resources, include_paths=include_paths)
+        }
+    return [
+        _import_job_dict(
+            job,
+            resource_payload=serialized_resources.get(job.resource_id) if job.resource_id else None,
+            progress=(
+                None if job.state in TERMINAL_IMPORT_STATES else read_progress(job.project_id, "imports", job.id)
+            ),
+            include_paths=include_paths,
+        )
+        for job in jobs
+    ]
+
+
+def import_job_dict(session: Session, job: ImportJob, *, include_paths: bool = False) -> dict:
+    from .job_progress import read_progress
+
+    resource = session.get(Resource, job.resource_id) if job.resource_id else None
+    return _import_job_dict(
+        job,
+        resource_payload=resource_dict(session, resource, include_paths=include_paths) if resource else None,
+        progress=read_progress(job.project_id, "imports", job.id),
+        include_paths=include_paths,
+    )
 
 
 # ---------------------------------------------------------------- resolution
@@ -1378,7 +1473,7 @@ def _check_registered_payload(
                     size = path.stat().st_size
             elif path.is_dir():
                 if rehash:
-                    actual, size, _ = _tree_digest(path, max_bytes=remaining)
+                    actual, size = _tree_digest(path, max_bytes=remaining)
                 else:
                     size = sum(size for _, _, size in _tree_files(path, max_bytes=remaining))
             else:
@@ -1500,7 +1595,7 @@ def _verify_revision(session: Session, revision: ResourceRevision, actor: str, c
             status = "VERIFIED" if sha == revision.content_sha256 else "MISMATCH"
             raw.update({"sha256": sha, "bytes": size})
         elif path.is_dir() and scope == "FULL_TREE_SHA256":
-            sha, size, _ = _tree_digest(path, max_bytes=1 << 40)
+            sha, size = _tree_digest(path, max_bytes=1 << 40)
             status = "VERIFIED" if sha == revision.content_sha256 else "MISMATCH"
             raw.update({"sha256": sha, "bytes": size})
         else:
@@ -1533,13 +1628,19 @@ def _verify_revision(session: Session, revision: ResourceRevision, actor: str, c
 def lineage(session: Session, project_id: str, revision_id: str) -> dict:
     parents = list(session.scalars(select(LineageEdge).where(LineageEdge.child_revision_id == revision_id)))
     children = list(session.scalars(select(LineageEdge).where(LineageEdge.parent_revision_id == revision_id)))
+    candidate_ids = {rid for edge in (*parents, *children) for rid in (edge.parent_revision_id, edge.child_revision_id)}
     allowed_project_revision: set[str] = set()
-    for edge in [*parents, *children]:
-        for rid in (edge.parent_revision_id, edge.child_revision_id):
-            revision = session.get(ResourceRevision, rid)
-            resource = session.get(Resource, revision.resource_id) if revision else None
-            if resource is not None and resource.project_id == project_id:
-                allowed_project_revision.add(rid)
+    if candidate_ids:
+        allowed_project_revision = set(
+            session.scalars(
+                select(ResourceRevision.id)
+                .join(Resource, Resource.id == ResourceRevision.resource_id)
+                .where(
+                    ResourceRevision.id.in_(candidate_ids),
+                    Resource.project_id == project_id,
+                )
+            )
+        )
     return {
         "revision_id": revision_id,
         "parents": [

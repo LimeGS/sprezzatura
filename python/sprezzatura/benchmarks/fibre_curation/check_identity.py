@@ -6,16 +6,15 @@ import argparse
 import csv
 from pathlib import Path
 
-import numpy as np
-import tifffile
-
 import audit
 import controls
 import dataset
+import multiscale as ms
+import numpy as np
+import tifffile
+import wsm
 from detector import KEEP
 from identity import RADII, Field, solve
-import multiscale as ms
-import wsm
 
 
 def remeasure(ct: np.ndarray, curves: dict[str, np.ndarray], predict) -> dict:
@@ -88,9 +87,11 @@ def main() -> None:
     if args.originals_only:
         focus = read_cases(
             "controls.csv",
-            lambda r: r["kind"] == "original"
-            and r["ms_keep"] == "1"
-            and int(r["supported"]) >= 2,
+            lambda r: (
+                r["kind"] == "original"
+                and r["ms_keep"] == "1"
+                and int(r["supported"]) >= 2
+            ),
         )
     else:
         focus = prior | changed

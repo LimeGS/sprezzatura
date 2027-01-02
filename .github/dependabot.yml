@@ -27,7 +27,7 @@ updates:
         patterns:
           - "*"
 
-  - package-ecosystem: pip
+  - package-ecosystem: uv
     directory: /studio
     schedule:
       interval: weekly
@@ -45,6 +45,30 @@ updates:
         patterns:
           - "*"
 
+  - package-ecosystem: pip
+    directory: /docs
+    schedule:
+      interval: weekly
+    groups:
+      docs-python:
+        patterns:
+          - "*"
+
+  - package-ecosystem: pip
+    directory: /tools/ci/locks
+    schedule:
+      interval: weekly
+    groups:
+      ci-locks:
+        patterns:
+          - "*"
+    ignore:
+      - dependency-name: uv
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+          - "version-update:semver-patch"
+
   - package-ecosystem: docker
     directory: /apps/native
     schedule:
@@ -54,3 +78,22 @@ updates:
     directory: /studio/deploy
     schedule:
       interval: weekly
+    ignore:
+      - dependency-name: python
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+      - dependency-name: ghcr.io/astral-sh/uv
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+          - "version-update:semver-patch"
+
+  - package-ecosystem: docker-compose
+    directory: /studio
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: postgres
+        update-types:
+          - "version-update:semver-major"

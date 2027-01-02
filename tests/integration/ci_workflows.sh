@@ -38,7 +38,7 @@ RUBY
 }
 
 shopt -s dotglob
-parse_yaml .github/workflows/*.y*ml .github/actions/runner-guard/action.yml .github/actions/ubuntu-deps/action.yml > "$work/workflows"
+parse_yaml .github/workflows/*.y*ml .github/actions/runner-guard/action.yml .github/actions/ubuntu-deps/action.yml .github/dependabot.yml > "$work/workflows"
 printf 'on: push\non: pull_request\n' > "$work/duplicate.yml"
 expect 1 'Duplicate key: on' parse_yaml "$work/duplicate.yml"
 printf 'steps: [\n' > "$work/broken.yml"
@@ -97,6 +97,14 @@ reject '.release.jobs.publish.steps[].run |= if . then sub("--verify-tag"; "") e
 reject '.release.jobs.publish.steps[4] = {"uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "with": {"persist-credentials": "false"}}' 'missing SLSA provenance attestation'
 reject '.release.jobs."package-sdk".permissions = {"contents": "write"}' 'unexpected job permissions'
 reject '.action.runs.steps[0].run += "\nsudo true"' 'privileged command'
+reject '.dependabot.updates |= map(if ."package-ecosystem" == "uv" and .directory == "/studio" then ."package-ecosystem" = "pip" else . end)' 'studio must use uv, not pip'
+reject '.dependabot.updates |= map(if ."package-ecosystem" == "docker" and .directory == "/studio/deploy" then .ignore |= map(if ."dependency-name" == "python" then ."update-types" = ["version-update:semver-major"] else . end) else . end)' 'missing dependabot ignore for python: version-update:semver-minor'
+reject '.dependabot.updates |= map(if ."package-ecosystem" == "docker" and .directory == "/studio/deploy" then .ignore |= map(select(."dependency-name" != "ghcr.io/astral-sh/uv")) else . end)' 'missing dependabot ignore for ghcr.io/astral-sh/uv'
+reject '.dependabot.updates |= map(select((."package-ecosystem" == "docker-compose" and .directory == "/studio") | not))' 'missing dependabot entry: docker-compose /studio'
+reject '.dependabot.updates |= map(if ."package-ecosystem" == "docker-compose" and .directory == "/studio" then del(.ignore) else . end)' 'missing dependabot ignore for postgres: version-update:semver-major'
+reject '.dependabot.updates |= map(select((."package-ecosystem" == "pip" and .directory == "/docs") | not))' 'missing dependabot entry: pip /docs'
+reject '.dependabot.updates |= map(select((."package-ecosystem" == "pip" and .directory == "/tools/ci/locks") | not))' 'missing dependabot entry: pip /tools/ci/locks'
+reject '.dependabot.updates |= map(if ."package-ecosystem" == "pip" and .directory == "/tools/ci/locks" then del(.ignore) else . end)' 'missing dependabot ignore for uv: version-update:semver-major'
 cat "$work/pins" "$work/pins" > "$work/duplicate"
 expect 1 'duplicate pin' "$work/check" "$work/duplicate" "${ci_lock_files[@]}" < "$work/workflows"
 sed 's/--hash=sha256:/--hash=sha256:X/' "$work/pins" > "$work/invalid"

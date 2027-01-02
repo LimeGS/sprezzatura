@@ -127,12 +127,14 @@ systemd-cgls --unit "$slice"
 
 ## Test the setup and enable CI
 
-Leave the repository variable `SPREZZATURA_CI_READY` unset during setup.
-The automatic jobs require the value `true`. A skipped job supplies no evidence.
-The manual preflight can run before you set the variable.
+The repository variable `SPREZZATURA_CI_READY` gates only manual GPU runs in
+[GPU qualification](../../.github/workflows/gpu-qualification.yml).
+Leave `SPREZZATURA_CI_READY` unset during setup.
+A skipped job supplies no evidence.
+The manual `preflight` job in `migration.yml` can run before you set the variable.
 
 1. Check [registered runners](https://github.com/LimeGS/sprezzatura/settings/actions/runners).
-   Confirm the service is idle and the labels match. Remove unexpected registrations.
+   Confirm that the service is idle and that the labels match. Remove unexpected registrations.
 2. On a trusted administrator machine, start the preflight on `main`.
    Alternatively, open [Migration checks](https://github.com/LimeGS/sprezzatura/actions/workflows/migration.yml).
    Select **Run workflow**, **main**, then **preflight**.
@@ -143,9 +145,11 @@ The manual preflight can run before you set the variable.
 
 3. Inspect the **preflight** job. Require a pass for the host checks, Python installation,
    package fingerprint, Compose version and CPU profile report.
-   Review the CPU flags before interpreting a recorded comparison.
-4. Enable automatic jobs in [repository variables](https://github.com/LimeGS/sprezzatura/settings/variables/actions).
-   Start the first Linux suite and proof run. Setting a variable alone does not start them.
+   Review the CPU flags before you interpret a recorded comparison.
+4. Enable manual GPU qualification runs in [repository variables](https://github.com/LimeGS/sprezzatura/settings/variables/actions).
+   Setting `SPREZZATURA_CI_READY` to `true` enables only `gpu-qualification.yml` on `gpu-1`.
+   It does not gate automatic Linux suites in `migration.yml`.
+   Optionally start a manual Linux suite and proof run on `ubuntu-latest`.
 
    ```bash
    gh variable set SPREZZATURA_CI_READY -R LimeGS/sprezzatura --body true
@@ -154,32 +158,38 @@ The manual preflight can run before you set the variable.
    ```
 
 5. Check the [job logs](https://github.com/LimeGS/sprezzatura/actions) for the same commit.
-   Require all seven Linux jobs and **proofs-and-bridges** to pass.
-   The two Python versions count as separate jobs.
+   Require all five Linux jobs (`cpp`, `native-sanitizers`, `pilot`, `studio-web`, `installed-science`)
+   on `ubuntu-latest` with Python 3.12 only, plus `proofs-and-bridges` from `lean-pilot.yml`, to pass.
    Investigate an out-of-memory stop under the configured limit. Keep the acceptance criteria intact.
 
 ## Operation
 
-The [fast checks](../../.github/workflows/ci-fast.yml) run on each pull request and push to `main`.
-They start only for branches of this repository. A pull request from a fork never reaches the runner.
-The persistent runner must never execute untrusted pull request code.
-The fast workflow has one job with a 15-minute timeout. It tests the Release
-solver, CT sampler and CPU inference and reuses the solver for the rational
-oracle. The Linux `installed-science` job runs the full Release suite,
-including the workflow CLI, SDK, extracted packages and parser regressions.
-The Linux suites, including Studio and the instrumented builds,
-start nightly on `main` at 06:00 UTC.
-Lean starts at 06:30 UTC. Both long workflows also accept manual dispatch.
-Keep read access restricted to trusted collaborators. Check repository policy before adding contributors.
+The [fast checks](../../.github/workflows/ci-fast.yml) run on GitHub-hosted `ubuntu-latest` runners
+for every pull request (from repository branches and from forks) and every push to `main`.
+The fast workflow runs seven jobs (`plan`, `docs`, `native`, `python-lint`, `studio-web`, `studio-backend`, `fast`)
+with job timeouts up to 30 minutes.
+A pull request from a fork never reaches the self-hosted `gpu-1` runner.
+The persistent `gpu-1` runner must never execute untrusted pull request code.
+The `native` job tests the Release solver, CT sampler and CPU inference and reuses the solver for the rational oracle.
+The Linux `installed-science` job in `migration.yml` runs the full Release suite on `ubuntu-latest`,
+with the workflow CLI, SDK, extracted packages and parser regressions.
+The five Linux suites in `migration.yml` (Studio, instrumented builds, packaging and installed science)
+start nightly on `main` at 06:00 UTC on `ubuntu-latest` with Python 3.12 only.
+Lean (`proofs-and-bridges` in `lean-pilot.yml`) starts at 06:30 UTC on `ubuntu-latest`.
+Both long workflows also accept manual dispatch.
+Keep write access restricted to trusted maintainers. Check repository policy before you add contributors.
 
-The automatic Linux workflows share one queue. Manual GPU jobs have a separate
-queue. The single service runs one job at a time across both queues.
+Automatic CPU suites (`ci-fast.yml`, the five Linux jobs in `migration.yml`, and `lean-pilot.yml`)
+run on GitHub-hosted `ubuntu-latest` runners.
+The self-hosted `gpu-1` runner executes only manual `preflight` jobs from `migration.yml`
+and manual `hardware` jobs from `gpu-qualification.yml`.
+The single `gpu-1` service runs one job at a time across those manual queues.
 Builds use up to four workers. CPU jobs hide CUDA devices.
 Fast CI sets `SPREZZATURA_PARALLEL_CHECKS=1` to run four groups of independent
 checks after compilation. The pilot records results in plan order through the
 first failure. Local checks run serially by default.
 The [manual GPU procedure](gpu-runner.md) selects idle GPU 0 by default.
-Reserve a maintenance window before requesting both GPUs. The CI checks do not stop RAG.
+Reserve a maintenance window before you request both GPUs. The CI checks do not stop RAG.
 Device visibility controls cooperative software. It does not isolate workloads from a hostile process.
 
 For Apple Silicon, provision a separate private Mac with `self-hosted`, `macOS`,
@@ -187,9 +197,12 @@ For Apple Silicon, provision a separate private Mac with `self-hosted`, `macOS`,
 Set `SPREZZATURA_MACOS_READY` to `true` only for that runner.
 Select **macos** in **Migration checks** on `main`. Linux cannot validate the macOS SDK.
 
-To suspend new full suites, set `SPREZZATURA_CI_READY` to `false`.
-Cancel queued runs separately. Wait for any active job to finish before stopping the service.
-The manual preflight remains available. Stop the service to block all work on the host.
+To suspend manual GPU qualification runs in `gpu-qualification.yml`, set `SPREZZATURA_CI_READY` to `false`.
+Cancel queued runs separately.
+To pause automatic CPU suites on `ubuntu-latest`, cancel runs or disable the workflow in GitHub Actions.
+Wait for any active `gpu-1` job to finish before you stop the service.
+The manual `preflight` job remains available while the service runs.
+Stop the service to block all work on `gpu-1`.
 
 ## Native field replay
 

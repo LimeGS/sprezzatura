@@ -15,15 +15,13 @@ from ..models import Archive, ModelTool, RestoreJob, RuntimeProfile, Worker
 from ..schemas import ArchiveCreate, ModelToolCreate, RestoreCreate, RuntimeProfileCreate
 from ..services import admin as admin_service
 from ..settings import settings
-from .deps import AdminProject, CorrelationId, ViewerProject, include_paths
+from .deps import AdminProject, CorrelationId, StudioAdmin, ViewerProject, include_paths
 
 router = APIRouter(tags=["admin"])
 
 
 @router.get("/admin/runtimes")
-def list_runtimes(session: DbSession, principal: CurrentPrincipal) -> dict:
-    if not principal.is_admin:
-        raise ApiError(403, "FORBIDDEN", "studio admin role required")
+def list_runtimes(session: DbSession, principal: StudioAdmin) -> dict:
     rows = list(session.scalars(select(RuntimeProfile).order_by(RuntimeProfile.name)))
     return {"runtimes": [admin_service.runtime_dict(row) for row in rows]}
 
@@ -32,11 +30,9 @@ def list_runtimes(session: DbSession, principal: CurrentPrincipal) -> dict:
 def create_runtime(
     payload: RuntimeProfileCreate,
     session: DbSession,
-    principal: CurrentPrincipal,
+    principal: StudioAdmin,
     x_correlation_id: CorrelationId = None,
 ) -> dict:
-    if not principal.is_admin:
-        raise ApiError(403, "FORBIDDEN", "studio admin role required")
     profile = admin_service.create_runtime_profile(
         session, actor=principal.subject, payload=payload, correlation_id=x_correlation_id or ""
     )
@@ -59,9 +55,7 @@ def native_worker_status(queue):
 
 
 @router.get("/admin/workers")
-def list_workers(session: DbSession, principal: CurrentPrincipal) -> dict:
-    if not principal.is_admin:
-        raise ApiError(403, "FORBIDDEN", "studio admin role required")
+def list_workers(session: DbSession, principal: StudioAdmin) -> dict:
     rows = list(session.scalars(select(Worker).order_by(Worker.name)))
     workers = [admin_service.worker_dict(row) for row in rows]
     config = settings()
@@ -81,9 +75,7 @@ def list_workers(session: DbSession, principal: CurrentPrincipal) -> dict:
 
 
 @router.get("/admin/model-tools")
-def list_model_tools(session: DbSession, principal: CurrentPrincipal) -> dict:
-    if not principal.is_admin:
-        raise ApiError(403, "FORBIDDEN", "studio admin role required")
+def list_model_tools(session: DbSession, principal: StudioAdmin) -> dict:
     rows = list(session.scalars(select(ModelTool).order_by(ModelTool.name, ModelTool.version)))
     return {"model_tools": [admin_service.model_tool_dict(row) for row in rows]}
 
@@ -92,11 +84,9 @@ def list_model_tools(session: DbSession, principal: CurrentPrincipal) -> dict:
 def create_model_tool(
     payload: ModelToolCreate,
     session: DbSession,
-    principal: CurrentPrincipal,
+    principal: StudioAdmin,
     x_correlation_id: CorrelationId = None,
 ) -> dict:
-    if not principal.is_admin:
-        raise ApiError(403, "FORBIDDEN", "studio admin role required")
     tool = admin_service.create_model_tool(
         session, actor=principal.subject, payload=payload, correlation_id=x_correlation_id or ""
     )
@@ -106,13 +96,11 @@ def create_model_tool(
 @router.get("/admin/audit")
 def audit_events(
     session: DbSession,
-    principal: CurrentPrincipal,
+    principal: StudioAdmin,
     project_id: str | None = None,
     after_id: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=500)] = 200,
 ) -> dict:
-    if not principal.is_admin:
-        raise ApiError(403, "FORBIDDEN", "studio admin role required")
     return {"events": admin_service.audit_events(session, project_id=project_id, after_id=after_id, limit=limit)}
 
 

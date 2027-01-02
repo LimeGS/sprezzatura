@@ -16,6 +16,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import yaml
 from jsonschema import Draft202012Validator
 from sprezzatura.worker import WorkerQueue
 from studio_api.settings import settings
@@ -37,6 +38,8 @@ def pilot_database(monkeypatch, tmp_path):
     socket.mkdir()
     # The private pytest parent restricts access. Keep ownership on the host.
     socket.chmod(0o777)
+    compose = yaml.safe_load((Path(__file__).resolve().parents[2] / "docker-compose.yml").read_text())
+    postgres_image = compose["services"]["db"]["image"]
     container = subprocess.check_output(
         [
             "docker",
@@ -48,7 +51,7 @@ def pilot_database(monkeypatch, tmp_path):
             f"{socket}:/pg",
             "-e",
             "POSTGRES_PASSWORD",
-            "postgres:16-alpine",
+            postgres_image,
             "-c",
             "unix_socket_directories=/var/run/postgresql,/pg",
         ],

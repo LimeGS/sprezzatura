@@ -209,8 +209,10 @@ Run `make docs-examples BUILD=build/cpp` against the Linux workflow build for tu
 
 ## Continuous integration
 
-The [fast checks](.github/workflows/ci-fast.yml), [documentation site](.github/workflows/pages.yml), [Lean proofs](.github/workflows/lean-pilot.yml), and Linux CPU jobs in [migration checks](.github/workflows/migration.yml) run on GitHub-hosted `ubuntu-latest` runners.
+The [fast checks](.github/workflows/ci-fast.yml), [documentation site](.github/workflows/pages.yml), [Lean proofs](.github/workflows/lean-pilot.yml), [release workflow](.github/workflows/release.yml) and Linux CPU jobs in [migration checks](.github/workflows/migration.yml) run on GitHub-hosted `ubuntu-latest` runners.
 Pull requests from forks run `ci-fast` automatically.
+See the [release guide](https://limegs.github.io/sprezzatura/guides/operations/releases/) for dry-run rehearsals, release gates and SLSA provenance verification.
+
 The [GPU qualification workflow](.github/workflows/gpu-qualification.yml) runs on a maintainer-controlled self-hosted Linux runner (`gpu-1`) for reviewed `main` commits.
 Use the [runner guide](https://limegs.github.io/sprezzatura/migration/ci-runner/) to provision that GPU host.
 When no runner is available, run `make check-fast`, `make docs-check` and the native CPU tests locally.

@@ -72,12 +72,28 @@ exposing Studio to remote or multi-user access, configure:
 - **OIDC authentication:** set `STUDIO_ENV=production`, `STUDIO_AUTH_MODE=oidc`,
   `STUDIO_OIDC_ISSUER`, and `STUDIO_OIDC_AUDIENCE` with HTTPS OIDC endpoints
   (and `STUDIO_OIDC_JWKS_URL` / `STUDIO_OIDC_ADMIN_GROUP` as required).
-- **HTTPS reverse proxy:** set `STUDIO_REQUIRE_HTTPS=1` and terminate TLS at a
-  reviewed reverse proxy or gateway that forwards the trusted HTTPS scheme and
-  streams SSE without buffering.
+- **HTTPS reverse proxy and trusted proxy CIDRs:** set `STUDIO_REQUIRE_HTTPS=1`
+  and terminate TLS at a reviewed reverse proxy or gateway that forwards a
+  single `X-Forwarded-Proto: https` header and streams SSE without buffering.
+  Configure `STUDIO_TRUSTED_PROXY_IPS` (default `127.0.0.1,::1`) with the
+  comma-separated IP addresses or CIDRs of proxies allowed to assert
+  `X-Forwarded-Proto: https` (for example, the Docker Compose bridge subnet
+  when routing through the bundled nginx `web` container). Requests that arrive
+  without direct HTTPS or a single `X-Forwarded-Proto: https` header from a
+  trusted proxy receive HTTP `426 HTTPS_REQUIRED`.
+- **Health probe exemptions and security headers:** when `STUDIO_REQUIRE_HTTPS=1`,
+  plain HTTP `/healthz` and `/readyz` probes are exempted only from loopback
+  peers (`127.0.0.1`, `::1`); non-loopback health checks must use HTTPS or pass
+  through a trusted proxy sending `X-Forwarded-Proto: https`. Responses always
+  include `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`,
+  and effective HTTPS responses also include
+  `Strict-Transport-Security: max-age=31536000; includeSubDomains`.
 - **Loopback-only Compose ports:** keep published Compose ports bound to
   `127.0.0.1` (`studio/docker-compose.yml`) and route external traffic only
-  through the reviewed proxy.
+  through the reviewed proxy. `studio/deploy/nginx.conf` preserves an upstream
+  `X-Forwarded-Proto` header (falling back to `$scheme`) only because Compose
+  binds the `web` port to `127.0.0.1`, preventing untrusted clients from
+  spoofing the header directly.
 - **Distinct service tokens:** provision separate `STUDIO_WORKER_TOKEN` and
   `STUDIO_PREVIEW_TOKEN` values of at least 24 characters without a `dev-`
   prefix; `STUDIO_ENV=production` rejects shared or default tokens at startup.
@@ -88,6 +104,12 @@ qualification. Track remaining production release gates in the
 
 ## Troubleshooting
 
+- **`426 HTTPS_REQUIRED` behind a reverse proxy or load balancer:** verify that
+  the peer IP seen by the API (such as the TLS gateway or the Compose `web`
+  container bridge IP) is included in `STUDIO_TRUSTED_PROXY_IPS`, that the
+  proxy sends a single `X-Forwarded-Proto: https` header (multiple or
+  comma-joined values are rejected), and that non-loopback `/healthz` or
+  `/readyz` probes use HTTPS or a trusted proxy.
 - **API healthy, queue unavailable:** examine the worker log and make sure that
   both services see `pending/runtime.json` and the consumer lease. Check
   ownership and filesystem locks. Do not fabricate a readiness record.

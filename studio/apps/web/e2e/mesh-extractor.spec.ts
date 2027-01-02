@@ -148,7 +148,9 @@ test.describe("Mesh extractor (native C++)", () => {
     const fixture = await setup(page);
     await page.goto("/mesh-extractor");
     await expect(page.getByRole("heading", { name: "Mesh extractor", exact: true })).toBeVisible();
-    expect(fixture.cursors).toContain("page-two");
+    expect(fixture.cursors.length).toBeGreaterThanOrEqual(1);
+    expect(fixture.cursors.every((c) => c === null)).toBe(true);
+    await expect(page.getByRole("button", { name: "Load more", exact: true })).toBeVisible();
     await page.getByLabel("Field source", { exact: true }).selectOption("asset:field");
     await page.getByLabel("Level entry").selectOption("list");
     await page.getByLabel("Raw phi levels", { exact: true }).fill("3.5");
@@ -169,6 +171,8 @@ test.describe("Mesh extractor (native C++)", () => {
   test("declares bare asset geometry and supports engine source + Zarr stream registration", async ({ page }) => {
     const fixture = await setup(page, "operator", true);
     await page.goto("/mesh-extractor");
+    await page.getByRole("button", { name: "Load more", exact: true }).click();
+    await expect.poll(() => fixture.cursors).toContain("page-two");
     await page.getByLabel("Field source", { exact: true }).selectOption("asset:unknown");
     await page.getByLabel("Coordinate frame", { exact: true }).fill("PHercParis4:L2");
     await page.getByLabel("Micrometres per world unit", { exact: true }).fill("9.6");
@@ -190,6 +194,8 @@ test.describe("Mesh extractor (native C++)", () => {
   test("viewers cannot register streams or launch extractions", async ({ page }) => {
     const fixture = await setup(page, "viewer");
     await page.goto("/mesh-extractor");
+    await page.getByRole("button", { name: "Load more", exact: true }).click();
+    await expect.poll(() => fixture.cursors).toContain("page-two");
     await page.getByLabel("Field source", { exact: true }).selectOption(`engine:${engineId}/field.npy`);
     await expect(page.getByRole("button", { name: "Start C++ extraction", exact: true })).toBeDisabled();
     await page.getByText("Register Zarr stream", { exact: true }).click();
@@ -215,8 +221,43 @@ test.describe("Mesh extractor (native C++)", () => {
     );
     await page.evaluate(() => localStorage.setItem("studio.project", "other-project"));
     await page.reload();
-    await expect(page.getByLabel("Field source", { exact: true })).toHaveValue("");
+    await expect(page.getByText("No compatible fields registered")).toBeVisible();
+    await expect(page.getByLabel("Field source", { exact: true })).toHaveCount(0);
+    await expect(page.getByLabel("Search sources", { exact: true })).toHaveCount(0);
     await expect(page.getByRole("region", { name: "Submitted extraction" })).toHaveCount(0);
+  });
+
+  test("guards presets in sheetLock mode, updates CT volume status, and supports one-click recovery actions", async ({
+    page,
+  }) => {
+    await setup(page);
+    await page.goto("/mesh-extractor");
+
+    // Pre-selection Geometry panel shows placeholder instead of editable inputs.
+    await expect(page.getByText("Select a field source to view its geometry")).toBeVisible();
+    await expect(page.getByLabel("Coordinate frame", { exact: true })).toHaveCount(0);
+
+    await page.getByLabel("Field source", { exact: true }).selectOption("asset:field");
+    await expect(page.getByText("1 W level selected")).toBeVisible();
+
+    // Selecting Every 2 (3) triggers multi-level CT volume badge and inline recovery buttons.
+    await page.getByRole("button", { name: "Every 2 (3)", exact: true }).click();
+    await expect(page.getByText("3 W levels selected")).toBeVisible();
+    await expect(page.getByText("Required for multi-layer")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Enable flattening", exact: true }).first()).toBeVisible();
+
+    // Clicking Reset to midpoint restores single-level valid state in one click.
+    await page.getByRole("button", { name: "Reset to midpoint", exact: true }).first().click();
+    await expect(page.getByText("1 W level selected")).toBeVisible();
+    await expect(page.getByText("Required for multi-layer")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Start C++ extraction", exact: true })).toBeEnabled();
+
+    // Enabling sheet-lock disables multi-layer presets and shows inline single-level note.
+    await page.getByLabel("Sheet-lock to CT (extract-sheet)").check();
+    await expect(page.getByRole("button", { name: "Every 1 (6)", exact: true })).toBeDisabled();
+    await expect(
+      page.getByText("Sheet-lock to CT (extract-sheet) extracts one level per run. Multi-layer presets are disabled."),
+    ).toBeVisible();
   });
 
   test("defaults detected multi-level range to a single valid midpoint W level without validation error", async ({

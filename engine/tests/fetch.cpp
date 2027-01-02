@@ -18,8 +18,10 @@
 #include <limits>
 #include <map>
 #include <stdexcept>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <thread>
+#include <unistd.h>
 
 namespace {
 using namespace wf::flow;
@@ -225,6 +227,59 @@ void test(const Path& base) {
                 }
             });
     });
+    // Busy-lock rejection for both detail::stage_zarr and detail::stage_zarr_batch.
+    {
+        auto reject_with = [](auto attempt, const char* expected_msg) {
+            try { attempt(); }
+            catch (const std::exception& e) {
+                check(std::string(e.what()).find(expected_msg) != std::string::npos,
+                      "unexpected fetch error message");
+                return;
+            }
+            throw std::runtime_error("expected fetch rejection");
+        };
+        struct DirLock {
+            int fd = -1;
+            explicit DirLock(const Path& dir)
+                : fd(::open(dir.c_str(), O_DIRECTORY | O_RDONLY | O_CLOEXEC | O_NOFOLLOW)) {
+                check(fd >= 0, "open lock dir failed");
+                check(::flock(fd, LOCK_EX | LOCK_NB) == 0, "flock lock dir failed");
+            }
+            ~DirLock() { if (fd >= 0) ::close(fd); }
+            DirLock(const DirLock&) = delete;
+            DirLock& operator=(const DirLock&) = delete;
+        };
+
+        // 1. Existing output directory held with LOCK_EX rejects both entry points (LOCK_SH | LOCK_NB).
+        write(manifest, recipe(source, true, 220));
+        {
+            DirLock held(batch_out);
+            reject_with([&]{ detail::stage_zarr(manifest, batch_out, transport); }, "fetch cache is busy");
+            reject_with([&]{ detail::stage_zarr_batch(manifest, batch_out, batch_transport); }, "fetch cache is busy");
+        }
+
+        // 2. Active staging cache directory held with LOCK_EX rejects both entry points (LOCK_EX | LOCK_NB).
+        const Path busy_dir = base / "busy_stage";
+        fs::create_directories(busy_dir);
+        const Path busy_out = busy_dir / "target.zarr";
+        drop_second = true;
+        reject([&]{ detail::stage_zarr_batch(manifest, busy_out, batch_transport); });
+        drop_second = false;
+        Path cache_dir;
+        for (const auto& entry : fs::directory_iterator(busy_dir)) {
+            if (entry.is_directory() && entry.path().filename().string().starts_with(".wf-fetch-")) {
+                cache_dir = entry.path();
+                break;
+            }
+        }
+        check(!cache_dir.empty(), "expected staging cache directory");
+        {
+            DirLock held(cache_dir);
+            reject_with([&]{ detail::stage_zarr(manifest, busy_out, transport); }, "fetch cache is busy");
+            reject_with([&]{ detail::stage_zarr_batch(manifest, busy_out, batch_transport); }, "fetch cache is busy");
+        }
+    }
+
     // Test ZarrCache: HuggingFace Zarr v3, S3 Zarr v2 auto-fallback, sparse 404 NaN/0 fill,
     // persistent disk reuse (0 network calls on offline reopen), metadata pin check, LRU eviction.
     {

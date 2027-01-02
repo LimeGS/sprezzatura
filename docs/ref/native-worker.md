@@ -25,16 +25,43 @@ continuation. An attempt that stops after preparation can stage inputs
 without running the field solver. The consumer rechecks the assigned
 digest on each attempt.
 
-Only isolated `run`, `resume` and `verify` assignments with
-`workspace_only: true` can carry `cuda_sha256`. The assignment, environment,
-file digest and successful completion identify the same library. The worker
-checks that digest before and after processing. Use a resident FP64 PCG
-solver with Jacobi and `device: "cuda:0"`.
+Only isolated `run`, `verify`, `resume`, `reconstruct` and `benchmark`
+assignments with `workspace_only: true` can carry `cuda_sha256`. The
+assignment, environment, file digest and successful completion identify the
+same library. The worker checks that digest before and after processing. Use
+a resident FP64 PCG solver (`mode: "resident"`, `device: "cuda:0"`,
+`method: "pcg"`, `dtype: "float64"`) with either `jacobi` or `geometric` as
+the `preconditioner`.
 
-The first visible device is the
-only selectable field device. CPU fallback and CUDA SLIM are disabled.
-Run the [hardware check](../tutorials/native-gpu.md)
-before using it with real data.
+The first visible device is the only selectable field device. CPU fallback is
+disabled. Run the [hardware check](../tutorials/native-gpu.md) before using
+it with real data.
+
+### Optional GPU surface and cuDSS plugins
+
+On the same host, the supervisor can authorize two optional GPU surface and
+flattening libraries outside the queue root. Use a regular file with one hard
+link and no symbolic links for each library, and keep its ancestors immutable
+to users and jobs.
+
+- For GPU surface extraction and flattening (`surface_cuda_sha256`), set
+  `WF_SURFACE_CUDA_LIBRARY` to the canonical absolute path and
+  `STUDIO_ENGINE_SURFACE_CUDA_SHA256` to its lowercase SHA-256 digest. At
+  startup the queue consumer probes device 0 and records
+  `surface_cuda_probe_sha256` in `runtime.json` alongside
+  `policy.surface_cuda_sha256`.
+- For cuDSS SLIM flattening (`cudss_sha256`), set `WF_SLIM_LIBRARY` to the
+  canonical absolute path and `STUDIO_ENGINE_CUDSS_SHA256` to its lowercase
+  SHA-256 digest. The queue consumer records `policy.cudss_sha256` in
+  `runtime.json`.
+
+Only isolated `run`, `verify`, `resume`, `sheets`, `extract-sheet`,
+`reconstruct` and `benchmark` assignments with `workspace_only: true` can
+carry `surface_cuda_sha256` or `cudss_sha256`. The worker verifies each
+authorized library digest before and after processing and echoes the digest
+in the completion record. Recipes that reference `surface_cuda` or `cudss`
+must match the authorized digest, and `cuda-slim` flattening requires either
+`cudss_sha256` or `surface_cuda_sha256`.
 
 ## First attempt
 
@@ -74,14 +101,23 @@ digest as 64 lowercase hexadecimal SHA-256 digits.
 
 | Field | Meaning |
 | --- | --- |
+| `schema` | Required string. Must be `sprezzatura-attempt-v1`. |
 | `attempt_id` | Use 1 to 128 ASCII letters, digits, dots, underscores or hyphens. Queue names have an additional restriction below. |
 | `workspace` | Existing directory. The worker resolves this path and the assignment path from the root. |
 | `output_path` | Direct child of the workspace. It must resolve to the same path as `--output`. |
-| `argv` | Array of 4 to 64 nonempty strings. Each string holds at most 8,192 bytes without CR, LF or NUL. Use one string for each command, subcommand, flag and value. |
+| `argv` | Array of 4 to 64 nonempty strings. Each string holds at most 8,192 bytes without CR, LF or NUL. Use one string for each command, subcommand, flag and value. `argv[0]` must always be `sprezzatura`. |
 | `binary_sha256` | Lowercase hexadecimal SHA-256 of the executing file. |
 | `config_sha256` | Digest of the config bytes. Supply this digest exactly when `--config` is present. |
 | `source_sha256` | Digest of the inner source recipe. Supply this digest exactly for `scroll run`. |
 | `manifest_sha256` | Digest of the workspace manifest bytes. Supply this digest exactly when the output exists. |
+| `env` | Optional empty JSON object (`{}`). Non-empty environment overrides are rejected. |
+| `workspace_only` | Optional boolean. When `true`, confines all input and output paths to the workspace directory. Required for GPU plugins, project operations, inference and `fetch-zarr`. |
+| `cuda_sha256` | Optional digest of the pinned `WF_CUDA_LIBRARY` plugin. Allowed only with `workspace_only: true` on `run`, `verify`, `resume`, `reconstruct` and `benchmark`. |
+| `surface_cuda_sha256` | Optional digest of the pinned `WF_SURFACE_CUDA_LIBRARY` plugin. Allowed only with `workspace_only: true` on `run`, `verify`, `resume`, `sheets`, `extract-sheet`, `reconstruct` and `benchmark`. |
+| `cudss_sha256` | Optional digest of the pinned `WF_SLIM_LIBRARY` cuDSS plugin. Allowed only with `workspace_only: true` on `run`, `verify`, `resume`, `sheets`, `extract-sheet`, `reconstruct` and `benchmark`. |
+| `provider_sha256` | Digest of the pinned `SPREZZATURA_PROVIDER` executable. Required for private-queue inference (`infer`, `infer-tiles`, `fibres`, `winding`) with `workspace_only: true`; rejected on other operations. |
+| `checkpoint_sha256` | Digest of the approved model checkpoint. Allowed only for private-queue inference operations; rejected on other operations. |
+| `precision_profile_sha256` | Optional digest of the precision profile document. Allowed only for private-queue inference operations; rejected on other operations. |
 
 The worker resolves argument paths from the workspace. Recipes resolve
 their own inputs. Absolute paths inside the root are valid. Do not use
@@ -115,21 +151,25 @@ config must match the saved base and recipe. Repeating a completed batch
 checks its recorded results. For `--chunk`, use an integer from 1 to
 65,536. Use absolute session budgets as in the [workflow guide](../tutorials/native-workflow.md).
 
-| Accepted argv after the executable name | Arguments beyond the required output | Manifest |
+| Accepted argv after `sprezzatura` | Arguments beyond the required `--output` | Manifest |
 | --- | --- | --- |
-| `run` | `--config FILE`, optional `--iterations N` and `--until STAGE` | RUN.json |
-| `resume` | Optional `--iterations N` and `--until STAGE` | RUN.json |
-| `verify` | Optional `--chunk N` | RUN.json |
-| `prepared build`, `prepared resume`, `prepared verify` | `--engine native`, config required on build and checked if given on reopen. Use `--native-iterations N` on build or resume, `--until STAGE` on resume and `--chunk N` on verify | RUN.json |
-| `sheets` | `--config FILE`, optional `--iterations N` | SHEETS.json |
-| `scroll tiles` | `--config FILE`, optional `--iterations N` | SCROLL.json |
-| `scroll verify` | Optional `--chunk N` | SCROLL.json |
-| `scroll verify` | `--config FILE` with the [original sweep recipe](../guides/field/native-sweeps.md#verify-a-sweep-workspace) | receipt.json |
-| `scroll merge` | `--config FILE` | RUN.json |
-| `scroll prepare` | `--config FILE` | PREPARE.json |
-| `scroll solve` | `--config FILE`, optional `--sweeps N` and `--keep-sweeps K` | receipt.json |
-| `scroll run` | `--config FILE`, optional `--sweeps N` and `--keep-sweeps K` | VOLUME.json |
-| `cancel` | No other arguments | Any manifest above |
+| `run` | `--config FILE`, optional `--iterations N` and `--until STAGE` | `RUN.json` |
+| `resume` | Optional `--iterations N` and `--until STAGE` | `RUN.json` |
+| `verify` | Optional `--chunk N` | `RUN.json` |
+| `prepared build`, `prepared resume`, `prepared verify` | `--engine native`, config required on build and checked if given on reopen. Use `--native-iterations N` on build or resume, `--until STAGE` on resume and `--chunk N` on verify | `RUN.json` |
+| `sheets` | `--config FILE`, optional `--iterations N` | `SHEETS.json` |
+| `scroll tiles` | `--config FILE`, optional `--iterations N` | `SCROLL.json` |
+| `scroll verify` | Optional `--chunk N` | `SCROLL.json` |
+| `scroll verify` | `--config FILE` with the [original sweep recipe](../guides/field/native-sweeps.md#verify-a-sweep-workspace) | `receipt.json` |
+| `scroll merge` | `--config FILE` | `RUN.json` |
+| `scroll prepare` | `--config FILE` | `PREPARE.json` |
+| `scroll solve` | `--config FILE`, optional `--sweeps N` and `--keep-sweeps K` | `receipt.json` |
+| `scroll run` | `--config FILE`, optional `--sweeps N` and `--keep-sweeps K` | `VOLUME.json` |
+| `consensus` | `--config FILE` | `EVALUATION.json` |
+| `hash`, `inspect`, `verify-tifxyz`, `plan`, `scroll plan` | `--config FILE` (source queries bind a single `source` key) | `EVALUATION.json` |
+| Geometry operations (`classify-predicates`, `orient-grid`, `assemble-patches`, `scroll site`, plus geometry-tagged `project_files` operations) | `--config FILE` | `EVALUATION.json` |
+| `resources` subcommands (such as `resources inspect`) and other `project_files` operations in `apps/native/catalogue.json` | `--config recipe.json` with `--output product` and `workspace_only: true` | `EVALUATION.json` |
+| `cancel` | No other arguments | Any workspace manifest (`RUN.json`, `SCROLL.json`, `SHEETS.json`, `PREPARE.json`, `VOLUME.json`, `receipt.json`) |
 
 In Studio, post `{"action":"stop","expected_attempt_id":"<attempt ID>"}`
 to the run endpoint or use `continue_engine_run`. A repeated request targets
@@ -187,8 +227,8 @@ for committed stages before retrying. The worker rechecks the assignment
 and any config and inner source recipe digests after execution.
 
 The attempt uses the Web UI worker's `attempt_id`, `workspace`,
-`output_path` and tokenized `argv` conventions. `winding-field` is accepted
-as a logical executable name only for the three native prepared operations.
+`output_path` and tokenized `argv` conventions. `argv[0]` must always be
+`sprezzatura`.
 Existing Web UI claims include credentials, runtime locks, mount policies
 and other service metadata. They cannot be submitted directly. The
 existing launcher still enforces its own pinned container policy and owns

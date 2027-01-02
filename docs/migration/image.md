@@ -56,4 +56,4 @@ Build the native worker and control services together with `docker compose -f st
 
 ## Capture the Studio contract
 
-With the stack running, save the authenticated responses of `GET /v1/capabilities` and `GET /v1/operations` alongside the inspected image IDs and exact Git revision. Compare the binary SHA-256 to `sha256sum /usr/local/bin/sprezzatura` in the worker image. Keep those responses separate from the [historical capture](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/docs/migration/image.md#capture-the-studio-contract).
+With the stack running, save the authenticated response of `GET /v1/capabilities` and the unauthenticated read-only catalog response of `GET /v1/operations` alongside the inspected image IDs and exact Git revision. Compare the binary SHA-256 to `sha256sum /usr/local/bin/sprezzatura` in the worker image. Keep those responses separate from the [historical capture](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/docs/migration/image.md#capture-the-studio-contract).

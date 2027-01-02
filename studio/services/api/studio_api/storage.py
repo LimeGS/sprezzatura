@@ -12,7 +12,6 @@ import hashlib
 import mimetypes
 import os
 from collections.abc import Iterable
-from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -265,14 +264,6 @@ def usage(root: Path) -> dict:
         free = values.f_bavail * values.f_frsize
         used = total - values.f_bfree * values.f_frsize
     return {"path": str(root), "total_bytes": total, "used_bytes": used, "free_bytes": free}
-
-
-@dataclass
-class RetentionCandidate:
-    path: Path
-    bytes: int
-    mtime: float
-    reason: str
 
 
 def validate_remote_url(url: str, allowlist: list[str]) -> str:

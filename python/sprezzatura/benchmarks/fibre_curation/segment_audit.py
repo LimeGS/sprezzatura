@@ -2,22 +2,17 @@
 
 from __future__ import annotations
 
-import argparse
 import itertools
-import json
-from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
-import audit
 import controls
-import dataset
+import harness
 import identity_audit as previous
 import multiscale
 import numpy as np
 import scale_audit as ms
 import tifffile
-import wsm
-from detector import KEEP, REVIEW, UNKNOWN
+from detector import KEEP, UNKNOWN
 from segments import Evidence, Volume, follow
 
 
@@ -90,32 +85,24 @@ def evaluate(
         "cube": prior.stem,
         "in_box_um": float(weights.sum()),
         "previous_keep_um": length(before == KEEP),
-        "keep_um": length(status == KEEP),
-        "review_um": length(status == REVIEW),
-        "unknown_um": length(status == UNKNOWN),
+        **harness.length_partition(weights, status),
         "assessed_um": length(ev.assessed()),
         "withdrawn_um": length(removed),
         "spatial_um": length(ev.spatial()),
         "texture_um": length(ev.texture()),
     }
-    if not np.isclose(
-        sum(metrics[key + "_um"] for key in ("keep", "review", "unknown")),
-        weights.sum(),
-        rtol=1e-10,
-    ):
-        raise ValueError("invalid length partition")
-    np.savez_compressed(
+    harness.write_archive(
         out / prior.name,
         local_zyx=points,
-        tree_id=trees,
         offsets=offsets,
+        tree_id=trees,
         step_um=steps,
         previous=before,
         status=status,
+        source=source,
         assessed=ev.assessed(),
         removed=removed,
         **vars(ev),
-        **source,
     )
     print(
         prior.stem, "withdrawn mm", round(metrics["withdrawn_um"] / 1000, 3), flush=True
@@ -124,27 +111,17 @@ def evaluate(
 
 
 def comparison(pairs: list[dict], kind: str) -> dict:
-    results = {}
-    for label in ("matched", "all_same_tile"):
-        group = [
-            p
-            for p in pairs
-            if p[kind]["tile"] == p["original"]["tile"]
-            and (label == "all_same_tile" or ms.matched(p, kind))
-        ]
-        record = {"n": len(group)}
-        for key in ("original", kind):
-            sample = [p[key] for p in group]
-            record[key] = {
-                "previous": sum(r["identity_keep"] for r in sample),
-                "keep": sum(r["seg_keep"] for r in sample),
-                "withdrawn": sum(r["identity_keep"] - r["seg_keep"] for r in sample),
-                "assessed": sum(r["seg_assessed"] for r in sample),
-                "spatial": sum(r["seg_spatial"] for r in sample),
-                "texture": sum(r["seg_texture"] for r in sample),
-            }
-        results[label] = record
-    return results
+    def summarize(sample: list[dict]) -> dict:
+        return {
+            "previous": sum(r["identity_keep"] for r in sample),
+            "keep": sum(r["seg_keep"] for r in sample),
+            "withdrawn": sum(r["identity_keep"] - r["seg_keep"] for r in sample),
+            "assessed": sum(r["seg_assessed"] for r in sample),
+            "spatial": sum(r["seg_spatial"] for r in sample),
+            "texture": sum(r["seg_texture"] for r in sample),
+        }
+
+    return harness.compare_cohorts(pairs, kind, summarize)
 
 
 def report(
@@ -156,24 +133,14 @@ def report(
         for p in pairs
         if previous.pending(p) and p["gradual"]["identity_keep"]
     ]
-    totals = {key: sum(r[key] for r in metrics) for key in metrics[0] if key != "cube"}
-    summary = dict(
-        cubes=len(metrics),
-        wsm=wsm.PIN,
-        texture_radius_voxels=radius,
-        physical_false_positive_rate=None,
-        totals=totals,
-        prior_cases=len(focus),
-        **{
-            kind: comparison(pairs, kind)
-            for kind in ("switched", "gradual", "extended")
-        },
-    )
-    audit.write_csv(out / "cubes.csv", metrics)
-    audit.write_csv(out / "controls.csv", trials)
-    audit.write_csv(out / "prior_cases.csv", focus, list(trials[0]))
-    (out / "summary.json").write_text(
-        json.dumps(summary, indent=2, allow_nan=False) + "\n"
+    harness.write_report(
+        metrics,
+        trials,
+        pairs,
+        focus,
+        comparison,
+        out,
+        metadata={"texture_radius_voxels": radius},
     )
 
 
@@ -193,31 +160,20 @@ def cube(job: tuple[Path, Path, str, Path, Path, dict[float, Path]]) -> tuple:
 
 
 def main() -> None:
-    cli = argparse.ArgumentParser(description=__doc__)
-    for name in ("data", "fields", "out"):
-        cli.add_argument("--" + name, type=Path, required=True)
-    cli.add_argument("--workers", type=int, default=1, choices=range(1, 5))
+    cli = harness.parser(__doc__)
     cli.add_argument(
         "--sensitivity",
         action="store_true",
         help="Repeat at radii 1.5 and 3.5 CT voxels",
     )
     args = cli.parse_args()
-    args.out.mkdir(parents=True, exist_ok=False)
-    reference = args.out / "identity"
-    (reference / "multiscale" / "reference" / "recovery" / "baseline").mkdir(
-        parents=True
-    )
     runs = {2.5: args.out}
+    subdirs = [Path("identity/multiscale/reference/recovery/baseline")]
     if args.sensitivity:
         for radius in (1.5, 3.5):
             runs[radius] = args.out / f"radius-{radius}"
-            runs[radius].mkdir()
-    jobs = [
-        (c, n, h, args.fields, args.out, runs) for c, n, h in dataset.cases(args.data)
-    ]
-    with ProcessPoolExecutor(max_workers=args.workers) as pool:
-        batch = list(pool.map(cube, jobs))
+            subdirs.append(Path(f"radius-{radius}"))
+    batch = harness.run_cubes(cube, args, subdirs=subdirs, extra=(runs,))
     reports(batch, args.out, runs)
 
 

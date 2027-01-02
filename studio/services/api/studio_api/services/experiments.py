@@ -239,10 +239,6 @@ def experiment_dict(session: Session, experiment: Experiment) -> dict:
     return experiment_page(session, [experiment])[0]
 
 
-def trial_dict(session: Session, trial: ExperimentTrial) -> dict:
-    return trial_page(session, [trial])[0]
-
-
 def add_evaluation(
     session: Session,
     *,

@@ -25,7 +25,7 @@ def _project(root: Path, name: str) -> dict:
     dockerfile = (ROOT / "deploy/Dockerfile").read_text()
     (control,) = re.findall(r"^FROM (python:[^ ]+@sha256:[a-f0-9]{64}) AS python-runtime$", dockerfile, re.MULTILINE)
     compose = (ROOT / "docker-compose.yml").read_text()
-    (postgres,) = re.findall(r"^  db:\n    image: (postgres:16-[^\s]+)$", compose, re.MULTILINE)
+    (postgres,) = re.findall(r"^  db:\n    image: (postgres:16-[^\s@]+@sha256:[a-f0-9]{64})$", compose, re.MULTILINE)
     password = secrets.token_hex(24)
     services = {
         "db": {
@@ -58,7 +58,7 @@ def _project(root: Path, name: str) -> dict:
 
 
 BASE = "1e95682f688d"
-HEAD = "20261231_drop_unused_tables"
+HEAD = "20270101_audit_lookup_index"
 PSQL = ("docker", "compose", "exec", "-T", "db", "psql", "-XqAt", "-v", "ON_ERROR_STOP=1", "-U", "studio", "studio")
 PAYLOAD = b'{"test":true}\n'
 

@@ -922,6 +922,54 @@ class ReferenceChecks(unittest.TestCase):
                 qualification,
             )
 
+    def test_native_worker_parity(self) -> None:
+        root = portal.ROOT
+        worker_cpp = (root / "apps/native/worker.cpp").read_text(encoding="utf-8")
+        worker_doc = (DOCS / "ref/native-worker.md").read_text(encoding="utf-8")
+
+        assignment_keys = self._cpp_brace_keys(
+            worker_cpp, 'static const Names keys{"schema"'
+        )
+        self.assertTrue(assignment_keys)
+        missing_keys = sorted(
+            key for key in assignment_keys if f"`{key}`" not in worker_doc
+        )
+        self.assertEqual(
+            missing_keys,
+            [],
+            f"Undocumented worker assignment keys in docs/ref/native-worker.md: {missing_keys}",
+        )
+
+        manifests = self._cpp_brace_keys(
+            worker_cpp, 'for (const char* file : {"RUN.json"'
+        )
+        self.assertIn("EVALUATION.json", manifests)
+        missing_manifests = sorted(name for name in manifests if name not in worker_doc)
+        self.assertEqual(
+            missing_manifests,
+            [],
+            f"Undocumented worker manifests in docs/ref/native-worker.md: {missing_manifests}",
+        )
+
+        core_commands = self._cpp_brace_keys(
+            worker_cpp, 'static const Names allowed{"run"'
+        )
+        self.assertIn("consensus", core_commands)
+        missing_commands = sorted(
+            cmd for cmd in core_commands if f"`{cmd}`" not in worker_doc
+        )
+        self.assertEqual(
+            missing_commands,
+            [],
+            f"Undocumented worker commands in docs/ref/native-worker.md: {missing_commands}",
+        )
+
+        self.assertNotIn(
+            "winding-field",
+            worker_doc,
+            "docs/ref/native-worker.md must not claim winding-field is accepted",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

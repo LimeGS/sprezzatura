@@ -129,7 +129,7 @@ def validate_inventory(output):
 
 def process(session, job, config, *, correlation_id):
     from .plans import resolve_reuse_source
-    from .resources import _finish, _record_revision
+    from .resources import finalize_import_revision
     from .runs import create_run
 
     if job.state == "COMPLETED":
@@ -202,7 +202,7 @@ def process(session, job, config, *, correlation_id):
     raw = json.dumps(descriptor, sort_keys=True).encode()
     path = base / "prepared-asset.json"
     path.write_bytes(raw)
-    revision = _record_revision(
+    finalize_import_revision(
         session,
         resource,
         job,
@@ -213,6 +213,6 @@ def process(session, job, config, *, correlation_id):
         scheme="managed",
         is_managed=True,
         verification_scope="FULL_FILE_SHA256",
+        correlation_id=correlation_id,
     )
-    _finish(session, job, resource, revision, correlation_id)
     return resource

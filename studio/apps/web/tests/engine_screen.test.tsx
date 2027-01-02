@@ -1760,58 +1760,94 @@ test("EngineScreen shows Retry on capabilities error and syncs recipe/preset acr
     assert.ok(!capErrHtml.includes("Engine worker is offline"));
 
     // Simple -> Expert preserves CUDA recipe; Expert -> Simple resets non-preset operation to run
-    const cudaQc = makeQueryClient();
-    cudaQc.setQueryData(["projects", "dev"], { projects: [PROJECT] });
-    cudaQc.setQueryData(["engine-runtime"], { operations: ops, native_operations: ops });
-    cudaQc.setQueryData(["engine-inputs", "proj-1"], { resources: [] });
-    cudaQc.setQueryData(["engine-history", "proj-1", null], { runs: [], next_cursor: null });
-    cudaQc.setQueryData(["engine-capabilities"], {
-      engine: { worker_status: "ONLINE", cuda_probe_matches: true },
+    const fetchStub = stubFetch((rawUrl) => {
+      const url = String(rawUrl);
+      if (url.includes("/operations")) {
+        return new Response(JSON.stringify({ operations: ops, native_operations: ops }), { status: 200 });
+      }
+      if (url.includes("/capabilities")) {
+        return new Response(JSON.stringify({ engine: { worker_status: "ONLINE", cuda_probe_matches: true } }), {
+          status: 200,
+        });
+      }
+      if (url.includes("/resources")) {
+        return new Response(JSON.stringify({ resources: [], next_cursor: null }), { status: 200 });
+      }
+      if (url.includes("/engine/runs")) {
+        return new Response(JSON.stringify({ runs: [], next_cursor: null }), { status: 200 });
+      }
+      if (url.includes("/projects")) {
+        return new Response(JSON.stringify({ projects: [PROJECT] }), { status: 200 });
+      }
+      return new Response("{}", { status: 200 });
     });
-
-    const mounted = await mountWithQuery(
-      <ProjectProvider>
-        <EngineScreen />
-      </ProjectProvider>,
-      cudaQc,
-    );
     try {
-      await act(async () => {
-        setStudioView("expert");
-        await new Promise((r) => setTimeout(r, 20));
+      const cudaQc = makeQueryClient();
+      cudaQc.setQueryData(["projects", "dev"], { projects: [PROJECT] });
+      cudaQc.setQueryData(["engine-runtime"], { operations: ops, native_operations: ops });
+      cudaQc.setQueryData(["engine-inputs", "proj-1"], { resources: [] });
+      cudaQc.setQueryData(["engine-history", "proj-1", null], { runs: [], next_cursor: null });
+      cudaQc.setQueryData(["engine-capabilities"], {
+        engine: { worker_status: "ONLINE", cuda_probe_matches: true },
       });
-      const textareas: Array<{ tagName?: string; value?: string; childNodes?: unknown[] }> = [];
-      const walk = (n: { tagName?: string; value?: string; childNodes?: unknown[] } | undefined) => {
-        if (!n) return;
-        if (n.tagName === "TEXTAREA") textareas.push(n);
-        for (const c of n.childNodes ?? []) walk(c as { tagName?: string; value?: string; childNodes?: unknown[] });
-      };
-      walk(mounted.container as unknown as { tagName?: string; value?: string; childNodes?: unknown[] });
-      assert.ok(textareas.length >= 1, "expected recipe textarea in Expert mode");
-      assert.ok(
-        (textareas[0].value ?? "").includes("cuda") || (textareas[0].value ?? "").includes("gpu"),
-        `expected CUDA recipe preserved in Expert mode, got: ${textareas[0].value}`,
+
+      const mounted = await mountWithQuery(
+        <ProjectProvider>
+          <EngineScreen />
+        </ProjectProvider>,
+        cudaQc,
       );
-    } finally {
-      await mounted.unmount();
-    }
+      try {
+        await act(async () => {
+          setStudioView("expert");
+          await new Promise((r) => setTimeout(r, 20));
+        });
+        const textareas: Array<{ tagName?: string; value?: string; childNodes?: unknown[] }> = [];
+        const walk = (n: { tagName?: string; value?: string; childNodes?: unknown[] } | undefined) => {
+          if (!n) return;
+          if (n.tagName === "TEXTAREA") textareas.push(n);
+          for (const c of n.childNodes ?? []) walk(c as { tagName?: string; value?: string; childNodes?: unknown[] });
+        };
+        walk(mounted.container as unknown as { tagName?: string; value?: string; childNodes?: unknown[] });
+        assert.ok(textareas.length >= 1, "expected recipe textarea in Expert mode");
+        assert.ok(
+          (textareas[0].value ?? "").includes("cuda") || (textareas[0].value ?? "").includes("gpu"),
+          `expected CUDA recipe preserved in Expert mode, got: ${textareas[0].value}`,
+        );
+      } finally {
+        await mounted.unmount();
+      }
 
-    setStudioView("expert");
-    const mountedScroll = await mountWithQuery(
-      <ProjectProvider>
-        <EngineScreen initialOperation="scroll run" />
-      </ProjectProvider>,
-      cudaQc,
-    );
-    try {
-      await act(async () => {
-        setStudioView("simple");
-        await new Promise((r) => setTimeout(r, 20));
+      setStudioView("expert");
+      const scrollQc = makeQueryClient();
+      scrollQc.setQueryData(["projects", "dev"], { projects: [PROJECT] });
+      scrollQc.setQueryData(["engine-runtime"], { operations: ops, native_operations: ops });
+      scrollQc.setQueryData(["engine-inputs", "proj-1"], { resources: [] });
+      scrollQc.setQueryData(["engine-history", "proj-1", null], { runs: [], next_cursor: null });
+      scrollQc.setQueryData(["engine-capabilities"], {
+        engine: { worker_status: "ONLINE", cuda_probe_matches: true },
       });
-      const text = mountedScroll.container.textContent ?? "";
-      assert.ok(text.includes("Compute mode"), "expected Expert->Simple from scroll run to reset to run preset");
+      const mountedScroll = await mountWithQuery(
+        <ProjectProvider>
+          <EngineScreen initialOperation="scroll run" />
+        </ProjectProvider>,
+        scrollQc,
+      );
+      try {
+        await act(async () => {
+          setStudioView("simple");
+          await new Promise((r) => setTimeout(r, 20));
+        });
+        const text = mountedScroll.container.textContent ?? "";
+        assert.ok(
+          text.includes("Compute mode"),
+          `expected Expert->Simple from scroll run to reset to run preset, got: ${text.slice(0, 300)}`,
+        );
+      } finally {
+        await mountedScroll.unmount();
+      }
     } finally {
-      await mountedScroll.unmount();
+      fetchStub.restore();
     }
   } finally {
     setStudioView("simple");

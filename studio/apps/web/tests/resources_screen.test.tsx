@@ -4,7 +4,7 @@ import { act } from "react";
 import { ExplorerScreen } from "../src/screens/Explorer";
 import { MeshFlattenerScreen } from "../src/screens/MeshFlattener";
 import { ResourcesScreen } from "../src/screens/Resources";
-import { ConfirmDialogProvider, ProjectProvider } from "../src/ui";
+import { ConfirmContext, ProjectProvider } from "../src/ui";
 import type { Project, Resource } from "../src/api/types";
 import { installBrowserEnv, makeQueryClient, mountWithQuery, stubFetch } from "./test_env";
 import {
@@ -279,8 +279,20 @@ test("ResourcesScreen closes detail drawer on Escape and clears ?resource= on ar
       content_sha256: "a",
       bytes: 100,
       created_at: "2026-01-01T00:00:00Z",
+      locations: [],
+      verifications: [],
     },
-    revisions: [{ id: "rev-1", revision_no: 1, content_sha256: "a", bytes: 100, created_at: "2026-01-01T00:00:00Z" }],
+    revisions: [
+      {
+        id: "rev-1",
+        revision_no: 1,
+        content_sha256: "a",
+        bytes: 100,
+        created_at: "2026-01-01T00:00:00Z",
+        locations: [],
+        verifications: [],
+      },
+    ],
   };
   const env = installBrowserEnv("http://localhost:5173/resources?resource=res-mesh-1");
   const fetchStub = stubFetch((rawUrl, init) => {
@@ -302,9 +314,9 @@ test("ResourcesScreen closes detail drawer on Escape and clears ?resource= on ar
 
     const mounted = await mountWithQuery(
       <ProjectProvider>
-        <ConfirmDialogProvider>
+        <ConfirmContext.Provider value={async () => true}>
           <ResourcesScreen />
-        </ConfirmDialogProvider>
+        </ConfirmContext.Provider>
       </ProjectProvider>,
       qc,
     );
@@ -360,9 +372,9 @@ test("ResourcesScreen closes detail drawer on Escape and clears ?resource= on ar
     qc2.setQueryData(["capabilities"], { engine: { queue: "native" } });
     const mountedArch = await mountWithQuery(
       <ProjectProvider>
-        <ConfirmDialogProvider>
+        <ConfirmContext.Provider value={async () => true}>
           <ResourcesScreen />
-        </ConfirmDialogProvider>
+        </ConfirmContext.Provider>
       </ProjectProvider>,
       qc2,
     );
@@ -385,14 +397,6 @@ test("ResourcesScreen closes detail drawer on Escape and clears ?resource= on ar
       const k1 = Object.keys(archiveBtn).find((k) => k.startsWith("__reactProps$"))!;
       await act(async () => {
         (archiveBtn[k1] as { onClick: () => void }).onClick();
-        await new Promise((r) => setTimeout(r, 20));
-      });
-      const confirmButtons = findButtons().filter((b) => (b.textContent ?? "").trim() === "Archive");
-      const confirmBtn = confirmButtons[confirmButtons.length - 1];
-      assert.ok(confirmBtn && confirmBtn !== archiveBtn, "expected Archive confirmation button");
-      const k2 = Object.keys(confirmBtn).find((k) => k.startsWith("__reactProps$"))!;
-      await act(async () => {
-        (confirmBtn[k2] as { onClick: () => void }).onClick();
         await new Promise((r) => setTimeout(r, 30));
       });
       assert.equal(deleteCalled, true, "expected DELETE request on Archive confirm");

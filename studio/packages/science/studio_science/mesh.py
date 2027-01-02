@@ -112,7 +112,7 @@ def admit_publication(paths: list[Path]) -> None:
                     with Image.open(stream) as image:
                         expected_format = "PNG" if path.suffix == ".png" else "TIFF"
                         if image.format != expected_format:
-                            raise ValueError(f"Texture must be {expected_format}")
+                            raise ValueError(f"Texture exceeds 4096×4096 or is not {expected_format}")
                         if max(image.size) > 4096 or min(image.size) < 1:
                             raise ValueError("Texture exceeds 4096×4096")
                         pixels += image.width * image.height

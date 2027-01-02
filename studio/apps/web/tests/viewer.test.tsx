@@ -1312,6 +1312,14 @@ test("resolveActiveModel matches nested path suffix and EngineProducts waits for
   const { EngineProducts } = await import("../src/screens/Engine");
   const { act } = await import("react");
   const env = installBrowserEnv("http://localhost:5173/engine?run=r-eng");
+  const prevWorker = globalThis.Worker;
+  class MockWorker {
+    postMessage() {}
+    terminate() {}
+    addEventListener() {}
+    removeEventListener() {}
+  }
+  Object.defineProperty(globalThis, "Worker", { value: MockWorker, configurable: true, writable: true });
   const seenUrls: string[] = [];
   let releaseCatalog: ((res: Response) => void) | null = null;
   const fetchStub = stubFetch((rawUrl) => {
@@ -1321,7 +1329,7 @@ test("resolveActiveModel matches nested path suffix and EngineProducts waits for
       return jsonResponse({
         run_id: "r-eng",
         attempt_id: "att-1",
-        products: [{ name: "uv.obj", format: "obj", stage: "flatten", bytes: 100, sha256: "a".repeat(64) }],
+        items: [{ name: "uv.obj", format: "obj", stage: "flatten", bytes: 100, sha256: "a".repeat(64) }],
         next_cursor: null,
       });
     }
@@ -1378,6 +1386,7 @@ test("resolveActiveModel matches nested path suffix and EngineProducts waits for
       await mounted.unmount();
     }
   } finally {
+    Object.defineProperty(globalThis, "Worker", { value: prevWorker, configurable: true, writable: true });
     fetchStub.restore();
     env.restore();
   }

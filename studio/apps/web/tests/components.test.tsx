@@ -2389,7 +2389,7 @@ test("RunsScreen and RunScreen render populated, failed, artifacts, and operator
     );
     assert.ok(runsHtml.includes("Test Run"));
     assert.ok(runsHtml.includes("Failed Run"));
-    assert.ok(runsHtml.includes("Auto-refresh · 4s"));
+    assert.ok(runsHtml.includes("Auto-refresh · paused"));
 
     const emptyRunsQc = makeQueryClient();
     emptyRunsQc.setQueryData(["projects", "dev"], { projects: [project] });

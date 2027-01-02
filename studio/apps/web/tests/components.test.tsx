@@ -83,6 +83,7 @@ import {
   slugifyProjectName,
   Stat,
   stateTone,
+  StudioViewToggle,
   Textarea,
   useConfirm,
   useFieldControl,
@@ -3138,6 +3139,49 @@ test("MeshFlattenerScreen maps FAILED and STOPPED recent C++ runs via nativeStat
     // FAILED uses bad (rose) tone, STOPPED uses warn (amber) tone rather than neutral
     assert.match(html, /rose[^>]*>FAILED</);
     assert.match(html, /amber[^>]*>STOPPED</);
+  } finally {
+    env.restore();
+  }
+});
+
+test("interactive header controls and ObservationRow standardize borders on border-input", () => {
+  const env = installBrowserEnv("http://localhost:5173/resources");
+  const project: Project = {
+    id: "p1",
+    slug: "p1",
+    name: "Default project",
+    description: null,
+    created_by: "dev",
+    created_at: "2026-01-01T00:00:00Z",
+    role: "operator",
+  };
+  const qc = makeQueryClient();
+  qc.setQueryData(["projects", "dev"], { projects: [project] });
+
+  try {
+    const toggleHtml = renderToStaticMarkup(<StudioViewToggle />);
+    assert.match(toggleHtml, /aria-label="Studio view"/);
+    assert.ok(toggleHtml.includes("border-input"), "StudioViewToggle uses border-input");
+    assert.ok(!toggleHtml.includes("border-border"), "StudioViewToggle does not use border-border");
+
+    const shellHtml = renderWithQuery(
+      <ProjectProvider>
+        <Shell>
+          <div>body</div>
+        </Shell>
+      </ProjectProvider>,
+      qc,
+    );
+    assert.match(shellHtml, /inline-flex items-center overflow-hidden rounded-md border border-input bg-card/);
+    assert.match(shellHtml, /h-3\.5 w-px bg-input/);
+
+    const obsHtml = renderToStaticMarkup(
+      <ObservationRow label="Lasagna" detail="Sheet predictions" mode="infer" onMode={() => {}}>
+        <span>reuse</span>
+      </ObservationRow>,
+    );
+    assert.ok(obsHtml.includes("border-white bg-secondary"), "Selected radio card keeps border-white");
+    assert.ok(obsHtml.includes("border-input hover:border-stone-400"), "Unselected radio card uses border-input");
   } finally {
     env.restore();
   }

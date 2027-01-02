@@ -1135,7 +1135,7 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
                       className={`rounded-lg border p-4 text-left transition-colors ${
                         active
                           ? "border-white bg-white/[0.04] text-white"
-                          : "border-border bg-black/20 text-stone-200 hover:border-white/30"
+                          : "border-input bg-black/20 text-stone-200 hover:border-white/60"
                       }`}
                     >
                       <div

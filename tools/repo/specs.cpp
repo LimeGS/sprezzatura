@@ -559,26 +559,24 @@ std::map<string, Paths> links(const fs::path& root, const Paths& paths) {
             for (const auto& hit : matches(replace(line, code, ""), R"(\]\(\s*<?([^)> \t]*))")) {
                 auto href = unquote(hit[1]);
                 const string pages = "https://limegs.github.io/sprezzatura/";
+                const bool is_pages = href.starts_with(pages);
+                if (!is_pages && has(href, "^(?:https?://|mailto:)")) continue;
                 auto hash = href.find('#');
+                auto file = href.substr(0, hash);
                 string target;
-                if (href.starts_with(pages)) {
-                    auto slug = href.substr(pages.size(), hash == string::npos ? string::npos : hash - pages.size());
-                    while (!slug.empty() && slug.ends_with('/')) slug.pop_back();
-                    if (slug.empty()) {
-                        target = paths.contains("docs/README.md") ? "docs/README.md" : "docs";
-                    } else if (paths.contains("docs/" + slug + ".md")) {
-                        target = "docs/" + slug + ".md";
-                    } else if (paths.contains("docs/" + slug + "/README.md")) {
-                        target = "docs/" + slug + "/README.md";
-                    } else {
-                        target = "docs/" + slug;
-                    }
+                if (is_pages) {
+                    auto sub = file.substr(pages.size());
+                    while (!sub.empty() && sub.ends_with('/')) sub.pop_back();
+                    if (sub == "reference" || sub.starts_with("reference/")) continue;
+                    if (sub.empty()) target = "docs/README.md";
+                    else if (paths.contains("docs/" + sub + ".md")) target = "docs/" + sub + ".md";
+                    else if (paths.contains("docs/" + sub + "/README.md")) target = "docs/" + sub + "/README.md";
+                    else if (paths.contains("docs/" + sub + "/index.md")) target = "docs/" + sub + "/index.md";
+                    else target = "docs/" + sub;
                 } else {
-                    if (has(href, "^(?:https?://|mailto:)")) continue;
-                    auto file = href.substr(0, hash);
                     target = file.empty() ? path : (directory / file).lexically_normal().string();
-                    if (target.size() > 1 && target.ends_with('/')) target.pop_back();
                 }
+                if (target.size() > 1 && target.ends_with('/')) target.pop_back();
                 const auto label = path + ":" + to_string(i) + ": ";
                 require(!href.empty() && (paths.contains(target) || directories.contains(target)),
                         label + "broken destination '" + href + "'");

@@ -1,10 +1,11 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { CheckCircle2, Download, FileText, Pause, Play, Sparkles } from "lucide-react";
-import { api, apiJson, apiUrl, downloadBlob, downloadBoundFile } from "../api/client";
+import { ArrowDown, CheckCircle2, Download, FileText, Pause, Play, Sparkles } from "lucide-react";
+import { api, apiJson, apiUrl, downloadBlob, downloadBoundFile, isAbortError } from "../api/client";
 import type {
   EngineAttemptReport,
   EngineAttempts,
+  EngineEvent,
   EngineEvents,
   EngineLogs,
   EngineProducts as ProductPage,
@@ -27,8 +28,10 @@ import {
   Empty,
   ErrorNotice,
   Field,
+  InlineNotice,
   Input,
   KeyValue,
+  Loading,
   PageHeader,
   Panel,
   RuntimeVerificationDisclosure,
@@ -42,6 +45,7 @@ import {
 import { ModelView } from "./Viewer";
 import {
   allowZeroInputsForOperation,
+  appendTailEntries,
   assertProductMatchesReceipt,
   autoBindInputFilename,
   buildEngineActionOptions,
@@ -49,10 +53,17 @@ import {
   buildInlineRecipe,
   buildNativeMeshModel,
   buildSimpleModeRecipe,
+  describeActiveLogFilters,
+  fetchAllAttemptLogs,
   filterCompletedWfrowsRuns,
   formatEngineEvent,
+  formatStructuredLogLine,
   GPU_SAMPLE_RECIPE as gpuSample,
   initialFormStateForOperation,
+  LIVE_TAIL_MAX_ITEMS,
+  LOG_EXPORT_MAX_LINES,
+  LOG_EXPORT_MAX_PAGES,
+  LOG_EXPORT_PAGE_LIMIT,
   PRODUCT_ENDPOINT as productEndpoint,
   SAMPLE_RECIPE as sample,
   SIMPLE_WORKFLOW_PRESETS,
@@ -61,6 +72,7 @@ import {
   type ComputeMode,
   type EngineOperation as Operation,
   type EngineRun,
+  type LogExportProgress,
 } from "./engineHelpers";
 
 const PRESET_ICONS = {
@@ -175,6 +187,8 @@ export function EngineProducts({ project, run }: { project: string; run: EngineR
   );
 }
 
+const ATTEMPT_PAGE_LIMIT = 50;
+
 export function AttemptHistory({
   project,
   run,
@@ -190,29 +204,148 @@ export function AttemptHistory({
   const [offset, setOffset] = useState(0);
   const [offsetHistory, setOffsetHistory] = useState<number[]>([]);
   const [autoFollow, setAutoFollow] = useState(true);
+  const [isManualPage, setIsManualPage] = useState(false);
+  const [isPinnedToBottom, setIsPinnedToBottom] = useState(true);
+  const [eventTail, setEventTail] = useState<EngineEvent[]>([]);
+  const [logTail, setLogTail] = useState<EngineEvent[]>([]);
+  const [eventTailCursor, setEventTailCursor] = useState(0);
+  const [logTailCursor, setLogTailCursor] = useState(0);
+  const [lastEventPage, setLastEventPage] = useState<EngineEvents | null>(null);
+  const [lastLogPage, setLastLogPage] = useState<EngineLogs | null>(null);
   const [logLevel, setLogLevel] = useState("");
   const [logStage, setLogStage] = useState("");
   const [logComponent, setLogComponent] = useState("");
   const [includeHeartbeats, setIncludeHeartbeats] = useState(false);
-  const path = { project_id: project, run_id: run.run_id };
+  const [exportProgress, setExportProgress] = useState<LogExportProgress | null>(null);
+  const [exportTruncated, setExportTruncated] = useState(false);
+  const [exportError, setExportError] = useState<unknown>(null);
 
-  const resetPagination = () => {
+  const eventListRef = useRef<HTMLOListElement | null>(null);
+  const logListRef = useRef<HTMLOListElement | null>(null);
+  const lastIngestedEventsRef = useRef<EngineEvents | undefined>(undefined);
+  const lastIngestedLogsRef = useRef<EngineLogs | undefined>(undefined);
+  const exportAbortRef = useRef<AbortController | null>(null);
+  const attemptIdentityRef = useRef(`${project}:${run.run_id}`);
+  const path = { project_id: project, run_id: run.run_id };
+  const trimmedLogStage = logStage.trim();
+  const trimmedLogComponent = logComponent.trim();
+
+  const cancelLogExport = () => {
+    exportAbortRef.current?.abort();
+    exportAbortRef.current = null;
+    setExportProgress(null);
+  };
+
+  useEffect(() => {
+    return () => {
+      exportAbortRef.current?.abort();
+      exportAbortRef.current = null;
+    };
+  }, []);
+
+  const resetPagination = (options?: { cancelExport?: boolean }) => {
     setOffset(0);
     setOffsetHistory([]);
+    setIsManualPage(false);
+    setIsPinnedToBottom(true);
+    setEventTail([]);
+    setLogTail([]);
+    setEventTailCursor(0);
+    setLogTailCursor(0);
+    setLastEventPage(null);
+    setLastLogPage(null);
+    lastIngestedEventsRef.current = undefined;
+    lastIngestedLogsRef.current = undefined;
+    if (options?.cancelExport) {
+      cancelLogExport();
+      setExportTruncated(false);
+      setExportError(null);
+    }
+  };
+
+  useEffect(() => {
+    const nextIdentity = `${project}:${run.run_id}`;
+    if (attemptIdentityRef.current === nextIdentity) return;
+    attemptIdentityRef.current = nextIdentity;
+    setAttempt(run.attempt_id);
+    setCursor(null);
+    setLogLevel("");
+    setLogStage("");
+    setLogComponent("");
+    setIncludeHeartbeats(false);
+    resetPagination({ cancelExport: true });
+  }, [project, run.run_id, run.attempt_id]);
+
+  const clearLogFilters = () => {
+    setLogLevel("");
+    setLogStage("");
+    setLogComponent("");
+    setIncludeHeartbeats(false);
+    resetPagination({ cancelExport: true });
   };
 
   const goNext = (nextCursor: number) => {
-    setOffsetHistory((prev) => [...prev, offset]);
+    setAutoFollow(false);
+    setIsManualPage(true);
+    setIsPinnedToBottom(true);
+    setOffsetHistory((prev) => [...prev.slice(-99), offset]);
     setOffset(nextCursor);
   };
 
   const goPrevious = () => {
+    setAutoFollow(false);
+    setIsManualPage(true);
+    setIsPinnedToBottom(true);
     setOffsetHistory((prev) => {
       if (!prev.length) return prev;
       const previousOffset = prev[prev.length - 1];
       setOffset(previousOffset);
       return prev.slice(0, -1);
     });
+  };
+
+  const scrollActiveListToBottom = () => {
+    const el = view === "events" ? eventListRef.current : view === "logs" ? logListRef.current : null;
+    if (el) el.scrollTop = el.scrollHeight;
+  };
+
+  const resumeLiveTail = () => {
+    const tailCursor = view === "events" ? eventTailCursor : view === "logs" ? logTailCursor : offset;
+    const resumeCursor = Math.max(tailCursor, offset);
+    if (isManualPage && offset > tailCursor) {
+      if (view === "events") {
+        if (events.data?.events?.length) {
+          setEventTail((prev) => appendTailEntries(prev, events.data.events, LIVE_TAIL_MAX_ITEMS));
+        }
+        setEventTailCursor(resumeCursor);
+      } else if (view === "logs") {
+        if (logs.data?.logs?.length) {
+          setLogTail((prev) => appendTailEntries(prev, logs.data.logs, LIVE_TAIL_MAX_ITEMS));
+        }
+        setLogTailCursor(resumeCursor);
+      }
+    }
+    setAutoFollow(true);
+    setIsManualPage(false);
+    setIsPinnedToBottom(true);
+    if (isManualPage && resumeCursor !== offset) {
+      setOffset(resumeCursor);
+    }
+    scrollActiveListToBottom();
+  };
+
+  const toggleAutoFollow = () => {
+    if (autoFollow) {
+      setAutoFollow(false);
+    } else {
+      resumeLiveTail();
+    }
+  };
+
+  const handleTailScroll = (el: HTMLOListElement) => {
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const atBottom = distanceFromBottom <= 24;
+    setIsPinnedToBottom((prev) => (prev === atBottom ? prev : atBottom));
   };
 
   const history = useQuery({
@@ -230,7 +363,7 @@ export function AttemptHistory({
     queryFn: () =>
       api<EngineEvents>(
         "engine_attempt_events_v1_projects__project_id__engine_runs__run_id__attempts__attempt_id__events_get",
-        { path: { ...path, attempt_id: attempt }, query: { cursor: offset } },
+        { path: { ...path, attempt_id: attempt }, query: { cursor: offset, limit: ATTEMPT_PAGE_LIMIT } },
       ),
     refetchInterval: (q) => (autoFollow && q.state.data?.terminal === false ? 2500 : false),
     retry: false,
@@ -243,8 +376,8 @@ export function AttemptHistory({
       attempt,
       offset,
       logLevel,
-      logStage,
-      logComponent,
+      trimmedLogStage,
+      trimmedLogComponent,
       includeHeartbeats,
     ],
     enabled: view === "logs",
@@ -255,9 +388,10 @@ export function AttemptHistory({
           path: { ...path, attempt_id: attempt },
           query: {
             cursor: offset,
+            limit: ATTEMPT_PAGE_LIMIT,
             ...(logLevel ? { level: logLevel } : {}),
-            ...(logStage ? { stage: logStage } : {}),
-            ...(logComponent ? { component: logComponent } : {}),
+            ...(trimmedLogStage ? { stage: trimmedLogStage } : {}),
+            ...(trimmedLogComponent ? { component: trimmedLogComponent } : {}),
             heartbeats: includeHeartbeats,
           },
         },
@@ -276,37 +410,161 @@ export function AttemptHistory({
     refetchInterval: (q) => (autoFollow && q.state.data?.terminal === false ? 2500 : false),
     retry: false,
   });
-  const page = events.data;
-  const logPage = logs.data;
+
+  useEffect(() => {
+    const data = events.data;
+    if (!data || view !== "events") return;
+    setLastEventPage(data);
+    if (isManualPage) return;
+    if (lastIngestedEventsRef.current !== data) {
+      lastIngestedEventsRef.current = data;
+      if (data.events.length) {
+        setEventTail((prev) => appendTailEntries(prev, data.events, LIVE_TAIL_MAX_ITEMS));
+      }
+    }
+    const next = data.next_cursor;
+    if (autoFollow && next != null && next > offset) {
+      setEventTailCursor(next);
+      setOffsetHistory((prev) => (prev[prev.length - 1] === offset ? prev : [...prev.slice(-99), offset]));
+      setOffset(next);
+    } else if (offset > eventTailCursor) {
+      setEventTailCursor(offset);
+    }
+  }, [events.data, view, autoFollow, isManualPage, offset, eventTailCursor]);
+
+  useEffect(() => {
+    const data = logs.data;
+    if (!data || view !== "logs") return;
+    setLastLogPage(data);
+    if (isManualPage) return;
+    if (lastIngestedLogsRef.current !== data) {
+      lastIngestedLogsRef.current = data;
+      if (data.logs.length) {
+        setLogTail((prev) => appendTailEntries(prev, data.logs, LIVE_TAIL_MAX_ITEMS));
+      }
+    }
+    const next = data.next_cursor;
+    if (autoFollow && next != null && next > offset) {
+      setLogTailCursor(next);
+      setOffsetHistory((prev) => (prev[prev.length - 1] === offset ? prev : [...prev.slice(-99), offset]));
+      setOffset(next);
+    } else if (offset > logTailCursor) {
+      setLogTailCursor(offset);
+    }
+  }, [logs.data, view, autoFollow, isManualPage, offset, logTailCursor]);
+
+  const page = isManualPage ? events.data : (events.data ?? lastEventPage ?? undefined);
+  const logPage = isManualPage ? logs.data : (logs.data ?? lastLogPage ?? undefined);
   const rep = report.data;
 
-  const formatLogLine = (item: EngineLogs["logs"][number]) =>
-    `${item.ts ? `[${item.ts}] ` : ""}${item.level ? `[${item.level}] ` : ""}${item.component ? `[${item.component}] ` : ""}${item.message ?? formatEngineEvent(item).message}`;
+  const displayedEvents = isManualPage
+    ? (events.data?.events ?? [])
+    : eventTail.length > 0
+      ? eventTail
+      : (page?.events ?? []);
 
-  const downloadLoadedLogs = () => {
-    const lines = (logPage?.logs ?? []).map(formatLogLine).join("\n");
-    downloadBlob(new Blob([lines], { type: "text/plain" }), `${run.run_id}-${attempt}-logs.log`);
+  const displayedLogs = isManualPage ? (logs.data?.logs ?? []) : logTail.length > 0 ? logTail : (logPage?.logs ?? []);
+
+  useEffect(() => {
+    if (!autoFollow || isManualPage || !isPinnedToBottom) return;
+    const el = view === "events" ? eventListRef.current : view === "logs" ? logListRef.current : null;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [view, autoFollow, isManualPage, isPinnedToBottom, displayedEvents, displayedLogs]);
+
+  const activeLogFilters = describeActiveLogFilters({
+    level: logLevel,
+    stage: logStage,
+    component: logComponent,
+    heartbeats: includeHeartbeats,
+  });
+  const hasActiveLogFilters = activeLogFilters.length > 0;
+
+  const downloadAllLogs = async () => {
+    if (exportProgress) return;
+    cancelLogExport();
+    const controller = new AbortController();
+    exportAbortRef.current = controller;
+    setExportError(null);
+    setExportTruncated(false);
+    setExportProgress({ pagesFetched: 0, linesFetched: 0 });
+    try {
+      const result = await fetchAllAttemptLogs({
+        signal: controller.signal,
+        pageLimit: LOG_EXPORT_PAGE_LIMIT,
+        maxPages: LOG_EXPORT_MAX_PAGES,
+        maxLines: LOG_EXPORT_MAX_LINES,
+        onProgress: (progress) => {
+          if (exportAbortRef.current === controller) {
+            setExportProgress(progress);
+          }
+        },
+        fetchPage: (pageCursor, limit, signal) =>
+          api<EngineLogs>(
+            "engine_attempt_logs_v1_projects__project_id__engine_runs__run_id__attempts__attempt_id__logs_get",
+            {
+              path: { ...path, attempt_id: attempt },
+              query: {
+                cursor: pageCursor,
+                limit,
+                ...(logLevel ? { level: logLevel } : {}),
+                ...(trimmedLogStage ? { stage: trimmedLogStage } : {}),
+                ...(trimmedLogComponent ? { component: trimmedLogComponent } : {}),
+                heartbeats: includeHeartbeats,
+              },
+              signal,
+            },
+          ),
+      });
+      if (exportAbortRef.current !== controller || controller.signal.aborted) return;
+      setExportTruncated(result.truncated);
+      downloadBlob(new Blob([result.lines.join("\n")], { type: "text/plain" }), `${run.run_id}-${attempt}-logs.log`);
+    } catch (reason) {
+      if (!isAbortError(reason) && exportAbortRef.current === controller) {
+        setExportError(reason);
+      }
+    } finally {
+      if (exportAbortRef.current === controller) {
+        exportAbortRef.current = null;
+        setExportProgress(null);
+      }
+    }
   };
 
   const hasPrevious = offsetHistory.length > 0;
-  const hasNextEvents = Boolean(page && page.next_cursor !== null && page.next_cursor > offset);
-  const hasNextLogs = Boolean(logPage && logPage.next_cursor !== null && logPage.next_cursor > offset);
+  const hasNextEvents = Boolean(
+    page &&
+    page.next_cursor !== null &&
+    page.next_cursor > offset &&
+    (page.terminal || page.events.length >= ATTEMPT_PAGE_LIMIT),
+  );
+  const hasNextLogs = Boolean(
+    logPage &&
+    logPage.next_cursor !== null &&
+    logPage.next_cursor > offset &&
+    (logPage.terminal || logPage.logs.length >= ATTEMPT_PAGE_LIMIT),
+  );
 
   const followToggle = (
-    <Button
-      size="sm"
-      variant={autoFollow ? "primary" : "subtle"}
-      aria-pressed={autoFollow}
-      onClick={() => setAutoFollow((value) => !value)}
-    >
+    <Button size="sm" variant={autoFollow ? "primary" : "subtle"} aria-pressed={autoFollow} onClick={toggleAutoFollow}>
       {autoFollow ? (
         <Pause className="size-3.5" aria-hidden="true" />
       ) : (
         <Play className="size-3.5" aria-hidden="true" />
       )}
-      {autoFollow ? "Follow output" : "Paused"}
+      {autoFollow ? "Pause output" : "Follow output"}
     </Button>
   );
+
+  const jumpToLatestButton = !isPinnedToBottom ? (
+    <button
+      type="button"
+      onClick={resumeLiveTail}
+      className="absolute right-3 bottom-3 z-10 inline-flex items-center gap-1.5 rounded-full border border-border bg-card/95 px-3 py-1.5 text-xs font-medium text-stone-200 shadow-lg backdrop-blur-sm transition-colors hover:bg-stone-800 hover:text-white"
+    >
+      <ArrowDown className="size-3.5 text-stone-400" aria-hidden="true" />
+      Jump to latest
+    </button>
+  ) : null;
 
   const attemptBar = (
     <div className="space-y-2">
@@ -338,7 +596,7 @@ export function AttemptHistory({
                 aria-pressed={activeAttempt}
                 onClick={() => {
                   setAttempt(item.attempt_id);
-                  resetPagination();
+                  resetPagination({ cancelExport: true });
                 }}
               >
                 {item.command} · {item.submitted_at} · {item.attempt_id}
@@ -362,7 +620,7 @@ export function AttemptHistory({
       onValueChange={(next) => {
         if (next === "events" || next === "logs" || next === "report") {
           setView(next);
-          resetPagination();
+          resetPagination({ cancelExport: true });
         }
       }}
       headerExtra={<span className="break-all font-mono text-xs text-muted-foreground">{attempt}</span>}
@@ -374,11 +632,19 @@ export function AttemptHistory({
           content: (
             <div className="space-y-3">
               {events.error ? <ErrorNotice error={events.error} onRetry={() => void events.refetch()} /> : null}
+              {events.isPending && !page ? <Loading label="Loading events" /> : null}
               {page ? (
                 <>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                       <Badge tone={nativeStatusTone(page.status)}>{page.status}</Badge>
+                      {displayedEvents.length > 0 ? (
+                        <span className="font-mono tabular-nums">
+                          {!isManualPage && autoFollow && page.terminal === false
+                            ? `Streaming tail · ${displayedEvents.length} events`
+                            : `${displayedEvents.length} events`}
+                        </span>
+                      ) : null}
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       {followToggle}
@@ -402,27 +668,44 @@ export function AttemptHistory({
                       {page.diagnostic.field}: {page.diagnostic.hint}
                     </p>
                   ) : null}
-                  <ol className="divide-y divide-border/50 overflow-auto rounded-md border border-border/60 bg-black/20 font-mono text-xs">
-                    {page.events.map((item, index) => {
-                      const formatted = formatEngineEvent(item);
-                      const levelTone =
-                        formatted.level === "ERROR" || formatted.level === "CRITICAL"
-                          ? "bad"
-                          : formatted.level === "WARN"
-                            ? "warn"
-                            : "neutral";
-                      return (
-                        <li key={item.seq ?? index} className="flex flex-wrap items-center gap-2 px-3 py-1.5">
-                          {formatted.timestamp ? (
-                            <span className="shrink-0 text-muted-foreground tabular-nums">{formatted.timestamp}</span>
-                          ) : null}
-                          {formatted.stage ? <Badge tone="neutral">{formatted.stage}</Badge> : null}
-                          {formatted.level ? <Badge tone={levelTone}>{formatted.level}</Badge> : null}
-                          <span className="min-w-0 break-words text-stone-200">{formatted.message}</span>
-                        </li>
-                      );
-                    })}
-                  </ol>
+                  {displayedEvents.length > 0 ? (
+                    <div className="relative">
+                      <ol
+                        ref={eventListRef}
+                        onScroll={(e) => handleTailScroll(e.currentTarget)}
+                        className="max-h-[480px] divide-y divide-border/50 overflow-y-auto rounded-md border border-border/60 bg-black/20 font-mono text-xs"
+                      >
+                        {displayedEvents.map((item, index) => {
+                          const formatted = formatEngineEvent(item);
+                          const levelTone =
+                            formatted.level === "ERROR" || formatted.level === "CRITICAL"
+                              ? "bad"
+                              : formatted.level === "WARN"
+                                ? "warn"
+                                : "neutral";
+                          return (
+                            <li key={item.seq ?? index} className="flex flex-wrap items-center gap-2 px-3 py-1.5">
+                              {formatted.timestamp ? (
+                                <span className="shrink-0 text-muted-foreground tabular-nums">
+                                  {formatted.timestamp}
+                                </span>
+                              ) : null}
+                              {formatted.stage ? <Badge tone="neutral">{formatted.stage}</Badge> : null}
+                              {formatted.level ? <Badge tone={levelTone}>{formatted.level}</Badge> : null}
+                              <span className="min-w-0 break-words text-stone-200">{formatted.message}</span>
+                            </li>
+                          );
+                        })}
+                      </ol>
+                      {jumpToLatestButton}
+                    </div>
+                  ) : (
+                    <Empty title={page.terminal ? "No events recorded" : "No events yet"}>
+                      {page.terminal
+                        ? "This attempt did not emit any events."
+                        : "Events will appear here as this attempt progresses."}
+                    </Empty>
+                  )}
                 </>
               ) : null}
             </div>
@@ -440,7 +723,7 @@ export function AttemptHistory({
                     value={logLevel}
                     onChange={(e) => {
                       setLogLevel(e.target.value);
-                      resetPagination();
+                      resetPagination({ cancelExport: true });
                     }}
                   >
                     <option value="">All</option>
@@ -458,7 +741,7 @@ export function AttemptHistory({
                     value={logStage}
                     onChange={(e) => {
                       setLogStage(e.target.value);
-                      resetPagination();
+                      resetPagination({ cancelExport: true });
                     }}
                   />
                 </Field>
@@ -469,7 +752,7 @@ export function AttemptHistory({
                     value={logComponent}
                     onChange={(e) => {
                       setLogComponent(e.target.value);
-                      resetPagination();
+                      resetPagination({ cancelExport: true });
                     }}
                   />
                 </Field>
@@ -479,17 +762,34 @@ export function AttemptHistory({
                     checked={includeHeartbeats}
                     onChange={(e) => {
                       setIncludeHeartbeats(e.target.checked);
-                      resetPagination();
+                      resetPagination({ cancelExport: true });
                     }}
                   />
                   Heartbeats
                 </label>
               </div>
               {logs.error ? <ErrorNotice error={logs.error} onRetry={() => void logs.refetch()} /> : null}
+              {exportError ? <ErrorNotice error={exportError} onRetry={() => void downloadAllLogs()} /> : null}
+              {exportTruncated ? (
+                <InlineNotice tone="warning">
+                  Export reached the client limit ({LOG_EXPORT_MAX_LINES.toLocaleString()} lines /{" "}
+                  {LOG_EXPORT_MAX_PAGES} pages). Narrow the filters to export a specific subset.
+                </InlineNotice>
+              ) : null}
+              {logs.isPending && !logPage ? <Loading label="Loading structured logs" /> : null}
               {logPage ? (
                 <>
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <Badge tone={nativeStatusTone(logPage.status)}>{logPage.status}</Badge>
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                      <Badge tone={nativeStatusTone(logPage.status)}>{logPage.status}</Badge>
+                      {displayedLogs.length > 0 ? (
+                        <span className="font-mono tabular-nums">
+                          {!isManualPage && autoFollow && logPage.terminal === false
+                            ? `Streaming tail · ${displayedLogs.length} lines`
+                            : `${displayedLogs.length} lines`}
+                        </span>
+                      ) : null}
+                    </div>
                     <div className="flex flex-wrap items-center gap-2">
                       {followToggle}
                       <Button size="sm" variant="subtle" disabled={!hasPrevious} onClick={goPrevious}>
@@ -505,19 +805,56 @@ export function AttemptHistory({
                       >
                         Next logs
                       </Button>
-                      <Button size="sm" variant="ghost" disabled={!logPage.logs.length} onClick={downloadLoadedLogs}>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={!displayedLogs.length || Boolean(exportProgress)}
+                        onClick={() => void downloadAllLogs()}
+                      >
                         <Download className="size-3.5" aria-hidden="true" />
-                        Download logs
+                        {exportProgress ? `Exporting… (${exportProgress.linesFetched} lines)` : "Download logs"}
                       </Button>
                     </div>
                   </div>
-                  <ol className="overflow-auto rounded-md border border-border/60 bg-black/20 p-2 font-mono text-xs">
-                    {logPage.logs.map((item, index) => (
-                      <li key={item.seq ?? index} className="py-0.5">
-                        {formatLogLine(item)}
-                      </li>
-                    ))}
-                  </ol>
+                  {displayedLogs.length > 0 ? (
+                    <div className="relative">
+                      <ol
+                        ref={logListRef}
+                        onScroll={(e) => handleTailScroll(e.currentTarget)}
+                        className="max-h-[480px] space-y-0.5 overflow-y-auto rounded-md border border-border/60 bg-black/20 p-2 font-mono text-xs tabular-nums"
+                      >
+                        {displayedLogs.map((item, index) => (
+                          <li
+                            key={item.seq ?? index}
+                            className="flex items-start gap-3 rounded px-2 py-0.5 hover:bg-white/[0.04]"
+                          >
+                            {item.seq != null ? (
+                              <span className="w-8 shrink-0 select-none text-right text-stone-500">{item.seq}</span>
+                            ) : null}
+                            <span className="min-w-0 break-words text-stone-200">{formatStructuredLogLine(item)}</span>
+                          </li>
+                        ))}
+                      </ol>
+                      {jumpToLatestButton}
+                    </div>
+                  ) : hasActiveLogFilters ? (
+                    <Empty
+                      title="No matching structured logs"
+                      action={
+                        <Button size="sm" variant="subtle" onClick={clearLogFilters}>
+                          Clear filters
+                        </Button>
+                      }
+                    >
+                      No log lines matched the active filters ({activeLogFilters.join(", ")}).
+                    </Empty>
+                  ) : (
+                    <Empty title={logPage.terminal ? "No structured logs recorded" : "No structured logs yet"}>
+                      {logPage.terminal
+                        ? "This attempt did not emit any structured logs."
+                        : "Structured log lines will appear here as this attempt runs."}
+                    </Empty>
+                  )}
                 </>
               ) : null}
             </div>
@@ -529,6 +866,7 @@ export function AttemptHistory({
           content: (
             <div className="space-y-3">
               {report.error ? <ErrorNotice error={report.error} onRetry={() => void report.refetch()} /> : null}
+              {report.isPending && !rep ? <Loading label="Loading report" /> : null}
               {rep ? (
                 <div className="space-y-3">
                   <KeyValue
@@ -591,6 +929,8 @@ export function AttemptHistory({
                     </pre>
                   </details>
                 </div>
+              ) : !report.isPending && !report.error ? (
+                <Empty title="No report available">Attempt report data is not available yet.</Empty>
               ) : null}
             </div>
           ),

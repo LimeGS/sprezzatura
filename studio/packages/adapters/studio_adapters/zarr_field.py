@@ -16,7 +16,11 @@ import os
 import re
 import socket
 import struct
+import threading
+import time
 import uuid
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from copy import deepcopy
 from pathlib import Path
 from urllib.parse import unquote, urljoin, urlsplit
@@ -30,6 +34,75 @@ from numcodecs.blosc import VERSION_STRING, list_compressors
 MAX_METADATA = 8 << 20
 MAX_CHUNK = 32 << 20
 SCHEMA = "studio-zarr-stream-v1"
+DEFAULT_PREFETCH_WORKERS = 8
+DEFAULT_DNS_TTL_SECONDS = 60.0
+_MAX_HOST_LOCKS = 256
+_CACHE_NAME_RE = re.compile(r"[0-9a-f]{64}-[0-9a-f]{64}")
+
+
+class _PrefetchCancelled(Exception):
+    """Internal signal to stop in-flight prefetch workers after an error."""
+
+
+class _DNSCache:
+    """Thread-safe short-TTL cache of verified public hostnames."""
+
+    def __init__(self, ttl: float = DEFAULT_DNS_TTL_SECONDS):
+        self._ttl = ttl
+        self._lock = threading.Lock()
+        self._host_locks: dict[str, threading.Lock] = {}
+        self._verified: dict[str, float] = {}
+        self._generation = 0
+
+    def _prune_locked(self, now: float) -> None:
+        expired = [h for h, exp in self._verified.items() if now >= exp]
+        for h in expired:
+            self._verified.pop(h, None)
+        if len(self._host_locks) >= _MAX_HOST_LOCKS:
+            for h in list(self._host_locks):
+                if h not in self._verified and not self._host_locks[h].locked():
+                    self._host_locks.pop(h, None)
+
+    def _lock_for(self, host: str, now: float) -> threading.Lock:
+        with self._lock:
+            lock = self._host_locks.get(host)
+            if lock is None:
+                self._prune_locked(now)
+                lock = threading.Lock()
+                if len(self._host_locks) < _MAX_HOST_LOCKS:
+                    self._host_locks[host] = lock
+            return lock
+
+    def verify(self, host: str, check) -> None:
+        now = time.monotonic()
+        with self._lock:
+            expires_at = self._verified.get(host)
+            if expires_at is not None and now < expires_at:
+                return
+            gen = self._generation
+        host_lock = self._lock_for(host, now)
+        with host_lock:
+            now = time.monotonic()
+            with self._lock:
+                expires_at = self._verified.get(host)
+                if expires_at is not None and now < expires_at:
+                    return
+            try:
+                check(host)
+            except BaseException:
+                with self._lock:
+                    if host not in self._verified and self._host_locks.get(host) is host_lock:
+                        self._host_locks.pop(host, None)
+                raise
+            with self._lock:
+                if self._generation == gen:
+                    self._verified[host] = time.monotonic() + self._ttl
+
+    def clear(self) -> None:
+        with self._lock:
+            self._generation += 1
+            self._verified.clear()
+            self._host_locks.clear()
 
 
 def _json(raw):
@@ -73,7 +146,16 @@ def _member(path):
     return path
 
 
-def _safe_url(url, *, redirect=False, dns=False):
+def _check_public_dns(host):
+    try:
+        addresses = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+    except socket.gaierror:
+        raise ValueError("stream host is unavailable") from None
+    if not addresses or any(not ipaddress.ip_address(row[4][0]).is_global for row in addresses):
+        raise ValueError("private stream network destination")
+
+
+def _safe_url(url, *, redirect=False, dns=False, dns_cache=None):
     p = urlsplit(url)
     path = unquote(p.path, errors="strict") if redirect else p.path
     host = p.hostname or ""
@@ -96,20 +178,20 @@ def _safe_url(url, *, redirect=False, dns=False):
     ):
         raise ValueError("unsafe stream URL; use a public HTTPS Hugging Face dataset without credentials")
     if dns:
-        try:
-            addresses = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
-        except socket.gaierror:
-            raise ValueError("stream host is unavailable") from None
-        if not addresses or any(not ipaddress.ip_address(row[4][0]).is_global for row in addresses):
-            raise ValueError("private stream network destination")
+        if dns_cache is not None:
+            dns_cache.verify(host, _check_public_dns)
+        else:
+            _check_public_dns(host)
     return url
 
 
-def _fetch(client, url, limit, *, optional=False):
+def _fetch(client, url, limit, *, optional=False, dns_cache=None, cancel=None):
     # Redirect locations and signed queries are never persisted or included in errors.
     try:
         for _ in range(6):
-            _safe_url(url, redirect=True, dns=True)
+            if cancel is not None and cancel.is_set():
+                raise _PrefetchCancelled()
+            _safe_url(url, redirect=True, dns=True, dns_cache=dns_cache)
             with client.stream(
                 "GET", url, follow_redirects=False, timeout=20, headers={"Accept-Encoding": "identity"}, auth=None
             ) as response:
@@ -130,6 +212,8 @@ def _fetch(client, url, limit, *, optional=False):
                     raise ValueError("stream response exceeds byte budget")
                 raw = bytearray()
                 for block in response.iter_bytes(chunk_size=65536):
+                    if cancel is not None and cancel.is_set():
+                        raise _PrefetchCancelled()
                     if len(raw) + len(block) > limit:
                         raise ValueError("stream response exceeds byte budget")
                     raw.extend(block)
@@ -397,7 +481,15 @@ class ZarrFieldSource:
         )
         self._closed, self._receipts = False, set()
         self._owned = client is None
-        self._client = client or httpx.Client(trust_env=False)
+        if client is None:
+            pool_size = max(DEFAULT_PREFETCH_WORKERS, 16)
+            self._client = httpx.Client(
+                trust_env=False,
+                limits=httpx.Limits(max_connections=pool_size, max_keepalive_connections=pool_size),
+            )
+        else:
+            self._client = client
+        self._dns_cache = _DNSCache()
         self._root = Path(cache_dir)
         self._root.mkdir(parents=True, exist_ok=True)
         if any(p.is_symlink() for p in (self._root, *self._root.parents)):
@@ -406,7 +498,17 @@ class ZarrFieldSource:
             raise ValueError("cache path must not contain symlinks")
         # No lock files or sidecars: cache contents are only atomic verified objects.
         self._prefix = hashlib.sha256(json.dumps(self._descriptor, sort_keys=True).encode()).hexdigest()
-        self._evict(0)
+        self._cache_lock = threading.Lock()
+        self._cache_index: OrderedDict[str, int] = OrderedDict()
+        self._cache_bytes_used = 0
+        try:
+            with self._cache_lock:
+                self._scan_cache_locked()
+                self._evict_locked(0)
+        except BaseException:
+            if self._owned:
+                self._client.close()
+            raise
 
     @property
     def identity(self):
@@ -425,22 +527,44 @@ class ZarrFieldSource:
     def _cache_path(self, path):
         return self._root / (self._prefix + "-" + self._records[path]["sha256"])
 
-    def _evict(self, extra):
+    def _scan_cache_locked(self):
         entries = []
-        for path in self._root.iterdir():
-            if re.fullmatch("[0-9a-f]{64}-[0-9a-f]{64}", path.name):
-                if path.is_symlink() or not path.is_file():
-                    raise ValueError("unsafe stream cache object")
-                entries.append((path.stat().st_mtime_ns, path, path.stat().st_size))
-        total = sum(n for _, _, n in entries)
-        for _, path, size in sorted(entries):
-            if total + extra <= self._disk_budget:
-                break
-            path.unlink()
-            total -= size
+        with os.scandir(self._root) as it:
+            for entry in it:
+                if _CACHE_NAME_RE.fullmatch(entry.name):
+                    if entry.is_symlink() or not entry.is_file(follow_symlinks=False):
+                        raise ValueError("unsafe stream cache object")
+                    st = entry.stat(follow_symlinks=False)
+                    entries.append((st.st_mtime_ns, entry.name, st.st_size))
+        entries.sort(key=lambda item: (item[0], item[1]))
+        self._cache_index = OrderedDict((name, size) for _, name, size in entries)
+        self._cache_bytes_used = sum(self._cache_index.values())
 
-    def _object(self, path):
+    def _evict_locked(self, extra):
+        if self._cache_bytes_used + extra <= self._disk_budget:
+            return
+        resynced = False
+        while self._cache_bytes_used + extra > self._disk_budget and self._cache_index:
+            name, size = self._cache_index.popitem(last=False)
+            path = self._root / name
+            try:
+                path.unlink()
+                self._cache_bytes_used = max(0, self._cache_bytes_used - size)
+            except FileNotFoundError:
+                if not resynced:
+                    resynced = True
+                    self._scan_cache_locked()
+                else:
+                    self._cache_bytes_used = max(0, self._cache_bytes_used - size)
+
+    def _evict(self, extra):
+        with self._cache_lock:
+            self._evict_locked(extra)
+
+    def _object(self, path, *, cancel=None):
         self._check()
+        if cancel is not None and cancel.is_set():
+            raise _PrefetchCancelled()
         record = self._records[path]
         target = self._cache_path(path)
         if target.is_symlink():
@@ -450,20 +574,91 @@ class ZarrFieldSource:
                 raw = stream.read(record["bytes"] + 1)
             _verify(raw, record)
             os.utime(target, None)
+            with self._cache_lock:
+                name = target.name
+                if name in self._cache_index:
+                    self._cache_index.move_to_end(name)
+                else:
+                    self._cache_index[name] = len(raw)
+                    self._cache_bytes_used += len(raw)
             return raw
-        raw = _verify(_fetch(self._client, self._descriptor["source"]["base_url"] + path, record["bytes"]), record)
+        raw = _verify(
+            _fetch(
+                self._client,
+                self._descriptor["source"]["base_url"] + path,
+                record["bytes"],
+                dns_cache=self._dns_cache,
+                cancel=cancel,
+            ),
+            record,
+        )
+        if cancel is not None and cancel.is_set():
+            raise _PrefetchCancelled()
         if len(raw) <= self._disk_budget:
-            self._evict(len(raw))
             pending = target.with_name(target.name + "." + uuid.uuid4().hex + ".pending")
             try:
                 with pending.open("xb") as stream:
                     stream.write(raw)
                     stream.flush()
                     os.fsync(stream.fileno())
-                pending.replace(target)
+                with self._cache_lock:
+                    if cancel is not None and cancel.is_set():
+                        raise _PrefetchCancelled()
+                    if target.is_symlink():
+                        raise ValueError("unsafe stream cache symlink")
+                    existing = self._cache_index.pop(target.name, None)
+                    if existing is not None:
+                        self._cache_bytes_used = max(0, self._cache_bytes_used - existing)
+                    try:
+                        self._evict_locked(len(raw))
+                        pending.replace(target)
+                    except BaseException:
+                        if (
+                            existing is not None
+                            and target.name not in self._cache_index
+                            and target.exists()
+                            and not target.is_symlink()
+                        ):
+                            self._cache_index[target.name] = existing
+                            self._cache_bytes_used += existing
+                        raise
+                    rescan_existing = self._cache_index.pop(target.name, None)
+                    if rescan_existing is not None:
+                        self._cache_bytes_used = max(0, self._cache_bytes_used - rescan_existing)
+                    self._cache_index[target.name] = len(raw)
+                    self._cache_bytes_used += len(raw)
             finally:
                 pending.unlink(missing_ok=True)
         return raw
+
+    def _prefetch_one(self, path, cancel):
+        try:
+            self._object(path, cancel=cancel)
+        except _PrefetchCancelled:
+            return
+
+    def _prefetch(self, paths, workers):
+        cancel = threading.Event()
+        first_error = None
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = {pool.submit(self._prefetch_one, path, cancel): path for path in paths}
+            try:
+                for future in as_completed(futures):
+                    try:
+                        future.result()
+                    except BaseException as exc:
+                        if first_error is None:
+                            first_error = exc
+                            cancel.set()
+                            for pending_future in futures:
+                                pending_future.cancel()
+                        break
+            finally:
+                cancel.set()
+                for pending_future in futures:
+                    pending_future.cancel()
+        if first_error is not None:
+            raise first_error
 
     def _receipt(self, key):
         if key in self._receipts:
@@ -540,8 +735,45 @@ class ZarrFieldSource:
             default=0,
         )
         receipt_bytes = max(self._records["receipts/" + "/".join(map(str, k)) + ".json"]["bytes"] for k in keys)
-        if math.prod(shape) * 10 + max(working, receipt_bytes * 4) > self._memory_budget:
+        crop_bytes = math.prod(shape) * 10
+        if crop_bytes + max(working, receipt_bytes * 4) > self._memory_budget:
             raise ValueError("crop and decode working memory exceed memory budget")
+        missing = []
+        seen = set()
+        for key in keys:
+            if key not in self._receipts:
+                receipt_path = "receipts/" + "/".join(map(str, key)) + ".json"
+                target = self._cache_path(receipt_path)
+                if target.name not in seen:
+                    seen.add(target.name)
+                    if target.is_symlink():
+                        raise ValueError("unsafe stream cache symlink")
+                    if not target.exists():
+                        missing.append(receipt_path)
+            for array in self._arrays.values():
+                suffix = array["meta"].get("dimension_separator", ".").join(map(str, key))
+                obj_path = array["path"] + "/" + suffix
+                target = self._cache_path(obj_path)
+                if target.name not in seen:
+                    seen.add(target.name)
+                    if target.is_symlink():
+                        raise ValueError("unsafe stream cache symlink")
+                    if not target.exists():
+                        missing.append(obj_path)
+        if len(missing) > 1 and self._disk_budget > 0:
+            batch = []
+            batch_bytes = 0
+            for path in missing:
+                size = self._records[path]["bytes"]
+                if batch_bytes + size <= self._disk_budget:
+                    batch.append(path)
+                    batch_bytes += size
+            if len(batch) > 1:
+                max_obj_bytes = max(self._records[path]["bytes"] for path in batch)
+                mem_workers = max(1, (self._memory_budget - crop_bytes) // max(1, 2 * max_obj_bytes))
+                workers = min(DEFAULT_PREFETCH_WORKERS, len(batch), mem_workers)
+                if workers > 1:
+                    self._prefetch(batch, workers)
         values = np.empty(shape, np.float64)
         valid = np.ones(shape, bool)
         for key in keys:
@@ -565,6 +797,7 @@ class ZarrFieldSource:
     def close(self):
         if not self._closed and self._owned:
             self._client.close()
+        self._dns_cache.clear()
         self._receipts.clear()
         self._closed = True
 

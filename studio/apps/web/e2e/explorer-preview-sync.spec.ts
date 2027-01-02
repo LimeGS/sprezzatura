@@ -101,7 +101,7 @@ test.describe("Explorer preview sync", () => {
     await slider.fill("25");
     await expect.poll(() => requestedIndices).toEqual(["0", "12", "25"]);
     await expect.poll(() => abortedIndices).toContain("12");
-    await expect(page.getByRole("img", { name: /xy plane 25 preview/i })).toBeVisible();
+    await expect(page.getByRole("img", { name: /xy plane at z 25 preview/i })).toBeVisible();
   });
 
   test("clears stale preview immediately on source switch and on tile error", async ({ page }) => {
@@ -144,14 +144,14 @@ test.describe("Explorer preview sync", () => {
     await page.goto("/explorer");
     const artifactSelect = page.getByRole("combobox", { name: /Artifact/ });
     await artifactSelect.selectOption("art-1");
-    await expect(page.getByRole("img", { name: /xy plane 0 preview/i })).toBeVisible();
+    await expect(page.getByRole("img", { name: /xy plane at z 0 preview/i })).toBeVisible();
 
     // Switching to art-2 while art-2's tile is pending must clear art-1's image immediately.
     await artifactSelect.selectOption("art-2");
     await expect(page.getByRole("img", { name: /preview/i })).toHaveCount(0);
     await expect.poll(() => holdArt2Tile !== null).toBe(true);
     holdArt2Tile!();
-    await expect(page.getByRole("img", { name: /xy plane 0 preview/i })).toBeVisible();
+    await expect(page.getByRole("img", { name: /xy plane at z 0 preview/i })).toBeVisible();
 
     // Triggering a tile error must clear the previous image immediately.
     failSlice5 = true;

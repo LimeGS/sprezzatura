@@ -1679,3 +1679,142 @@ test("EngineScreen renders mode toggle, hides Compute mode for non-run presets, 
     env.restore();
   }
 });
+
+test("computeEngineLaunchBlockers distinguishes capabilitiesError, resourcesPending, and resourcesError", () => {
+  const capErr = computeEngineLaunchBlockers({
+    role: "operator",
+    workerStatus: undefined,
+    capabilitiesError: true,
+    requiresInput: false,
+    noAvailableRevisions: false,
+    hasMissingInputSelection: false,
+  });
+  assert.equal(capErr.blocked, true);
+  assert.ok(capErr.message?.includes("Engine worker capabilities could not be loaded"));
+  assert.ok(!capErr.message?.includes("Engine worker is offline"));
+
+  const resPending = computeEngineLaunchBlockers({
+    role: "operator",
+    workerStatus: "ONLINE",
+    requiresInput: true,
+    resourcesPending: true,
+    noAvailableRevisions: false,
+    hasMissingInputSelection: true,
+  });
+  assert.equal(resPending.blocked, true);
+  assert.ok(resPending.message?.includes("loading project assets"));
+  assert.ok(!resPending.message?.includes("select a project input revision"));
+
+  const resErr = computeEngineLaunchBlockers({
+    role: "operator",
+    workerStatus: "ONLINE",
+    requiresInput: true,
+    resourcesError: true,
+    noAvailableRevisions: false,
+    hasMissingInputSelection: true,
+  });
+  assert.equal(resErr.blocked, true);
+  assert.ok(resErr.message?.includes("project assets could not be loaded"));
+  assert.equal(resErr.showImportLink, false);
+});
+
+test("EngineScreen shows Retry on capabilities error and syncs recipe/preset across Simple and Expert switches", async () => {
+  const env = installBrowserEnv("http://localhost:5173/engine");
+  try {
+    setStudioView("simple");
+    const ops: EngineOperation[] = [
+      ...OPERATIONS,
+      {
+        invocation: "scroll run",
+        summary: "Full scroll run",
+        budget: null,
+        stages: false,
+        resume: false,
+        resume_stages: false,
+        keep_sweeps: false,
+        verify: false,
+      },
+    ];
+    const capErrQc = makeQueryClient();
+    capErrQc.setQueryData(["projects", "dev"], { projects: [PROJECT] });
+    capErrQc.setQueryData(["engine-runtime"], { operations: ops, native_operations: ops });
+    capErrQc.setQueryData(["engine-inputs", "proj-1"], { resources: [] });
+    capErrQc.setQueryData(["engine-history", "proj-1", null], { runs: [], next_cursor: null });
+    capErrQc
+      .getQueryCache()
+      .build(capErrQc, { queryKey: ["engine-capabilities"] })
+      .setState({
+        status: "error",
+        error: new ApiError(503, "CAPABILITIES_DOWN", "Capabilities endpoint failed"),
+        fetchStatus: "idle",
+      });
+    const capErrHtml = renderWithQuery(
+      <ProjectProvider>
+        <EngineScreen />
+      </ProjectProvider>,
+      capErrQc,
+    );
+    assert.ok(capErrHtml.includes("Studio service is temporarily unavailable"));
+    assert.ok(capErrHtml.includes(">Retry</button>"));
+    assert.ok(capErrHtml.includes("Engine worker capabilities could not be loaded"));
+    assert.ok(!capErrHtml.includes("Engine worker is offline"));
+
+    // Simple -> Expert preserves CUDA recipe; Expert -> Simple resets non-preset operation to run
+    const cudaQc = makeQueryClient();
+    cudaQc.setQueryData(["projects", "dev"], { projects: [PROJECT] });
+    cudaQc.setQueryData(["engine-runtime"], { operations: ops, native_operations: ops });
+    cudaQc.setQueryData(["engine-inputs", "proj-1"], { resources: [] });
+    cudaQc.setQueryData(["engine-history", "proj-1", null], { runs: [], next_cursor: null });
+    cudaQc.setQueryData(["engine-capabilities"], {
+      engine: { worker_status: "ONLINE", cuda_probe_matches: true },
+    });
+
+    const mounted = await mountWithQuery(
+      <ProjectProvider>
+        <EngineScreen />
+      </ProjectProvider>,
+      cudaQc,
+    );
+    try {
+      await act(async () => {
+        setStudioView("expert");
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      const textareas: Array<{ tagName?: string; value?: string; childNodes?: unknown[] }> = [];
+      const walk = (n: { tagName?: string; value?: string; childNodes?: unknown[] } | undefined) => {
+        if (!n) return;
+        if (n.tagName === "TEXTAREA") textareas.push(n);
+        for (const c of n.childNodes ?? []) walk(c as { tagName?: string; value?: string; childNodes?: unknown[] });
+      };
+      walk(mounted.container as unknown as { tagName?: string; value?: string; childNodes?: unknown[] });
+      assert.ok(textareas.length >= 1, "expected recipe textarea in Expert mode");
+      assert.ok(
+        (textareas[0].value ?? "").includes("cuda") || (textareas[0].value ?? "").includes("gpu"),
+        `expected CUDA recipe preserved in Expert mode, got: ${textareas[0].value}`,
+      );
+    } finally {
+      await mounted.unmount();
+    }
+
+    setStudioView("expert");
+    const mountedScroll = await mountWithQuery(
+      <ProjectProvider>
+        <EngineScreen initialOperation="scroll run" />
+      </ProjectProvider>,
+      cudaQc,
+    );
+    try {
+      await act(async () => {
+        setStudioView("simple");
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      const text = mountedScroll.container.textContent ?? "";
+      assert.ok(text.includes("Compute mode"), "expected Expert->Simple from scroll run to reset to run preset");
+    } finally {
+      await mountedScroll.unmount();
+    }
+  } finally {
+    setStudioView("simple");
+    env.restore();
+  }
+});

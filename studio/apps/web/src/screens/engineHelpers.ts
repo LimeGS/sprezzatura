@@ -523,6 +523,9 @@ export function computeEngineLaunchBlockers(args: {
   role?: string | null;
   workerStatus?: string | null;
   capabilitiesPending?: boolean;
+  capabilitiesError?: boolean;
+  resourcesPending?: boolean;
+  resourcesError?: boolean;
   providerUnavailable?: boolean;
   requiresInput: boolean;
   noAvailableRevisions: boolean;
@@ -534,15 +537,23 @@ export function computeEngineLaunchBlockers(args: {
     reasons.push("your project role is read-only (operator or admin required)");
   }
   if (args.workerStatus !== "ONLINE") {
-    reasons.push(
-      args.capabilitiesPending && !args.workerStatus ? "checking Engine worker status" : "Engine worker is offline",
-    );
+    if (args.capabilitiesError && !args.workerStatus) {
+      reasons.push("Engine worker capabilities could not be loaded");
+    } else if (args.capabilitiesPending && !args.workerStatus) {
+      reasons.push("checking Engine worker status");
+    } else {
+      reasons.push("Engine worker is offline");
+    }
   }
   if (args.providerUnavailable) {
     reasons.push("no authorized inference provider is available");
   }
   let showImportLink = false;
-  if (args.requiresInput && args.noAvailableRevisions) {
+  if (args.requiresInput && args.resourcesPending) {
+    reasons.push("loading project assets");
+  } else if (args.requiresInput && args.resourcesError) {
+    reasons.push("project assets could not be loaded");
+  } else if (args.requiresInput && args.noAvailableRevisions) {
     reasons.push("no project assets are available");
     showImportLink = true;
   } else if (args.hasMissingInputSelection) {

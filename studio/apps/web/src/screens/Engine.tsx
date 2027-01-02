@@ -1253,6 +1253,9 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
     role,
     workerStatus,
     capabilitiesPending: capabilities.isPending,
+    capabilitiesError: Boolean(capabilities.error),
+    resourcesPending: resources.isPending,
+    resourcesError: Boolean(resources.error),
     providerUnavailable: Boolean(unavailable),
     requiresInput: inputRequired,
     noAvailableRevisions: noAvailableInputsForOp,
@@ -1340,6 +1343,24 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
     setRecipe(Object.keys(nextRecipe).length === 0 ? "{}" : JSON.stringify(nextRecipe, null, 2));
   };
 
+  const prevViewRef = useRef(view);
+  useEffect(() => {
+    const previous = prevViewRef.current;
+    if (previous === view) return;
+    prevViewRef.current = view;
+    if (previous === "simple" && view === "expert") {
+      if (operation === "run") {
+        setRecipe(simpleRecipeJson);
+      }
+      return;
+    }
+    if (previous === "expert" && view === "simple") {
+      if (!SIMPLE_WORKFLOW_PRESETS.some((p) => p.operation === operation)) {
+        selectSimplePreset("run");
+      }
+    }
+  });
+
   const selectSimpleRevision = (revisionId: string) => {
     const resource = availableResources.find((r) => r.latest_revision_id === revisionId);
     const boundName = autoBindInputFilename(resource?.name, operation, selected?.input_fields);
@@ -1402,6 +1423,7 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
         }
       />
       {resources.error && <ErrorNotice error={resources.error} onRetry={() => void resources.refetch()} />}
+      {capabilities.error && <ErrorNotice error={capabilities.error} onRetry={() => void capabilities.refetch()} />}
       {runtime.error && <ErrorNotice error={runtime.error} onRetry={() => void runtime.refetch()} />}
       {submit.error && <ErrorNotice error={submit.error} onRetry={() => submit.mutate()} />}
       {runId ? (

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowDown, Search } from "lucide-react";
 import { api } from "../api/client";
@@ -101,10 +101,20 @@ export function NativeRunsScreen() {
   const [statusFilter, setStatusFilter] = useState("");
   const [search, setSearch] = useState("");
   const trimmedSearch = search.trim();
+  const [debouncedSearch, setDebouncedSearch] = useState(trimmedSearch);
+
+  useEffect(() => {
+    if (!trimmedSearch) {
+      setDebouncedSearch("");
+      return;
+    }
+    const timer = window.setTimeout(() => setDebouncedSearch(trimmedSearch), 200);
+    return () => window.clearTimeout(timer);
+  }, [trimmedSearch]);
 
   const history = useQuery({
-    queryKey: ["engine-runs", project.id, cursor, statusFilter, trimmedSearch],
-    queryFn: () =>
+    queryKey: ["engine-runs", project.id, cursor, statusFilter, debouncedSearch],
+    queryFn: ({ signal }) =>
       api<{ runs: EngineRunSummary[]; next_cursor: string | null }>(
         "list_engine_runs_v1_projects__project_id__engine_runs_get",
         {
@@ -113,8 +123,9 @@ export function NativeRunsScreen() {
             cursor,
             limit: 100,
             status: statusFilter || undefined,
-            q: trimmedSearch || undefined,
+            q: debouncedSearch || undefined,
           },
+          signal,
         },
       ),
     refetchInterval: (q) => (q.state.data?.runs.some((r) => isNativeActiveStatus(r.status)) ? 2500 : false),

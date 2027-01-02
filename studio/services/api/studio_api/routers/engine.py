@@ -72,21 +72,6 @@ def list_engine_runs(
 ) -> dict:
     """List project jobs newest-first by submission recency. Supply next_cursor to read another page."""
     folder = project_dir(context.project.id)
-    latest = (
-        select(func.max(AuditEvent.id).label("latest_id"))
-        .where(
-            AuditEvent.project_id == context.project.id,
-            AuditEvent.action == "engine.submit",
-            AuditEvent.object_type == "engine_run",
-        )
-        .group_by(AuditEvent.object_id)
-        .subquery()
-    )
-    base_query = (
-        select(AuditEvent.object_id, AuditEvent.id, AuditEvent.created_at)
-        .join(latest, AuditEvent.id == latest.c.latest_id)
-        .order_by(AuditEvent.id.desc())
-    )
     after_id: int | None = None
     if cursor:
         after_id = session.scalar(
@@ -103,21 +88,45 @@ def list_engine_runs(
     status_filter = status.strip().upper() if status and status.strip() else None
     search_filter = q.strip().lower() if q and q.strip() else None
     batch_size = max(limit + 1, 50)
+    max_db_scan = max(MAX_RUN_SCAN * 4, batch_size)
     items: list[dict] = []
     scanned = 0
+    db_rows_scanned = 0
     last_scanned_run_id: str | None = None
     has_more_db = False
     scan_capped = False
 
-    while len(items) <= limit and scanned < MAX_RUN_SCAN:
-        page = base_query.where(AuditEvent.id < after_id) if after_id is not None else base_query
-        batch = session.execute(page.limit(batch_size + 1)).all()
+    while len(items) <= limit and scanned < MAX_RUN_SCAN and db_rows_scanned < max_db_scan:
+        latest_stmt = (
+            select(func.max(AuditEvent.id).label("latest_id"))
+            .where(
+                AuditEvent.project_id == context.project.id,
+                AuditEvent.action == "engine.submit",
+                AuditEvent.object_type == "engine_run",
+            )
+            .group_by(AuditEvent.object_id)
+        )
+        if after_id is not None:
+            latest_stmt = latest_stmt.having(func.max(AuditEvent.id) < after_id)
+        latest = latest_stmt.subquery()
+        page = (
+            select(AuditEvent.object_id, AuditEvent.id, AuditEvent.created_at)
+            .join(latest, AuditEvent.id == latest.c.latest_id)
+            .order_by(AuditEvent.id.desc())
+            .limit(batch_size + 1)
+        )
+        batch = session.execute(page).all()
         has_more_in_query = len(batch) > batch_size
         rows = batch[:batch_size]
         if not rows:
             has_more_db = False
             break
         for run_id, event_id, created_at in rows:
+            if db_rows_scanned >= max_db_scan:
+                scan_capped = True
+                has_more_db = True
+                break
+            db_rows_scanned += 1
             after_id = event_id
             if not re.fullmatch("[0-9a-f]{32}", run_id) or not (folder / run_id / "current.json").is_file():
                 continue
@@ -128,16 +137,24 @@ def list_engine_runs(
             scanned += 1
             last_scanned_run_id = run_id
             submitted_at = created_at.isoformat()
+            stop_requested = False
             try:
                 run = queue().status(folder / run_id)
+                stop_requested = bool(run.get("stop_requested"))
                 summary = {key: run[key] for key in ("run_id", "operation", "command", "status", "attempt_id")}
                 summary["submitted_at"] = submitted_at
             except QueueError as error:
                 if error.code != "ENGINE_RECEIPT":
                     raise
                 summary = {"run_id": run_id, "status": "INVALID_RECEIPT", "submitted_at": submitted_at}
-            if status_filter and summary["status"].upper() != status_filter:
-                continue
+            summary_status = summary["status"].upper()
+            if status_filter:
+                matched = summary_status == status_filter or (
+                    (status_filter == "STOP_REQUESTED" and stop_requested and summary_status in {"QUEUED", "RUNNING"})
+                    or (status_filter == "STOPPED" and stop_requested and summary_status == "PAUSED")
+                )
+                if not matched:
+                    continue
             if search_filter:
                 haystack = (
                     summary["run_id"].lower(),
@@ -153,7 +170,7 @@ def list_engine_runs(
             has_more_db = has_more_in_query
             if not has_more_in_query:
                 break
-            if scanned >= MAX_RUN_SCAN:
+            if scanned >= MAX_RUN_SCAN or db_rows_scanned >= max_db_scan:
                 scan_capped = True
                 break
             continue
@@ -162,7 +179,7 @@ def list_engine_runs(
 
     if len(items) > limit:
         next_cursor = items[limit - 1]["run_id"]
-    elif scan_capped and has_more_db:
+    elif scan_capped and has_more_db and last_scanned_run_id is not None:
         next_cursor = last_scanned_run_id
     else:
         next_cursor = None

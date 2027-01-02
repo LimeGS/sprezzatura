@@ -254,3 +254,60 @@ def test_list_engine_runs_caps_receipt_scanning_and_returns_continuation_cursor(
     assert [r["run_id"] for r in p3["runs"]] == ["1" * 32]
     assert p3["next_cursor"] is None
     assert len(fake_queue.calls) == 5
+
+
+def test_list_engine_runs_matches_stop_requested_and_stopped_flags(client, headers, project_id, monkeypatch):
+    base = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+    running_stop = "a" * 32
+    paused_stop = "b" * 32
+    plain_running = "c" * 32
+    fake_queue = _seed_runs(
+        project_id,
+        [
+            (plain_running, "RUNNING", "run", "run", base),
+            (paused_stop, "PAUSED", "run", "run", base + timedelta(minutes=1)),
+            (running_stop, "RUNNING", "run", "run", base + timedelta(minutes=2)),
+        ],
+    )
+    fake_queue._statuses[running_stop]["stop_requested"] = True
+    fake_queue._statuses[paused_stop]["stop_requested"] = True
+    monkeypatch.setattr(engine_router, "queue", lambda: fake_queue)
+
+    req = client.get(
+        f"/v1/projects/{project_id}/engine/runs",
+        headers=headers,
+        params={"status": "STOP_REQUESTED"},
+    )
+    assert req.status_code == 200, req.text
+    assert [r["run_id"] for r in req.json()["runs"]] == [running_stop]
+
+    stopped = client.get(
+        f"/v1/projects/{project_id}/engine/runs",
+        headers=headers,
+        params={"status": "STOPPED"},
+    )
+    assert stopped.status_code == 200, stopped.text
+    assert [r["run_id"] for r in stopped.json()["runs"]] == [paused_stop]
+
+
+def test_list_engine_runs_bounds_orphaned_audit_event_scan(client, headers, project_id, monkeypatch):
+    base = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+    with SessionLocal() as session:
+        for idx in range(10):
+            session.add(
+                AuditEvent(
+                    project_id=project_id,
+                    actor="dev",
+                    action="engine.submit",
+                    object_type="engine_run",
+                    object_id=f"{idx:032x}",
+                    details={},
+                    created_at=base + timedelta(minutes=idx),
+                )
+            )
+        session.commit()
+
+    monkeypatch.setattr(engine_router, "MAX_RUN_SCAN", 1)
+    resp = client.get(f"/v1/projects/{project_id}/engine/runs", headers=headers, params={"limit": 5})
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {"runs": [], "next_cursor": None}

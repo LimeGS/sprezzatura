@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { listResources } from "../api/resources";
@@ -18,6 +18,7 @@ import {
   Empty,
   ErrorNotice,
   Field,
+  InlineNotice,
   Input,
   KeyValue,
   Loading,
@@ -26,17 +27,20 @@ import {
   Select,
   useProject,
 } from "../ui";
-import { sortObjProducts, type EngineRun } from "./engineHelpers";
+import { canFlattenEngineRun, flattenDisabledReason, sortObjProducts, type EngineRun } from "./engineHelpers";
 import type { NativeFlatteningMode } from "./meshExtractorHelpers";
 
 export function MeshFlattenerScreen() {
   const { project, role } = useProject();
   const canOperate = role === "operator" || role === "admin";
   const linkedRun = useSearchParam("run");
+  const linkedResource = useSearchParam("resource");
   const [sourceKind, setSourceKind] = useState<"engine" | "asset">("engine");
   const [runId, setRunId] = useState(linkedRun ?? "");
   const [product, setProduct] = useState("");
   const [meshRevisionId, setMeshRevisionId] = useState("");
+  const appliedResourceParamRef = useRef<string | null>(null);
+  const [linkedResourceNotice, setLinkedResourceNotice] = useState<string | null>(null);
   const [ctRevisionId, setCtRevisionId] = useState("");
   const [flattening, setFlattening] = useState<NativeFlatteningMode>("slim");
   const [pitchUm, setPitchUm] = useState("19.2");
@@ -48,6 +52,8 @@ export function MeshFlattenerScreen() {
   useEffect(() => {
     if (prevProjectId.current === project.id) return;
     prevProjectId.current = project.id;
+    appliedResourceParamRef.current = null;
+    setLinkedResourceNotice(null);
     resetRetryKey();
     setSourceKind("engine");
     setRunId("");
@@ -84,8 +90,29 @@ export function MeshFlattenerScreen() {
       api<EngineRun>("get_engine_run_v1_projects__project_id__engine_runs__run_id__get", {
         path: { project_id: project.id, run_id: runId },
       }),
+    refetchInterval: (q) =>
+      ["QUEUED", "RUNNING", "STOP_REQUESTED"].includes(q.state.data?.status ?? "") ? 1500 : false,
     retry: false,
   });
+  const selectedDetail = selectedRunDetail.data;
+  const selectedIsIncomplete = Boolean(selectedDetail && !["SUCCEEDED", "PAUSED"].includes(selectedDetail.status));
+  const selectedIsActive = Boolean(
+    selectedDetail && ["QUEUED", "RUNNING", "STOP_REQUESTED"].includes(selectedDetail.status),
+  );
+  const selectedMissingFromCompleted = Boolean(runId && !completedRuns.some((r) => r.run_id === runId));
+
+  useEffect(() => {
+    if (
+      selectedDetail &&
+      ["SUCCEEDED", "PAUSED"].includes(selectedDetail.status) &&
+      !completedRuns.some((r) => r.run_id === selectedDetail.run_id) &&
+      !engineRuns.isPending &&
+      !engineRuns.isFetching
+    ) {
+      void engineRuns.refetch();
+    }
+  }, [selectedDetail?.run_id, selectedDetail?.status, engineRuns.isPending, engineRuns.isFetching]);
+
   const objProducts = sortObjProducts(selectedRunDetail.data?.products);
   const effectiveProduct = objProducts.includes(product) ? product : (objProducts[0] ?? "");
 
@@ -93,8 +120,36 @@ export function MeshFlattenerScreen() {
     queryKey: ["mesh-flattener-resources", project.id],
     queryFn: () => listResources(project.id),
   });
-  const meshAssets = filterAvailableResources(resources.data?.resources, "mesh");
-  const ctAssets = filterAvailableResources(resources.data?.resources, "ct");
+  const meshAssets = useMemo(() => filterAvailableResources(resources.data?.resources, "mesh"), [resources.data]);
+  const ctAssets = useMemo(() => filterAvailableResources(resources.data?.resources, "ct"), [resources.data]);
+
+  useEffect(() => {
+    if (!linkedResource || linkedRun || prevProjectId.current !== project.id) {
+      if (!linkedResource || linkedRun) {
+        appliedResourceParamRef.current = null;
+        setLinkedResourceNotice(null);
+      }
+      return;
+    }
+    const key = `${project.id}:${linkedResource}`;
+    if (appliedResourceParamRef.current === key) return;
+    if (resources.error) {
+      appliedResourceParamRef.current = key;
+      setLinkedResourceNotice(`Linked mesh asset ${linkedResource} could not be loaded.`);
+      return;
+    }
+    if (!resources.data) return;
+    appliedResourceParamRef.current = key;
+    const match = meshAssets.find((item) => item.id === linkedResource || item.latest_revision_id === linkedResource);
+    if (match?.latest_revision_id) {
+      setSourceKind("asset");
+      setMeshRevisionId(match.latest_revision_id);
+      setError(null);
+      setLinkedResourceNotice(null);
+    } else {
+      setLinkedResourceNotice(`Linked mesh asset ${linkedResource} is not available in this project.`);
+    }
+  }, [linkedResource, linkedRun, project.id, meshAssets, resources.data, resources.error]);
 
   const { query: capabilities, cudssOk, surfCudaOk } = useEngineCapabilities();
 
@@ -107,6 +162,7 @@ export function MeshFlattenerScreen() {
     } else if (!runId) validation = "Select a completed C++ engine run.";
     else if (selectedRunDetail.isError) validation = "Retry loading the selected run details.";
     else if (selectedRunDetail.isPending) validation = "Checking .obj products on selected run…";
+    else if (selectedIsIncomplete) validation = flattenDisabledReason(selectedDetail);
     else if (!objProducts.length) validation = "This engine run has no .obj mesh products to flatten.";
   } else if (!meshRevisionId) {
     validation = "Select a registered .obj mesh asset.";
@@ -167,11 +223,23 @@ export function MeshFlattenerScreen() {
             projectId={project.id}
             runId={activeJobId}
             title="Flattening job"
-            actions={
-              <Button asChild>
-                <Link to={`/engine?run=${encodeURIComponent(activeJobId)}`}>Open in C++ engine</Link>
-              </Button>
-            }
+            actions={(run) => {
+              const firstMesh = sortObjProducts(run?.products)[0];
+              return (
+                <div className="flex flex-wrap gap-2">
+                  {canFlattenEngineRun(run) && firstMesh ? (
+                    <Button asChild variant="subtle">
+                      <Link to={`/viewer?run=${encodeURIComponent(activeJobId)}&mesh=${encodeURIComponent(firstMesh)}`}>
+                        Open in Mesh viewer
+                      </Link>
+                    </Button>
+                  ) : null}
+                  <Button asChild>
+                    <Link to={`/engine?run=${encodeURIComponent(activeJobId)}`}>Open in C++ engine</Link>
+                  </Button>
+                </div>
+              );
+            }}
           />
         </section>
       ) : null}
@@ -193,6 +261,7 @@ export function MeshFlattenerScreen() {
                   value={sourceKind}
                   onChange={(e) => {
                     setSourceKind(e.target.value as "engine" | "asset");
+                    setLinkedResourceNotice(null);
                     setError(null);
                   }}
                 >
@@ -200,6 +269,7 @@ export function MeshFlattenerScreen() {
                   <option value="asset">Registered .obj mesh asset</option>
                 </Select>
               </Field>
+              {linkedResourceNotice ? <InlineNotice tone="warning">{linkedResourceNotice}</InlineNotice> : null}
 
               {sourceKind === "engine" ? (
                 <>
@@ -214,6 +284,13 @@ export function MeshFlattenerScreen() {
                       }}
                     >
                       <option value="">Select an engine run…</option>
+                      {selectedMissingFromCompleted ? (
+                        <option value={runId} disabled={selectedIsIncomplete}>
+                          {selectedDetail
+                            ? `${selectedDetail.command} · ${selectedDetail.run_id} · ${selectedDetail.status}`
+                            : `${runId} · loading…`}
+                        </option>
+                      ) : null}
                       {completedRuns.map((r) => (
                         <option key={r.run_id} value={r.run_id}>
                           {r.command} · {r.run_id} · {r.status}
@@ -221,6 +298,13 @@ export function MeshFlattenerScreen() {
                       ))}
                     </Select>
                   </Field>
+                  {selectedIsIncomplete && selectedDetail ? (
+                    <InlineNotice tone={selectedIsActive ? "status" : "warning"}>
+                      Linked run {selectedDetail.run_id} is currently {selectedDetail.status}.{" "}
+                      {flattenDisabledReason(selectedDetail)}
+                      {selectedIsActive ? " This page will refresh automatically once it finishes." : ""}
+                    </InlineNotice>
+                  ) : null}
                   {engineRuns.isPending ? <Loading label="Loading C++ engine runs" /> : null}
                   {engineRuns.error ? (
                     <ErrorNotice

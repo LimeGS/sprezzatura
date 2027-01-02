@@ -24,7 +24,8 @@ done
     .schwarz == ["bash","tools/oracles/run.sh","schwarz_oracle","a solver"]' >/dev/null
 
 # Exercise Git discovery and campaign publication without changing the checkout.
-unset $(git rev-parse --local-env-vars)
+mapfile -t git_env < <(git rev-parse --local-env-vars)
+unset "${git_env[@]}"
 git init -q
 mkdir -p docs/guides/operations tests/scripts tools/oracles
 echo build/ >.gitignore

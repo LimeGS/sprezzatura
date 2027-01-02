@@ -60,8 +60,10 @@ chmod +x "$work/bin/"*
 real_git=$(command -v git)
 export real_git PATH="$work/bin:$PATH"
 git show HEAD:deploy/native/verify_native.sh > "$work/verifier"
-export tag=sprezzatura-worker:cpu-$head id=sha256:$(printf 'b%.0s' {1..64})
-export measured=$(printf 'c%.0s' {1..64})
+tag=sprezzatura-worker:cpu-$head
+id=sha256:$(printf 'b%.0s' {1..64})
+measured=$(printf 'c%.0s' {1..64})
+export tag id measured
 export receipt=$measured
 
 sdk=$(git rev-parse HEAD:python/sprezzatura)

@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Source this file from a Bash cell at the checkout root.
 set -euo pipefail
 umask 077
@@ -274,6 +275,7 @@ fixture=${bins[1]}
 runtime=$(runtime_pin "$SPREZZATURA_BIN" "$fixture")
 [[ $runtime == "${bins[2]}" ]] || fail 'Runtime changed after setup'
 bin=${SPREZZATURA_BIN%/*}
+# shellcheck disable=SC2034
 provider=$bin/sprezzatura-nn
 for lib in solver ct cuda surface_cuda qual geometry cudss; do
     if [[ -f $bin/libwf_$lib.so ]]; then
@@ -283,8 +285,12 @@ for lib in solver ct cuda surface_cuda qual geometry cudss; do
     fi
 done
 export WF_SURFACE_PRECISION="${SURFACE_PRECISION:-auto}"
+# shellcheck disable=SC2034
 device=cpu
-if [[ -n ${WF_CUDA_LIBRARY:-} && -n ${CUDA_VISIBLE_DEVICES-all} ]]; then device=cuda:0; fi
+if [[ -n ${WF_CUDA_LIBRARY:-} && -n ${CUDA_VISIBLE_DEVICES-all} ]]; then
+    # shellcheck disable=SC2034
+    device=cuda:0
+fi
 if [[ $2 == continue ]]; then
     work=$(realpath -e -- "$(< "$state.work")")
     [[ $work == "$RUN_ROOT/"* ]] || fail 'Workspace changed. Run Step 3 first.'

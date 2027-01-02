@@ -23,9 +23,17 @@ import {
   viewerRunsQueryOptions,
 } from "../src/screens/viewerHelpers";
 import { ModelView, ViewerScreen } from "../src/screens/Viewer";
+import { MeshExtractorScreen } from "../src/screens/MeshExtractor";
+import { MeshFlattenerScreen } from "../src/screens/MeshFlattener";
+import {
+  buildNativeMeshModel,
+  canFlattenEngineRun,
+  flattenDisabledReason,
+  type EngineRun,
+} from "../src/screens/engineHelpers";
 import { MeshCanvas } from "../src/mesh/MeshCanvas";
 import { ProjectProvider } from "../src/ui";
-import type { Project, Run } from "../src/api/types";
+import type { Project, Run, ViewerRun } from "../src/api/types";
 import type { MeshGeometry, MeshModel } from "../src/mesh/geometry";
 import { installBrowserEnv, makeQueryClient, mountWithQuery, renderWithQuery, stubFetch } from "./test_env";
 
@@ -389,10 +397,10 @@ test("deep link /viewer?run=<id>&mesh=<path> resolves run and filtered model in 
 
   const fetchStub = stubFetch((input) => {
     const url = new URL(String(input), "http://localhost:5173");
-    if (url.pathname === "/v1/projects/proj-1/runs/r205") {
+    if (url.pathname === "/v1/projects/proj-1/mesh-runs/r205") {
       return jsonResponse(targetRun);
     }
-    if (url.pathname === "/v1/projects/proj-1/runs") {
+    if (url.pathname === "/v1/projects/proj-1/mesh-runs") {
       const cursor = url.searchParams.get("cursor");
       if (!cursor) return runPage1Gate.promise;
       if (cursor === "r-p2") return runPage2Gate.promise;
@@ -429,7 +437,7 @@ test("deep link /viewer?run=<id>&mesh=<path> resolves run and filtered model in 
 
     const deepLinkResolvedCalls = fetchStub.calls.map((c) => c.url);
     assert.ok(
-      deepLinkResolvedCalls.some((u) => u.includes("/v1/projects/proj-1/runs/r205") && !u.includes("mesh-models")),
+      deepLinkResolvedCalls.some((u) => u.includes("/v1/projects/proj-1/mesh-runs/r205") && !u.includes("mesh-models")),
     );
     assert.ok(deepLinkResolvedCalls.some((u) => u.includes("/mesh-models?") && u.includes("mesh=meshes%2Ftarget.obj")));
 
@@ -515,7 +523,7 @@ test("no-run /viewer starts loading models for newest run after first run page w
 
   const fetchStub = stubFetch((input) => {
     const url = new URL(String(input), "http://localhost:5173");
-    if (url.pathname === "/v1/projects/proj-1/runs") {
+    if (url.pathname === "/v1/projects/proj-1/mesh-runs") {
       const cursor = url.searchParams.get("cursor");
       if (!cursor) return jsonResponse({ runs: [newestRun], next_cursor: "r-p2" });
       return runPage2Gate.promise;
@@ -591,7 +599,7 @@ test("viewer retains cached run and model lists across unmount/remount and refre
   let modelCalls = 0;
   const fetchStub = stubFetch((input) => {
     const url = new URL(String(input), "http://localhost:5173");
-    if (url.pathname === "/v1/projects/proj-1/runs") {
+    if (url.pathname === "/v1/projects/proj-1/mesh-runs") {
       runCalls += 1;
       const cursor = url.searchParams.get("cursor");
       if (!cursor) return jsonResponse({ runs: [makeRun("r1")], next_cursor: "r-p2" });
@@ -603,7 +611,7 @@ test("viewer retains cached run and model lists across unmount/remount and refre
       if (!cursor) return jsonResponse({ models: [makeModel({ id: "m1" })], next_cursor: "m-p2" });
       return jsonResponse({ models: [makeModel({ id: "m2", path: "meshes/m2.obj" })], next_cursor: null });
     }
-    if (url.pathname === "/v1/projects/proj-1/runs/r1") {
+    if (url.pathname === "/v1/projects/proj-1/mesh-runs/r1") {
       return jsonResponse(makeRun("r1"));
     }
     throw new Error(`Unexpected fetch: ${url.toString()}`);
@@ -1120,5 +1128,266 @@ test("MeshCanvas reports GPU resource error when buffer allocation or CT texture
       harness.restore();
       env.restore();
     }
+  }
+});
+
+test("ViewerScreen renders unified native C++ and legacy runs with badges, mode hints, and pipeline links", () => {
+  const env = installBrowserEnv("http://localhost:5173/viewer");
+  try {
+    const nativeRun: ViewerRun = {
+      id: "eng-run-1",
+      project_id: "proj-1",
+      name: "flatten-mesh · eng-run-1",
+      source: "native",
+      status: "SUCCEEDED",
+      state: "SUCCEEDED",
+      command: "flatten-mesh",
+      operation: "flatten-mesh",
+      created_at: "2026-06-01T12:00:00Z",
+    };
+    const legacyRun: ViewerRun = {
+      ...makeRun("leg-run-1"),
+      source: "legacy",
+      status: "COMPLETED",
+    };
+    const nativeModel = makeModel({
+      id: "uv.obj",
+      name: "uv.obj",
+      path: "uv.obj",
+      format: "packed",
+      modes: {
+        "3d": { available: true, reason: null },
+        flat: { available: true, reason: null },
+        "3d-ct": { available: true, reason: null },
+        "flat-ct": { available: true, reason: null },
+      },
+      texture: { width: 256, height: 256 },
+    });
+
+    const qc = makeQueryClient();
+    qc.setQueryData(["projects", "dev"], { projects: [PROJECT] });
+    qc.setQueryData(["mesh-viewer-runs-page-1", "proj-1"], { items: [nativeRun, legacyRun], next_cursor: null });
+    qc.setQueryData(["mesh-viewer-runs", "proj-1"], [nativeRun, legacyRun]);
+    qc.setQueryData(["mesh-viewer-models-page-1", "proj-1", "eng-run-1"], { items: [nativeModel], next_cursor: null });
+    qc.setQueryData(["mesh-viewer-models", "proj-1", "eng-run-1"], [nativeModel]);
+
+    const html = renderWithQuery(
+      <ProjectProvider>
+        <ViewerScreen />
+      </ProjectProvider>,
+      qc,
+    );
+    assert.ok(html.includes("Native C++"));
+    assert.ok(html.includes("SUCCEEDED"));
+    assert.ok(html.includes("uv.obj (flattened + CT)"));
+    assert.ok(html.includes("Open in Mesh flattener"));
+    assert.ok(html.includes("Open in C++ engine"));
+    assert.ok(html.includes("/mesh-flattener?run=eng-run-1"));
+    assert.ok(html.includes("/engine?run=eng-run-1"));
+    assert.ok(html.includes("3D + CT"));
+    assert.ok(html.includes("Flattened + CT"));
+  } finally {
+    env.restore();
+  }
+});
+
+test("ModelView hides CT disclaimer footer when CT modes are unavailable and always renders non-empty disabled titles", () => {
+  const env = installBrowserEnv("http://localhost:5173/viewer");
+  try {
+    const native3dOnly = buildNativeMeshModel("mesh.obj", "a".repeat(64));
+    assert.ok(native3dOnly);
+    assert.equal(native3dOnly.modes["3d"].available, true);
+    assert.equal(native3dOnly.modes.flat.available, false);
+    assert.ok(native3dOnly.modes.flat.reason && native3dOnly.modes.flat.reason.length > 0);
+    assert.ok(native3dOnly.modes["3d-ct"].reason && native3dOnly.modes["3d-ct"].reason.length > 0);
+    assert.ok(native3dOnly.modes["flat-ct"].reason && native3dOnly.modes["flat-ct"].reason.length > 0);
+
+    const html = renderWithQuery(
+      <ModelView projectId="proj-1" runId="eng-1" model={native3dOnly} initiallyFlat={false} />,
+    );
+    assert.ok(!html.includes("CT is saved texture"));
+    assert.ok(html.includes("inline raw OBJ preview"));
+  } finally {
+    env.restore();
+  }
+});
+
+test("canFlattenEngineRun and MeshExtractorScreen gate Flatten links on completed/paused runs with .obj products", () => {
+  const runningRun: EngineRun = {
+    run_id: "r-running",
+    attempt_id: "att-1",
+    operation: "extract-sheet",
+    command: "extract-sheet",
+    status: "RUNNING",
+    products: {},
+  };
+  const failedRun: EngineRun = {
+    run_id: "r-failed",
+    attempt_id: "att-2",
+    operation: "extract-sheet",
+    command: "extract-sheet",
+    status: "FAILED",
+    products: {},
+  };
+  const succeededRun: EngineRun = {
+    run_id: "r-ok",
+    attempt_id: "att-3",
+    operation: "extract-sheet",
+    command: "extract-sheet",
+    status: "SUCCEEDED",
+    products: { "mesh.obj": "b".repeat(64) },
+  };
+  assert.equal(canFlattenEngineRun(runningRun), false);
+  assert.equal(canFlattenEngineRun(failedRun), false);
+  assert.equal(canFlattenEngineRun(succeededRun), true);
+  assert.ok(flattenDisabledReason(runningRun).includes("Waiting for extraction"));
+  assert.ok(flattenDisabledReason(failedRun).includes("FAILED"));
+
+  const env = installBrowserEnv("http://localhost:5173/mesh-extractor");
+  try {
+    const qc = makeQueryClient();
+    qc.setQueryData(["projects", "dev"], { projects: [PROJECT] });
+    qc.setQueryData(["engine-history", "proj-1", "mesh-extractor"], {
+      runs: [runningRun, failedRun, succeededRun],
+      next_cursor: null,
+    });
+    qc.setQueryData(["mesh-sources", "proj-1"], {
+      pages: [{ sources: [], next_cursor: null }],
+      pageParams: [null],
+    });
+    qc.setQueryData(["mesh-extractor-ct", "proj-1"], { resources: [] });
+
+    const html = renderWithQuery(
+      <ProjectProvider>
+        <MeshExtractorScreen />
+      </ProjectProvider>,
+      qc,
+    );
+    assert.ok(html.includes("/mesh-flattener?run=r-ok"));
+    assert.ok(html.includes("/viewer?run=r-ok"));
+    assert.ok(!html.includes("/mesh-flattener?run=r-running"));
+    assert.ok(!html.includes("/mesh-flattener?run=r-failed"));
+    assert.ok(html.includes("Waiting…"));
+  } finally {
+    env.restore();
+  }
+});
+
+test("MeshFlattenerScreen shows non-error status notice and disabled option when linked to a running or failed extraction", () => {
+  const env = installBrowserEnv("http://localhost:5173/mesh-flattener?run=r-running");
+  try {
+    const runningRun: EngineRun = {
+      run_id: "r-running",
+      attempt_id: "att-1",
+      operation: "extract-sheet",
+      command: "extract-sheet",
+      status: "RUNNING",
+      products: {},
+    };
+    const qc = makeQueryClient();
+    qc.setQueryData(["projects", "dev"], { projects: [PROJECT] });
+    qc.setQueryData(["mesh-flattener-engine-runs", "proj-1"], { runs: [runningRun], next_cursor: null });
+    qc.setQueryData(["engine", "proj-1", "r-running"], runningRun);
+    qc.setQueryData(["mesh-flattener-resources", "proj-1"], { resources: [] });
+
+    const html = renderWithQuery(
+      <ProjectProvider>
+        <MeshFlattenerScreen />
+      </ProjectProvider>,
+      qc,
+    );
+    assert.ok(html.includes("Linked run r-running is currently RUNNING."));
+    assert.ok(html.includes("extract-sheet · r-running · RUNNING"));
+    assert.ok(html.includes("This page will refresh automatically once it finishes."));
+  } finally {
+    env.restore();
+  }
+});
+
+test("resolveActiveModel matches nested path suffix and EngineProducts waits for scoped mesh catalog query", async () => {
+  const nested = makeModel({ id: "m-uv", name: "uv.obj", path: "flatten/data/uv.obj" });
+  assert.equal(resolveActiveModel([nested], "", "", "data/uv.obj")?.id, "m-uv");
+  assert.equal(resolveActiveModel([nested], "", "", "uv.obj")?.id, "m-uv");
+
+  const { EngineProducts } = await import("../src/screens/Engine");
+  const { act } = await import("react");
+  const env = installBrowserEnv("http://localhost:5173/engine?run=r-eng");
+  const prevWorker = globalThis.Worker;
+  class MockWorker {
+    postMessage() {}
+    terminate() {}
+    addEventListener() {}
+    removeEventListener() {}
+  }
+  Object.defineProperty(globalThis, "Worker", { value: MockWorker, configurable: true, writable: true });
+  const seenUrls: string[] = [];
+  let releaseCatalog: ((res: Response) => void) | null = null;
+  const fetchStub = stubFetch((rawUrl) => {
+    const url = String(rawUrl);
+    seenUrls.push(url);
+    if (url.includes("/products")) {
+      return jsonResponse({
+        run_id: "r-eng",
+        attempt_id: "att-1",
+        items: [{ name: "uv.obj", format: "obj", stage: "flatten", bytes: 100, sha256: "a".repeat(64) }],
+        next_cursor: null,
+      });
+    }
+    if (url.includes("/mesh-models")) {
+      return new Promise<Response>((resolve) => {
+        releaseCatalog = resolve;
+      });
+    }
+    return jsonResponse({});
+  });
+  try {
+    const qc = makeQueryClient();
+    qc.setQueryData(["projects", "dev"], { projects: [PROJECT] });
+    const run: EngineRun = {
+      run_id: "r-eng",
+      attempt_id: "att-1",
+      operation: "flatten-mesh",
+      command: "flatten-mesh",
+      status: "SUCCEEDED",
+      products: { "uv.obj": "a".repeat(64) },
+    };
+    const mounted = await mountWithQuery(<EngineProducts project="proj-1" run={run} />, qc);
+    try {
+      const findSummary = () => {
+        const out: Array<{ tagName?: string; textContent?: string; childNodes?: unknown[]; [k: string]: unknown }> = [];
+        const walk = (n: (typeof out)[number] | undefined) => {
+          if (!n) return;
+          if (n.tagName === "BUTTON") out.push(n);
+          for (const c of n.childNodes ?? []) walk(c as (typeof out)[number]);
+        };
+        walk(mounted.container as unknown as (typeof out)[number]);
+        return out.find((b) => (b.textContent ?? "").includes("Mesh viewer (uv.obj)"));
+      };
+      const trigger = findSummary();
+      assert.ok(trigger, "expected Mesh viewer disclosure button");
+      const k = Object.keys(trigger).find((prop) => prop.startsWith("__reactProps$"))!;
+      await act(async () => {
+        (trigger[k] as { onClick: () => void }).onClick();
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      assert.ok(
+        seenUrls.some((u) => u.includes("/mesh-models") && u.includes("mesh=uv.obj") && u.includes("limit=10")),
+        `expected scoped mesh-models query, got ${JSON.stringify(seenUrls)}`,
+      );
+      assert.ok(
+        (mounted.container.textContent ?? "").includes("Loading mesh metadata"),
+        "expected EngineProducts to wait for catalog before mounting ModelView",
+      );
+      releaseCatalog?.(jsonResponse({ models: [nested], next_cursor: null }));
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 20));
+      });
+    } finally {
+      await mounted.unmount();
+    }
+  } finally {
+    Object.defineProperty(globalThis, "Worker", { value: prevWorker, configurable: true, writable: true });
+    fetchStub.restore();
+    env.restore();
   }
 });

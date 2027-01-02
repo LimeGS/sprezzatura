@@ -13,8 +13,10 @@ hydrateRoot(header, <Header base={base} section={section} />)
 const skipLink = document.querySelector('a.skip')
 if (skipLink) {
   skipLink.addEventListener('click', () => {
-    const target = document.getElementById(decodeURIComponent(skipLink.hash.slice(1)))
-    if (target) target.focus()
+    const href = skipLink.getAttribute('href') || ''
+    if (!href.startsWith('#')) return
+    const target = document.getElementById(href.slice(1))
+    if (target) target.focus({ preventScroll: true })
   })
 }
 const sidebar = document.querySelector('.sidebar')

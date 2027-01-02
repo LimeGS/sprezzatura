@@ -66,11 +66,13 @@ import {
   Button,
   ConfirmContext,
   ConfirmDialogProvider,
+  Disclosure,
   Empty,
   ErrorNotice,
   Field,
   formatBytes,
   formatDate,
+  INSET_FOCUS_RING,
   Input,
   KeyValue,
   Loading,
@@ -78,6 +80,7 @@ import {
   Panel,
   pretty,
   ProjectProvider,
+  RuntimeVerificationDisclosure,
   Select,
   setStudioView,
   Shell,
@@ -460,8 +463,11 @@ test("ui.tsx components, ProjectProvider, useProject, and Shell render across mo
     emptyQc.setQueryData(["projects", "dev"], { projects: [] });
     const emptyProjectHtml = renderWithQuery(<ProjectProvider>child</ProjectProvider>, emptyQc);
     assert.ok(emptyProjectHtml.includes("Create your first project"));
+    assert.equal(emptyProjectHtml.split("Create your first project").length - 1, 1);
+    assert.equal(emptyProjectHtml.split("min-h-screen").length - 1, 1);
     assert.ok(emptyProjectHtml.includes("No project is available"));
     assert.ok(emptyProjectHtml.includes("Create project"));
+    assert.ok(!emptyProjectHtml.includes("font-mono"));
 
     const projects: Project[] = [
       {
@@ -523,6 +529,20 @@ test("ui.tsx components, ProjectProvider, useProject, and Shell render across mo
     assert.ok(shellWithProject.includes("First"));
     assert.ok(shellWithProject.includes("Second"));
     assert.ok(shellWithProject.includes('aria-label="New project"'));
+
+    // Textarea defaults to body font and opts into monospace
+    const proseTextarea = renderToStaticMarkup(<Textarea placeholder="Notes" />);
+    assert.ok(!proseTextarea.includes("font-mono"));
+    const monoTextarea = renderToStaticMarkup(<Textarea monospace placeholder="{}" />);
+    assert.ok(monoTextarea.includes("font-mono"));
+
+    // RuntimeVerificationDisclosure uses shared Disclosure primitive
+    const runtimeDisclosure = renderToStaticMarkup(
+      <RuntimeVerificationDisclosure entries={[{ label: "CLI", value: "abc123" }]} />,
+    );
+    assert.ok(!runtimeDisclosure.includes("<details"));
+    assert.ok(runtimeDisclosure.includes('data-slot="collapsible"'));
+    assert.ok(runtimeDisclosure.includes("Runtime verification"));
 
     // Shell across simple/expert views, VITE_NATIVE_ENGINE 0/1, and various routes
     env.env.VITE_NATIVE_ENGINE = "1";
@@ -3630,6 +3650,69 @@ test("interactive header controls and ObservationRow standardize borders on bord
     );
     assert.ok(obsHtml.includes("border-white bg-secondary"), "Selected radio card keeps border-white");
     assert.ok(obsHtml.includes("border-input hover:border-stone-400"), "Unselected radio card uses border-input");
+  } finally {
+    env.restore();
+  }
+});
+
+test("shared inset focus ring utility covers clipped Disclosure triggers and Shell project switcher", () => {
+  const cardHtml = renderToStaticMarkup(
+    <Disclosure summary="Mesh details and diagnostics" variant="card">
+      <p>Details</p>
+    </Disclosure>,
+  );
+  assert.ok(cardHtml.includes("overflow-hidden"));
+  assert.ok(cardHtml.includes(INSET_FOCUS_RING));
+
+  const borderedHtml = renderToStaticMarkup(
+    <Disclosure summary="Register Zarr stream" variant="bordered">
+      <p>Stream</p>
+    </Disclosure>,
+  );
+  assert.ok(borderedHtml.includes("overflow-hidden"));
+  assert.ok(borderedHtml.includes(INSET_FOCUS_RING));
+
+  const subtleHtml = renderToStaticMarkup(
+    <Disclosure summary="Event details" variant="subtle">
+      <p>Event</p>
+    </Disclosure>,
+  );
+  assert.ok(!subtleHtml.includes("overflow-hidden"));
+  assert.ok(!subtleHtml.includes(INSET_FOCUS_RING));
+
+  const env = installBrowserEnv("http://localhost:5173/viewer");
+  const project: Project = {
+    id: "p1",
+    slug: "p1",
+    name: "Scroll 1",
+    description: null,
+    created_by: "dev",
+    created_at: "2026-01-01T00:00:00Z",
+    role: "admin",
+  };
+  const qc = makeQueryClient();
+  qc.setQueryData(["projects", "dev"], { projects: [project] });
+  try {
+    const shellHtml = renderWithQuery(
+      <ProjectProvider>
+        <Shell>
+          <div>Content</div>
+        </Shell>
+      </ProjectProvider>,
+      qc,
+    );
+    const selectMatch = shellHtml.match(/<select[^>]*aria-label="Active project"[^>]*>/);
+    const newButtonMatch = shellHtml.match(/<button[^>]*aria-label="New project"[^>]*>/);
+    assert.ok(selectMatch?.[0].includes(INSET_FOCUS_RING), "Active project select must use inset focus ring");
+    assert.ok(
+      !selectMatch?.[0].includes("focus-visible:outline-amber-300"),
+      "Active project select must not use outset amber outline",
+    );
+    assert.ok(newButtonMatch?.[0].includes(INSET_FOCUS_RING), "New project button must use inset focus ring");
+    assert.ok(
+      !newButtonMatch?.[0].includes("focus-visible:outline-amber-300"),
+      "New project button must not use outset amber outline",
+    );
   } finally {
     env.restore();
   }

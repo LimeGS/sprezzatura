@@ -825,3 +825,13 @@ test('inline article links show persistent offset underlines and thicken on hove
     expect((await readLinkStyle(secondaryLink)).line).toBe('none')
   }
 })
+
+test('skip link transfers focus to the main landmark', async ({ page }) => {
+  await page.goto('./')
+  const main = page.locator('main#portal-top')
+  await expect(main).toHaveAttribute('tabindex', '-1')
+  const skip = page.locator('a.skip')
+  await skip.focus()
+  await skip.press('Enter')
+  await expect(main).toBeFocused()
+})

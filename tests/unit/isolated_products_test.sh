@@ -6,6 +6,7 @@ folder=$(realpath -e -- "${1:?expected distribution directory}")
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 work=$(realpath -e -- "$work")
+# shellcheck disable=SC2034
 py=$(command -v "${PYTHON:-python3.12}")
 verify=tools/qualification/isolated_products.sh
 identity=tools/qualification/installed_identity.sh

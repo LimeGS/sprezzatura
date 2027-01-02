@@ -57,7 +57,8 @@ done
 # cuDSS and PyTorch must not load the host's CUDA 13 runtime into this process.
 prefix=$("$py" -I -c 'import sysconfig; print(sysconfig.get_path("purelib"))')/nvidia
 libraries=("$prefix"/*/lib)
-export LD_LIBRARY_PATH="$(IFS=:; echo "${libraries[*]}")"
+LD_LIBRARY_PATH=$(IFS=:; echo "${libraries[*]}")
+export LD_LIBRARY_PATH
 run_check slim bash tools/ci/ci_slim.sh "$build" "$prefix"
 profile_slim() {
     local plugin="$build/libwf_cudss.so" digest

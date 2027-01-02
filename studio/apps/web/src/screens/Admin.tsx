@@ -573,22 +573,17 @@ export function AdminScreen() {
               </Panel>
             </div>
 
-            <details className="panel p-5">
-              <summary className="cursor-pointer text-sm font-medium text-stone-200">
-                Runtime resolution reference
-              </summary>
-              <div className="mt-3">
-                <KeyValue
-                  rows={[
-                    ["CLI binary", <code className="text-stone-300">WINDING_FIELD_CLI_BIN</code>],
-                    ["Python", <code className="text-stone-300">WINDING_FIELD_CLI_PYTHON</code>],
-                    ["Cuda claim", <code className="text-stone-300">STUDIO_CUDA_AVAILABLE=1</code>],
-                    ["Precedence", "environment → registered profile → frozen contract candidates"],
-                    ["Qualification", "resolution makes a plan READY; numerical qualification is separate evidence"],
-                  ]}
-                />
-              </div>
-            </details>
+            <Disclosure summary="Runtime resolution reference" variant="card">
+              <KeyValue
+                rows={[
+                  ["CLI binary", <code className="text-stone-300">WINDING_FIELD_CLI_BIN</code>],
+                  ["Python", <code className="text-stone-300">WINDING_FIELD_CLI_PYTHON</code>],
+                  ["Cuda claim", <code className="text-stone-300">STUDIO_CUDA_AVAILABLE=1</code>],
+                  ["Precedence", "environment → registered profile → frozen contract candidates"],
+                  ["Qualification", "resolution makes a plan READY; numerical qualification is separate evidence"],
+                ]}
+              />
+            </Disclosure>
           </Tabs.Content>
         ) : null}
 

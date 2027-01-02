@@ -158,7 +158,7 @@ cat > "$queue/inbox/.resume" <<EOF
  "argv":["sprezzatura","resume","--output","product"]}
 EOF
 mv "$queue/inbox/.resume" "$queue/inbox/resume.json"
-for i in $(seq 1 600); do
+for _ in $(seq 1 600); do
     if [[ -d $queue/results/resume ]]; then break; fi
     if ! kill -0 "$pid" 2>/dev/null; then cat "$root/err" >&2; exit 1; fi
     sleep .1

@@ -86,7 +86,7 @@ and `resume_parameters` are empty objects. Clients must use the values returned 
 deployment to enable controls. The shared history schema preserves the types of older records;
 it does not grant permission to invoke an action.
 
-Discover supported operations at `GET /v1/operations`. In native mode `/mcp` exposes all non-archived, non-worker API routes (90 `/v1` operations plus `/healthz` and `/readyz`) and the `studio://public-scans` resource, including these native engine tools:
+Discover supported operations at `GET /v1/operations`. In native mode `/mcp` exposes all non-archived, non-worker API routes (92 `/v1` operations plus `/healthz` and `/readyz`) and the `studio://public-scans` resource, including these native engine tools:
 
 | Tool | Use |
 | --- | --- |

@@ -303,10 +303,11 @@ even before constraints. AMG is limited to 8,192 resident nodes.
 Each positive-weight plain constraint reserves one additional row and each
 group of k positive-weight members reserves k(k−1)/2. A group of 11,586
 already exceeds the full spill budget even before charging grid edges.
-The adapter checks the NPZ members and normalized array sizes against the
-24 MiB or 8,704 MiB limit before loading constraints. The converter refuses the complete
-request when limits are exceeded. See [storage limits](../explanation/prepared-spill.md)
-for term, byte and temporary space requirements.
+The native archive reader checks NPZ headers, entry count and per-member
+payload caps before unpacking constraints, and `prepare_rows` checks row,
+term and byte limits before publishing `WFROWS1`. See
+[storage limits](../explanation/prepared-spill.md) for exact ceilings and
+temporary space requirements.
 
 ```python
 from pathlib import Path
@@ -388,12 +389,10 @@ three forward edges. The loader validates each source crop, including
 unobserved gradients. Fixed values are read in the same order without
 a halo. Conversion keeps the exact WFROWS1 bytes across batch sizes.
 
-The observation mask and FP64 field use temporary file mappings. The adapter reads each native JSON receipt in batches of at most 64 KiB.
-It verifies each field value against the locked snapshot and publishes standard NPY products.
+The observation mask and FP64 field are staged and published by the native
+commands as standard NPY products.
 
-The standalone `Session` methods `solve`, `resume` and `verify` return a `VerificationReport` with a field tuple. Examine the native recipe for storage limits. The adapter streams archive
-members to temporary file mappings. Validation and projections use bounded
-source windows.
+The standalone `Session` methods `solve`, `resume` and `verify` return a `VerificationReport` with a field tuple. Examine the native recipe for storage limits. During streamed verification, the native engine unpacks constraint NPZ members into an unlinked scratch file and evaluates bounded row batches over each grid window.
 
 The verification chunk in the recipe bounds local grid arrays.
 See [constraint storage](../explanation/prepared-spill.md) and [native memory budgets](native.md#file-backed-jacobi-pcg-and-schwarz).

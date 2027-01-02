@@ -1,10 +1,13 @@
+# shellcheck shell=bash
 # Shared by the whole-scroll and Drive extraction cells. Paths start at the run workspace.
 joint_smoke() (
     local source_dir
+    # shellcheck disable=SC2154
     source_dir=$(mktemp -d "$work/phantom.XXXXXXXX")
-    cd "$source_dir"
+    cd "$source_dir" || exit 1
     export TURN_H=${TURN_H:-1} TURN_START=1 TURN_END=3 TURN_PHASE=
     export SPIRAL_DIR=${source_dir#"$RUN_ROOT"/}/spiral HV_HANDOFF=${source_dir#"$RUN_ROOT"/}/hv.json
+    # shellcheck disable=SC2154
     "$fixture" joint-scan "$TURN_H"
     json --arg dir "$PWD" --arg f "$(digest field.npy)" --arg m "$(digest observed.npy)" --arg ct "$(digest ct.npy)" '
         {origin_xyz:[0,0,0],spacing_xyz:[5,5,5]} as $g |
@@ -24,6 +27,7 @@ joint_smoke() (
 # Cut and CT tracking options operate on an immutable atlas. Pin all
 # extraction settings so a second audit can reuse the very same TIFXYZ.
 joint_settings_sha() {
+    # shellcheck disable=SC2154
     grep -Ev '^(CUT_MODE|TRACK_3D|TRACK_GUARD|TRACK_CT_FLOOR|TRACK_RECOVER|TRACK_RECOVER_LIMIT|TRACK_PAIR|CT_FIRST|HYBRID)=' "$state.params" | sha256sum | cut -d' ' -f1
 }
 
@@ -58,7 +62,7 @@ joint_extract() (
     params=$(digest "$state.params")
     extraction_sha=$(joint_settings_sha)
     run=$(mktemp -d "$work/joint.XXXXXXXX")
-    cd "$run"
+    cd "$run" || exit 1
     echo "Joint output: $run"
     if [[ -n $SPIRAL_DIR ]]; then
         fdir=$(path "$SPIRAL_DIR")
@@ -139,7 +143,7 @@ joint_audit() (
     local dir pin qc tag path_tif out zero sha
     read -r dir pin < joint.current
     [[ $dir =~ ^joint[.][A-Za-z0-9]{8}$ ]] || fail 'Run joint extraction first'
-    cd "$dir"
+    cd "$dir" || exit 1
     [[ $(digest sheets_manifest.json) == "$pin" &&
        $(joint_settings_sha) == "$(jq -er .extraction_params_sha256 sheets_manifest.json)" &&
        $(digest spiral.json) == "$(jq -er .spiral_recipe_sha256 sheets_manifest.json)" &&
@@ -167,7 +171,7 @@ joint_audit() (
             spz build-pyramid --config "$out-pyramid.json" --output "$out-pyramid"
         fi
     done < "$qc/tiles.tsv"
-    (cd "$qc"; "$fixture" turn-maps ../sheets_manifest.json "$zero" "$CUT_MODE" > layout.json)
+    (cd "$qc" || exit 1; "$fixture" turn-maps ../sheets_manifest.json "$zero" "$CUT_MODE" > layout.json)
     local base_limit=$TRACK_RECOVER_LIMIT
     if [[ $HYBRID == true ]]; then
         local CT_FIRST=true TRACK_3D=true TRACK_GUARD=true TRACK_RECOVER=true TRACK_PAIR=true
@@ -175,7 +179,7 @@ joint_audit() (
     fi
     if [[ $CT_FIRST == true ]]; then
         mkdir "$qc/material"
-        (cd "$qc/material"; "$fixture" ct-first ../../sheets_manifest.json "$TRACK_CT_FLOOR" > report.json)
+        (cd "$qc/material" || exit 1; "$fixture" ct-first ../../sheets_manifest.json "$TRACK_CT_FLOOR" > report.json)
         jq --slurpfile r "$qc/material/report.json" '. + {material:$r[0]}' "$qc/layout.json" > "$qc/with-material.json"
         mv "$qc/with-material.json" "$qc/layout.json"
     fi
@@ -183,17 +187,18 @@ joint_audit() (
         local recovery=$TRACK_RECOVER pairs=$TRACK_PAIR
         if [[ $TRACK_GUARD == false ]]; then recovery=false; fi
         if [[ $recovery == false ]]; then pairs=false; fi
-        (cd "$qc"; "$fixture" track-3d ../sheets_manifest.json "$TRACK_GUARD" "$TRACK_CT_FLOOR" "$recovery" "$base_limit" "$pairs" > tracking.json)
+        (cd "$qc" || exit 1; "$fixture" track-3d ../sheets_manifest.json "$TRACK_GUARD" "$TRACK_CT_FLOOR" "$recovery" "$base_limit" "$pairs" > tracking.json)
         jq --slurpfile t "$qc/tracking.json" '. + {tracking:$t[0]}' "$qc/layout.json" > "$qc/with-track.json"
         mv "$qc/with-track.json" "$qc/layout.json"
     fi
     if [[ $HYBRID == true ]]; then
         mkdir "$qc/hybrid"
-        (cd "$qc/hybrid"; "$fixture" hybrid ../../sheets_manifest.json .. ../material "$TRACK_RECOVER_LIMIT" > report.json)
+        (cd "$qc/hybrid" || exit 1; "$fixture" hybrid ../../sheets_manifest.json .. ../material "$TRACK_RECOVER_LIMIT" > report.json)
         jq --slurpfile h "$qc/hybrid/report.json" '. + {hybrid:$h[0]}' "$qc/layout.json" > "$qc/with-hybrid.json"
         mv "$qc/with-hybrid.json" "$qc/layout.json"
     fi
     jq -s '.' "$qc"/*/AUDIT.json > "$qc/tiles.json"
+    # shellcheck disable=SC2154
     jq -e -f "$joint_rules" --slurpfile m sheets_manifest.json --slurpfile layout "$qc/layout.json" \
         --slurpfile audits "$qc/tiles.json" atlas/SHEET-EXTRACT.json > "$qc/audit-summary.json"
     cat "$qc/audit-summary.json"

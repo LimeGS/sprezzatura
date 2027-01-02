@@ -819,45 +819,49 @@ export function RunScreen({ runId }: { runId: string }) {
                   detail.attempts.length ? (
                     <div className="space-y-2">
                       {detail.attempts.map((attempt) => (
-                        <details key={attempt.id} className="rounded-lg border border-border bg-black/20 px-4 py-3">
-                          <summary className="flex cursor-pointer flex-wrap items-center gap-2 text-sm">
-                            <span className="font-mono text-stone-300">#{attempt.attempt_no}</span>
-                            <Badge tone={stateTone(attempt.state)} title={attempt.state}>
-                              {displayState(attempt.state)}
-                            </Badge>
-                            <span className="text-muted-foreground">{attempt.action}</span>
-                            <span className="text-text-subtle">exit {attempt.exit_code ?? "—"}</span>
-                            <span className="ml-auto text-text-subtle">
-                              {attempt.worker_id?.slice(0, 8) ?? "no worker"}
-                            </span>
-                          </summary>
-                          <div className="mt-2 space-y-2 text-xs">
-                            {attempt.reason ? <p className="text-rose-200/80">{attempt.reason}</p> : null}
-                            {attempt.observation ? (
-                              <div className="flex flex-wrap gap-1">
-                                {["execution_state", "publication_state", "numerical_state", "physical_review"].map(
-                                  (key) =>
-                                    attempt.observation?.[key] ? (
-                                      <Badge key={key} tone={stateTone(String(attempt.observation[key]))}>
-                                        {key.replace("_state", "")}: {String(attempt.observation[key])}
-                                      </Badge>
-                                    ) : null,
-                                )}
-                              </div>
-                            ) : null}
-                            {attempt.compiled ? (
-                              <pre className="max-h-48 overflow-auto rounded bg-black/40 p-2 font-mono text-[10px] text-teal-100/70">
-                                {attempt.compiled.argv.map((item) => JSON.stringify(item)).join(" ")}
-                              </pre>
-                            ) : null}
-                            <details>
-                              <summary className="cursor-pointer text-muted-foreground">Observation</summary>
-                              <pre className="mt-1 max-h-48 overflow-auto rounded bg-black/40 p-2 font-mono text-[10px] text-muted-foreground">
-                                {pretty(attempt.observation)}
-                              </pre>
-                            </details>
-                          </div>
-                        </details>
+                        <Disclosure
+                          key={attempt.id}
+                          variant="bordered"
+                          triggerClassName="px-4 py-3 text-sm"
+                          contentClassName="space-y-2 p-4 text-xs"
+                          summary={
+                            <>
+                              <span className="font-mono text-stone-300">#{attempt.attempt_no}</span>
+                              <Badge tone={stateTone(attempt.state)} title={attempt.state}>
+                                {displayState(attempt.state)}
+                              </Badge>
+                              <span className="text-muted-foreground">{attempt.action}</span>
+                              <span className="text-text-subtle">exit {attempt.exit_code ?? "—"}</span>
+                              <span className="ml-auto text-text-subtle">
+                                {attempt.worker_id?.slice(0, 8) ?? "no worker"}
+                              </span>
+                            </>
+                          }
+                        >
+                          {attempt.reason ? <p className="text-rose-200/80">{attempt.reason}</p> : null}
+                          {attempt.observation ? (
+                            <div className="flex flex-wrap gap-1">
+                              {["execution_state", "publication_state", "numerical_state", "physical_review"].map(
+                                (key) =>
+                                  attempt.observation?.[key] ? (
+                                    <Badge key={key} tone={stateTone(String(attempt.observation[key]))}>
+                                      {key.replace("_state", "")}: {String(attempt.observation[key])}
+                                    </Badge>
+                                  ) : null,
+                              )}
+                            </div>
+                          ) : null}
+                          {attempt.compiled ? (
+                            <pre className="max-h-48 overflow-auto rounded bg-black/40 p-2 font-mono text-[10px] text-teal-100/70">
+                              {attempt.compiled.argv.map((item) => JSON.stringify(item)).join(" ")}
+                            </pre>
+                          ) : null}
+                          <Disclosure summary="Observation" variant="subtle">
+                            <pre className="max-h-48 overflow-auto rounded bg-black/40 p-2 font-mono text-[10px] text-muted-foreground">
+                              {pretty(attempt.observation)}
+                            </pre>
+                          </Disclosure>
+                        </Disclosure>
                       ))}
                     </div>
                   ) : (

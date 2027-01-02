@@ -11,6 +11,18 @@ export interface Project {
   role: string;
 }
 
+export interface ViewerRun {
+  id: string;
+  project_id: string;
+  name: string;
+  source?: "native" | "legacy";
+  status?: string;
+  state?: string;
+  operation?: string;
+  command?: string;
+  created_at?: string;
+}
+
 export interface MeshSource {
   id: string;
   name: string;

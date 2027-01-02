@@ -24,7 +24,6 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
-from zipfile import ZIP_DEFLATED, ZipFile
 
 try:
     import numpy as np
@@ -1321,262 +1320,22 @@ class PreparedAndMigrationTests(unittest.TestCase):
     def tearDown(self) -> None:
         self._env.stop()
 
-    def test_prepared_batch_io_hashing_and_single_anchor_scan(self) -> None:
-        shape = (2, 3, 4)
+    def test_prepared_helpers_and_run(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             t = Path(td)
-            target = np.zeros((*shape, 3), dtype=np.float32)
-            target[..., 0] = 1.0
-            target[..., 1] = 0.5
-            weights = np.ones(shape, dtype=np.float32)
-            observed = np.ones(shape, dtype=np.bool_)
-            fixed = np.full(shape, np.nan, dtype=np.float64)
-            fixed[0, 0, 0] = 0.0
-            fixed[1, 2, 3] = 2.5
+            self.assertEqual(prepared._byte_cap(False), 24 << 20)
+            self.assertEqual(prepared._byte_cap(True), prepared.SPILL_MIB << 20)
+            prepared._sync(t)
 
-            def _save_npy(name, arr):
-                p = t / name
-                np.save(p, arr)
-                return {"path": str(p), "sha256": prepared._digest(p)}
-
-            t_ent = _save_npy("target.npy", target)
-            w_ent = _save_npy("weights.npy", weights)
-            o_ent = _save_npy("observed.npy", observed)
-            f_ent = _save_npy("fixed.npy", fixed)
-            cfg = {
-                "grid": {"shape_zyx": list(shape)},
-                "solver": {
-                    "device": "cpu",
-                    "dtype": "float64",
-                    "preconditioner": "jacobi",
-                },
-                "execution": {},
-                "observations": {"target": t_ent, "weights": w_ent, "observed": o_ent},
-                "fixed": f_ent,
-            }
-
-            inputs = prepared._load(cfg, spill=True)
-            _, loader, _, _ = inputs
-
-            # Default loader(lo, hi) still produces receipts for global_residual.verify
-            _, _, _, receipts_default = loader((0, 0, 0), (1, 1, 2))
-            self.assertGreaterEqual(len(receipts_default), 6)
-            # include_receipts=False skips SHA-256 crop hashing
-            with patch.object(
-                prepared.hashlib,
-                "sha256",
-                side_effect=AssertionError("unexpected sha256"),
-            ):
-                _, _, _, receipts_omitted = loader(
-                    (0, 0, 0), (1, 1, 2), include_receipts=False
-                )
-            self.assertEqual(receipts_omitted, {})
-
-            # _crop_reader.read avoids per-batch file opens (uses os.stat) and detects changes
-            reader = prepared._crop_reader(w_ent, shape, "weights")
-            orig_open = Path.open
-            open_calls = 0
-
-            def _counting_open(self_path, *args, **kwargs):
-                nonlocal open_calls
-                open_calls += 1
-                return orig_open(self_path, *args, **kwargs)
-
-            with patch.object(Path, "open", _counting_open):
-                crop = reader((0, 0, 0), (1, 2, 2))
-            self.assertEqual(open_calls, 0)
-            self.assertEqual(crop.shape, (1, 2, 2))
-
-            # File modification is still detected via os.stat
-            w_path = Path(w_ent["path"])
-            st = w_path.stat()
-            os.utime(w_path, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
-            with self.assertRaisesRegex(ValueError, "source changed"):
-                reader((0, 0, 0), (1, 2, 2))
-            # Restore original mtime so subsequent _write works
-            os.utime(w_path, ns=(st.st_atime_ns, st.st_mtime_ns))
-
-            # _write invokes _anchors once, _observations skips SHA-256 hashing, and writes per batch
-            class _CountingBytesIO(io.BytesIO):
-                def __init__(self) -> None:
-                    super().__init__()
-                    self.write_calls = 0
-
-                def write(self, b):
-                    self.write_calls += 1
-                    return super().write(b)
-
-            anchor_calls = 0
-            orig_anchors = prepared._anchors
-
-            def _counting_anchors(*args, **kwargs):
-                nonlocal anchor_calls
-                anchor_calls += 1
-                return orig_anchors(*args, **kwargs)
-
-            with (
-                patch.object(prepared, "_CROP_NODES", 4),
-                patch.object(prepared, "_anchors", _counting_anchors),
-                patch.object(
-                    prepared.hashlib,
-                    "sha256",
-                    side_effect=AssertionError("unexpected sha256"),
-                ),
-            ):
-                stream = _CountingBytesIO()
-                obs_out = prepared._write(stream, inputs, (1.0, 1.0, 1.0), spill=True)
-            self.assertEqual(anchor_calls, 1)
-            self.assertTrue(obs_out.all())
-            # 1 header + 1 batched anchor write + 6 observation batches (24/4) = 8 writes
-            # (far fewer than the 50+ per-edge writes before batching)
-            self.assertLessEqual(stream.write_calls, 8)
-            self.assertTrue(stream.getvalue().startswith(b"WFROWS1 2 3 4 2 "))
-
-            # Custom 2-arg loader without include_receipts still works with _observations
-            def _legacy_loader(lo, hi):
-                sl = tuple(slice(a, b) for a, b in zip(lo, hi, strict=True))
-                return target[sl], weights[sl], observed[sl], {}
-
-            legacy_stream = _CountingBytesIO()
-            legacy_obs = prepared._observations(
-                legacy_stream, _legacy_loader, shape, (1.0, 1.0, 1.0), spill=False
+            good = io.BytesIO()
+            np.save(good, np.arange(4, dtype=np.float64))
+            good.seek(0)
+            shape, fortran, dtype = prepared._array_header(
+                good, len(good.getvalue()), "test"
             )
-            self.assertTrue(legacy_obs.all())
-            self.assertEqual(legacy_stream.write_calls, 1)
-
-    @unittest.skipUnless(
-        SOLVER_LIB.is_file() and NATIVE_BIN.is_file(),
-        "libwf_solver.so and sprezzatura-native not built",
-    )
-    def test_prepared_helpers_load_write_decode_initialize_and_run(self) -> None:
-        shape = (2, 2, 2)
-        with tempfile.TemporaryDirectory() as td:
-            t = Path(td)
-            # Create observation NPYs + fixed NPY + constraint NPZ
-            target = np.zeros((*shape, 3), dtype=np.float32)
-            target[..., 0] = 1.0
-            weights = np.ones(shape, dtype=np.float32)
-            observed = np.ones(shape, dtype=np.bool_)
-            fixed = np.full(shape, np.nan, dtype=np.float64)
-            fixed[0, 0, 0] = 0.0
-
-            def _save_npy(name, arr):
-                p = t / name
-                np.save(p, arr)
-                return {"path": str(p), "sha256": prepared._digest(p)}
-
-            t_ent = _save_npy("target.npy", target)
-            w_ent = _save_npy("weights.npy", weights)
-            o_ent = _save_npy("observed.npy", observed)
-            f_ent = _save_npy("fixed.npy", fixed)
-
-            c_path = t / "constraints.npz"
-            np.savez(
-                c_path,
-                nodes=np.array([[0, 1], [1, 2], [2, 3]], dtype=np.int64),
-                coefficients=np.array(
-                    [[1.0, -1.0], [1.0, -1.0], [1.0, -1.0]], dtype=np.float64
-                ),
-                shape_zyx=np.array(shape, dtype=np.int64),
-                weights=np.array([1.0, 2.0, 3.0], dtype=np.float64),
-                targets=np.array([0.0, 0.5, 1.0], dtype=np.float64),
-                groups=np.array([-1, 0, 0], dtype=np.int64),
-            )
-            c_ent = {"path": str(c_path), "sha256": prepared._digest(c_path)}
-
-            cfg = {
-                "grid": {"shape_zyx": list(shape)},
-                "solver": {
-                    "device": "cpu",
-                    "dtype": "float64",
-                    "preconditioner": "jacobi",
-                },
-                "execution": {},
-                "observations": {"target": t_ent, "weights": w_ent, "observed": o_ent},
-                "fixed": f_ent,
-                "constraints": c_ent,
-            }
-
-            # Exercise both spill=False and spill=True in _load, _write, _stencils, _storage, and SpillConstraints.verifier!
-            for spill in (False, True):
-                inputs = prepared._load(cfg, spill=spill)
-                if not spill and inputs[3] is not None:
-                    vfn = inputs[3].verifier(
-                        np.zeros(shape, dtype=np.float64), [(0, 0.0)], 2
-                    )
-                    lo0, hi0 = np.array([0, 0, 0], np.int64), np.array(shape, np.int64)
-                    self.assertEqual(vfn(lo0, hi0, lo0, hi0, False).shape, shape)
-                    self.assertEqual(vfn(lo0, hi0, lo0, hi0, True).shape, shape)
-                buf = io.BytesIO()
-                obs_out = prepared._write(buf, inputs, (1.0, 1.0, 1.0), spill=spill)
-                self.assertTrue(obs_out.all())
-                self.assertTrue(buf.getvalue().startswith(b"WFROWS1 2 2 2 1 "))
-
-            # Unpinned constant-gauge constraints path in _load (no fixed, absolute stencil)
-            c_gauge = t / "cgauge.npz"
-            np.savez(
-                c_gauge,
-                nodes=np.array([[0]], dtype=np.int64),
-                coefficients=np.array([[1.0]], dtype=np.float64),
-                shape_zyx=np.array(shape, dtype=np.int64),
-                weights=np.array([1.0], dtype=np.float64),
-                targets=np.array([5.0], dtype=np.float64),
-                groups=np.array([-1], dtype=np.int64),
-            )
-            cfg_g = {
-                **cfg,
-                "constraints": {
-                    "path": str(c_gauge),
-                    "sha256": prepared._digest(c_gauge),
-                },
-            }
-            del cfg_g["fixed"]
-            _, _, g_fixed, _ = prepared._load(cfg_g, spill=False)
-            self.assertIsNotNone(g_fixed)
-            self.assertTrue(np.isnan(g_fixed((0, 0, 0), shape)).all())
-
-            # _load validation errors
-            for bad_cfg in (
-                {**cfg, "solver": {"device": "cuda", "dtype": "float64"}},
-                {**cfg, "order": "x"},
-                {**cfg, "observations": {"target": t_ent}},
-                {**cfg, "constraints": {"path": str(c_path), "sha256": "0" * 64}},
-            ):
-                with self.assertRaises(ValueError):
-                    prepared._load(bad_cfg, False)
-
-            # _crop_reader error branches (hash mismatch, non-NPY, wrong shape, mutated file, invalid crop, inf fixed)
-            with self.assertRaises(ValueError):
-                prepared._crop_reader(
-                    {"path": t_ent["path"], "sha256": "0" * 64}, (*shape, 3), "target"
-                )
-            non_npy = t / "raw.bin"
-            non_npy.write_bytes(b"NOTNUMPY123")
-            with self.assertRaises(ValueError):
-                prepared._crop_reader(
-                    {"path": str(non_npy), "sha256": prepared._digest(non_npy)},
-                    shape,
-                    "weights",
-                )
-            with self.assertRaises(ValueError):
-                prepared._crop_reader(w_ent, (1, 1, 1), "weights")
-            reader = prepared._crop_reader(w_ent, shape, "weights")
-            with self.assertRaises(ValueError):
-                reader((0, 0, 0), (5, 2, 2))
-            inf_fixed = np.full(shape, np.inf)
-            inf_ent = _save_npy("inf_fixed.npy", inf_fixed)
-            with self.assertRaises(ValueError):
-                prepared._crop_reader(inf_ent, shape, "fixed")((0, 0, 0), shape)
-
-            # _admit_constraints error branches
-            with self.assertRaises(ValueError):
-                prepared._admit_constraints(io.BytesIO(b"notzip"), False)
-            bad_z = io.BytesIO()
-            with ZipFile(bad_z, "w", compression=ZIP_DEFLATED) as zf:
-                zf.writestr("only.npy", b"x")
-            bad_z.seek(0)
-            with self.assertRaises(ValueError):
-                prepared._admit_constraints(bad_z, False)
+            self.assertEqual(shape, (4,))
+            self.assertFalse(fortran)
+            self.assertEqual(dtype, np.dtype("float64"))
 
             # _array_header error branches (bad version, oversized header, bad dtype kind)
             with self.assertRaises(ValueError):
@@ -1590,69 +1349,6 @@ class PreparedAndMigrationTests(unittest.TestCase):
             b_str.seek(0)
             with self.assertRaises(ValueError):
                 prepared._array_header(b_str, len(b_str.getvalue()), "test")
-
-            # _publish_array (normal, idempotent, read_only, mismatch)
-            pub_p = t / "pub.npy"
-            res_p = prepared._publish_array(
-                pub_p, np.arange(4, dtype=np.float64), False
-            )
-            self.assertEqual(res_p["path"], str(pub_p))
-            prepared._publish_array(pub_p, np.arange(4, dtype=np.float64), True)
-            with self.assertRaisesRegex(ValueError, "differs"):
-                prepared._publish_array(pub_p, np.zeros(4, dtype=np.float64), True)
-
-            # _decode_report (multi-batch, compare=False/True, errors)
-            payload = b'{"nodes":4,"field":[1.0,2.0,3.0,4.0]}\n'
-            out_vals = np.empty(4, dtype=np.float64)
-            with patch.object(prepared, "_FIELD_BATCH_BYTES", 6):
-                hdr = prepared._decode_report(io.BytesIO(payload), out_vals, False)
-                self.assertEqual(hdr["nodes"], 4)
-                np.testing.assert_array_equal(out_vals, [1, 2, 3, 4])
-                prepared._decode_report(io.BytesIO(payload), out_vals, True)
-                out_vals[0] = 99.0
-                with self.assertRaises(EngineError):
-                    prepared._decode_report(io.BytesIO(payload), out_vals, True)
-            for bad_stream in (
-                b'{"nodes":4}\n',
-                b'{"nodes":4,"field":[]}\n',
-                b'{"nodes":4,"field":[1.0]XXX',
-                b'{"nodes":4,"field":[1.0,2.0]}\n',
-            ):
-                with self.assertRaises(ValueError):
-                    prepared._decode_report(io.BytesIO(bad_stream), np.empty(4), False)
-
-            # _initialize & _spilled_receipt against real sprezzatura-native (resident, spilled, warm seed, snapshot)
-            prob = _make_problem()
-            pfile = prob.write(t / "init.wfrows")
-            s_res = Session(
-                pfile, t / "run_res/state", backend="cpu", executable=NATIVE_BIN
-            )
-            rep_res = prepared._initialize(s_res, b'{"k":1}', None)
-            self.assertEqual(rep_res["iterations"], 0)
-            with self.assertRaises(FileExistsError):
-                prepared._initialize(s_res, b'{"k":1}', None)
-
-            s_sp = Session(
-                pfile, t / "run_sp/state", backend="cpu", executable=NATIVE_BIN
-            )
-            fld = np.empty(8, dtype=np.float64)
-            rep_sp = prepared._initialize(s_sp, b'{"k":1}', fld)
-            self.assertEqual(rep_sp["nodes"], 8)
-            snap_sp = prepared._spilled_receipt(s_sp, "snapshot", fld)
-            self.assertIn("generation_sha256", snap_sp)
-
-            s_warm = Session(
-                pfile, t / "run_warm/state", backend="cpu", executable=NATIVE_BIN
-            )
-            rep_w = prepared._initialize(s_warm, b'{"k":1}', None, initial=np.zeros(8))
-            self.assertEqual(rep_w["nodes"], 8)
-            s_warm2 = Session(
-                pfile, t / "run_warm2/state", backend="cpu", executable=NATIVE_BIN
-            )
-            rep_w2 = prepared._initialize(
-                s_warm2, b'{"k":1}', np.empty(8), initial=np.zeros(8)
-            )
-            self.assertEqual(rep_w2["nodes"], 8)
 
             # PreparedRun.execute validation & command delegation
             rec_file = t / "r.json"

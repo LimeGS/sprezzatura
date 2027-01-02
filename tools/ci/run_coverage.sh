@@ -2,7 +2,7 @@
 # Collect GCC gcov line coverage across engine/ and apps/native/.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd -P)
-build= gcov= output= minimum=0
+build='' gcov='' output='' minimum=0
 usage='run_coverage.sh --build DIR [--gcov EXE] [--min-line-coverage PERCENT] [--json-out PATH]'
 while (($#)); do
     case $1 in

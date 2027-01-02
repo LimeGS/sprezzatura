@@ -615,6 +615,7 @@ export function ParameterField({
     return (
       <Field label={label} hint={hint}>
         <Textarea
+          monospace
           rows={4}
           value={String(value ?? "")}
           onChange={(event) => onChange(event.target.value)}

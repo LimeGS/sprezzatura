@@ -46,11 +46,13 @@ import { Link, replaceRoute, useSearchParam } from "../router";
 import { ArchiveRestore, HardDrive, RefreshCw, Server, ShieldCheck } from "lucide-react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
 import {
+  adminQueryFlags,
   bookmarkHref,
   buildBookmarkOptions,
   deriveHostPlatform,
   filterBookmarkOptions,
   resolveAdminTab,
+  restoresRefetchInterval,
   visibleAdminTabs,
   type BookmarkTargetType,
   type CapabilitiesLike,
@@ -72,23 +74,24 @@ export function AdminScreen() {
     replaceRoute(`${window.location.pathname}?${params.toString()}`);
   };
 
+  const queryFlags = adminQueryFlags(activeTab, isAdmin);
+
   const capabilities = useQuery({
     queryKey: ["capabilities"],
     queryFn: () => api<CapabilitiesLike>("capabilities_v1_capabilities_get"),
-    enabled: isAdmin,
+    enabled: queryFlags.capabilities,
   });
   const derivedPlatform = deriveHostPlatform(capabilities.data);
 
   const runtimes = useQuery({
     queryKey: ["runtimes"],
     queryFn: () => api<{ runtimes: RuntimeProfile[] }>("list_runtimes_v1_admin_runtimes_get"),
-    enabled: isAdmin,
+    enabled: queryFlags.runtimes,
   });
   const workers = useQuery({
     queryKey: ["workers"],
     queryFn: () => api<{ workers: Worker[] }>("list_workers_v1_admin_workers_get"),
-    enabled: isAdmin,
-    refetchInterval: 10_000,
+    enabled: queryFlags.workers,
   });
   const roots = useQuery({
     queryKey: ["storage-roots", project.id],
@@ -96,11 +99,13 @@ export function AdminScreen() {
       api<{ roots: StorageRoot[]; usage: StorageUsage }>("roots_v1_projects__project_id__storage_roots_get", {
         path: { project_id: project.id },
       }),
+    enabled: queryFlags.roots,
   });
   const pins = useQuery({
     queryKey: ["pins", project.id],
     queryFn: () =>
       api<{ pins: Pin[] }>("pins_v1_projects__project_id__storage_pins_get", { path: { project_id: project.id } }),
+    enabled: queryFlags.pins,
   });
   const reservations = useQuery({
     queryKey: ["reservations", project.id],
@@ -108,6 +113,7 @@ export function AdminScreen() {
       api<{ reservations: Reservation[] }>("reservations_v1_projects__project_id__storage_reservations_get", {
         path: { project_id: project.id },
       }),
+    enabled: queryFlags.reservations,
   });
   const archives = useQuery({
     queryKey: ["archives", project.id],
@@ -115,6 +121,7 @@ export function AdminScreen() {
       api<{ archives: Archive[] }>("list_archives_v1_projects__project_id__archives_get", {
         path: { project_id: project.id },
       }),
+    enabled: queryFlags.archives,
   });
   const restores = useQuery({
     queryKey: ["restores", project.id],
@@ -122,7 +129,8 @@ export function AdminScreen() {
       api<{ restores: RestoreJob[] }>("list_restores_v1_projects__project_id__restores_get", {
         path: { project_id: project.id },
       }),
-    refetchInterval: 8_000,
+    enabled: queryFlags.restores,
+    refetchInterval: (query) => restoresRefetchInterval(activeTab, query.state.data?.restores),
   });
   const bookmarks = useQuery({
     queryKey: ["bookmarks", project.id],
@@ -130,11 +138,12 @@ export function AdminScreen() {
       api<{ bookmarks: Bookmark[] }>("list_bookmarks_v1_projects__project_id__bookmarks_get", {
         path: { project_id: project.id },
       }),
+    enabled: queryFlags.bookmarks,
   });
   const modelTools = useQuery({
     queryKey: ["model-tools"],
     queryFn: () => api<{ model_tools: ModelTool[] }>("list_model_tools_v1_admin_model_tools_get"),
-    enabled: isAdmin,
+    enabled: queryFlags.modelTools,
   });
   const audit = useQuery({
     queryKey: ["audit", project.id],
@@ -142,8 +151,7 @@ export function AdminScreen() {
       api<{ events: AuditEvent[] }>("audit_events_v1_admin_audit_get", {
         query: { project_id: project.id, limit: 200 },
       }),
-    enabled: isAdmin,
-    refetchInterval: 15_000,
+    enabled: queryFlags.audit,
   });
 
   const [runtimeName, setRuntimeName] = useState("cpu-local");
@@ -525,7 +533,15 @@ export function AdminScreen() {
                 </form>
               </Panel>
 
-              <Panel title="Workers">
+              <Panel
+                title="Workers"
+                actions={
+                  <Button size="sm" variant="ghost" onClick={() => void workers.refetch()}>
+                    <RefreshCw aria-hidden="true" />
+                    Refresh
+                  </Button>
+                }
+              >
                 {workers.isPending ? <Loading /> : null}
                 {workers.error ? <ErrorNotice error={workers.error} /> : null}
                 {workers.data?.workers.length ? (

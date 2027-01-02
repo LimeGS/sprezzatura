@@ -50,10 +50,22 @@ export function isNativeTerminal(status: string | undefined): boolean {
   );
 }
 
+export function isNativeActiveStatus(status: string | undefined): boolean {
+  return status === "QUEUED" || status === "RUNNING" || status === "STOP_REQUESTED";
+}
+
 export function nativeStatusTone(status: string | undefined): "good" | "warn" | "bad" | "info" | "neutral" {
   if (status === "SUCCEEDED") return "good";
   if (status === "RUNNING" || status === "QUEUED" || status === "STOP_REQUESTED") return "info";
   if (status === "PAUSED" || status === "STOPPED" || status === "CANCELLED") return "warn";
-  if (status === "FAILED" || status === "REJECTED" || status === "RECONCILIATION_REQUIRED") return "bad";
+  if (
+    status === "FAILED" ||
+    status === "REJECTED" ||
+    status === "RECONCILIATION_REQUIRED" ||
+    status === "AUDIT_FAILED" ||
+    status === "INVALID_RECEIPT"
+  ) {
+    return "bad";
+  }
   return "neutral";
 }

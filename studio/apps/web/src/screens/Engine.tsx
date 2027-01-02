@@ -13,7 +13,11 @@ import { newIdempotencyKey } from "../api/idempotency";
 import { listResources } from "../api/resources";
 import { ActivityInspector } from "../components/ActivityInspector";
 import { NativeRunMonitor } from "../components/NativeRunMonitor";
-import { extractLatestNativeProgress, nativeStatusTone } from "../components/nativeMonitorHelpers";
+import {
+  extractLatestNativeProgress,
+  isNativeActiveStatus,
+  nativeStatusTone,
+} from "../components/nativeMonitorHelpers";
 import { formatDuration } from "../lib/formatDuration";
 import { navigate, useSearchParam, Link } from "../router";
 import {
@@ -608,7 +612,7 @@ export function EngineHistory({ project }: { project: string }) {
         "list_engine_runs_v1_projects__project_id__engine_runs_get",
         { path: { project_id: project }, query: { cursor } },
       ),
-    refetchInterval: (q) => (q.state.data?.runs.some((r) => ["QUEUED", "RUNNING"].includes(r.status)) ? 2500 : false),
+    refetchInterval: (q) => (q.state.data?.runs.some((r) => isNativeActiveStatus(r.status)) ? 2500 : false),
     retry: false,
   });
   if (history.error) return <ErrorNotice error={history.error} onRetry={() => void history.refetch()} />;
@@ -663,7 +667,7 @@ function SimpleStatusColumn({ project }: { project: string }) {
         "list_engine_runs_v1_projects__project_id__engine_runs_get",
         { path: { project_id: project }, query: { cursor: null } },
       ),
-    refetchInterval: (q) => (q.state.data?.runs.some((r) => ["QUEUED", "RUNNING"].includes(r.status)) ? 2500 : false),
+    refetchInterval: (q) => (q.state.data?.runs.some((r) => isNativeActiveStatus(r.status)) ? 2500 : false),
     retry: false,
   });
   const runs = history.data?.runs ?? [];
@@ -707,7 +711,7 @@ function SimpleStatusColumn({ project }: { project: string }) {
           latest ? (
             <Badge tone={nativeStatusTone(latest.status)}>
               <span className="inline-flex items-center gap-1.5">
-                {["QUEUED", "RUNNING"].includes(latest.status) ? (
+                {isNativeActiveStatus(latest.status) ? (
                   <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-400" />
                 ) : null}
                 {latest.operation} · {latest.status}

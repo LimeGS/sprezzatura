@@ -45,7 +45,7 @@ export function NativeRunMonitor({
   projectId: string;
   runId: string;
   title?: string;
-  actions?: ReactNode;
+  actions?: ReactNode | ((run: EngineRun | undefined) => ReactNode);
   showContinueOptions?: boolean;
 }) {
   const path = { project_id: projectId, run_id: runId };
@@ -230,8 +230,10 @@ export function NativeRunMonitor({
     });
   }
 
+  const resolvedActions = typeof actions === "function" ? actions(data) : actions;
+
   return (
-    <Panel title={title} actions={actions}>
+    <Panel title={title} actions={resolvedActions}>
       {run.isPending ? <Loading label="Loading run status" /> : null}
       {run.error ? <ErrorNotice error={run.error} onRetry={() => void run.refetch()} /> : null}
       {continueRun.error ? (

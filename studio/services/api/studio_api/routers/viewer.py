@@ -5,8 +5,6 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Query, Request
 
 from ..auth import DbSession
-from ..errors import ApiError
-from ..models import Run
 from ..services import mesh_viewer
 from .deps import ViewerProject, next_cursor, page_params
 
@@ -14,10 +12,26 @@ router = APIRouter(tags=["viewer"])
 
 
 def authorized_run(session, project_id, run_id):
-    run = session.get(Run, run_id)
-    if run is None or run.project_id != project_id:
-        raise ApiError(404, "RUN_NOT_FOUND", "Run not found")
-    return run
+    return mesh_viewer.authorized_viewer_run(session, project_id, run_id)
+
+
+@router.get("/projects/{project_id}/mesh-runs")
+def list_mesh_runs(
+    context: ViewerProject,
+    session: DbSession,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    cursor: str | None = None,
+):
+    """List legacy and native C++ runs available for read-only mesh inspection."""
+    limit, offset = page_params(limit, cursor)
+    runs, more = mesh_viewer.list_viewer_runs(session, context.project.id, limit, offset)
+    return {"runs": runs, "next_cursor": next_cursor(offset + limit) if more else None}
+
+
+@router.get("/projects/{project_id}/mesh-runs/{run_id}")
+def get_mesh_run(run_id: str, context: ViewerProject, session: DbSession):
+    """Fetch one authorized legacy or native C++ run summary for Mesh Viewer."""
+    return mesh_viewer.get_viewer_run(session, context.project.id, run_id)
 
 
 @router.get("/projects/{project_id}/runs/{run_id}/mesh-models")

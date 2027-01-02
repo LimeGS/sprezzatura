@@ -249,7 +249,7 @@ test("simple assets filters and searches registered assets without showing stats
   await expect(page.getByText("No resources yet", { exact: true })).toHaveCount(0);
   await page.getByLabel("Search assets", { exact: true }).fill("  e2e FIELD  ");
   await expect(assets.getByText("E2E Field", { exact: true })).toBeVisible();
-  await page.getByRole("tab", { name: "CT", exact: true }).click();
+  await page.getByRole("tab", { name: /^CT\s+\d+$/ }).click();
   await expect(page.getByText("No matching assets", { exact: true })).toBeVisible();
   await page.getByLabel("Search assets", { exact: true }).fill("");
   await expect(assets.getByText("E2E CT", { exact: true })).toBeVisible();
@@ -261,12 +261,12 @@ test("simple assets opens field details by keyboard and keeps import tools colla
   await page.getByRole("link", { name: /Assets/ }).click();
   await expect(page.getByLabel(/^Mode/)).not.toBeVisible();
   await expect(page.getByRole("heading", { name: /^Import jobs/ })).not.toBeVisible();
-  await page.getByRole("tab", { name: "Fields", exact: true }).click();
+  await page.getByRole("tab", { name: /^Fields\s+\d+$/ }).click();
   const field = page.getByRole("button", { name: "E2E Field", exact: true });
   await field.focus();
   await page.keyboard.press("Enter");
   await expect(field).toHaveAttribute("aria-expanded", "true");
-  const detail = page.getByRole("region", { name: "Resource detail", exact: true });
+  const detail = page.getByRole("region", { name: "Asset detail", exact: true });
   await expect(detail.getByRole("heading", { name: "E2E Field", exact: true })).toBeVisible();
   await expect(detail.getByRole("button", { name: "Verify revision" })).toBeVisible();
   await expect(detail.getByRole("button", { name: "Archive", exact: true })).toBeVisible();

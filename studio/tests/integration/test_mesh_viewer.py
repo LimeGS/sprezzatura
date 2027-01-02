@@ -2,6 +2,7 @@
 
 import base64
 import json
+from datetime import UTC
 from pathlib import Path
 
 from sqlalchemy import select
@@ -486,3 +487,303 @@ def test_list_models_batch_matches_single_describe_with_errors_and_unsafe_entrie
         assert by_path["big.obj"]["modes"]["3d"]["available"] is False
         assert by_path["ok.obj"]["modes"]["3d"]["available"] is True
         assert "surfaces/surf-0001/surface.obj" not in by_path
+
+
+def _seed_native_engine_run(
+    project_id: str,
+    run_id: str,
+    command: str,
+    status: str,
+    files: dict[str, bytes],
+):
+    import hashlib
+
+    from studio_api.models import AuditEvent
+    from studio_api.services import engine as engine_service
+    from studio_api.settings import settings
+
+    engine_root = settings().data_root / "engine"
+    engine_root.mkdir(mode=0o700, exist_ok=True)
+    engine_root.chmod(0o700)
+    proj_dir = engine_root / engine_service.digest(project_id.encode())
+    proj_dir.mkdir(mode=0o700, exist_ok=True)
+    proj_dir.chmod(0o700)
+    run_folder = proj_dir / run_id
+    prod_root = run_folder / "work" / "product"
+    products: dict[str, str] = {}
+    for rel, content in files.items():
+        path = prod_root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+        if rel == "mesh/data/mesh.obj":
+            key = "mesh.obj"
+        elif rel == "flatten/data/uv.obj":
+            key = "uv.obj"
+        else:
+            key = rel.replace("/", "~")
+        products[key] = hashlib.sha256(content).hexdigest()
+
+    payload = {
+        "run_id": run_id,
+        "attempt_id": f"att-{run_id[:8]}",
+        "operation": command,
+        "command": command,
+        "status": status,
+        "products": products,
+        "binary_sha256": "0" * 64,
+    }
+    (run_folder / "current.json").write_text(json.dumps(payload))
+    with SessionLocal() as session:
+        session.add(
+            AuditEvent(
+                actor="dev",
+                action="engine.submit",
+                project_id=project_id,
+                object_type="engine_run",
+                object_id=run_id,
+                detail={"command": command},
+                correlation_id=run_id,
+            )
+        )
+        session.commit()
+    return prod_root
+
+
+class _StubEngineQueue:
+    def status(self, folder: Path) -> dict:
+        return json.loads((folder / "current.json").read_text())
+
+
+def test_mesh_runs_unifies_native_and_legacy_runs_and_serves_native_modes(
+    client, headers, project_id, worker, monkeypatch
+):
+    import io
+
+    import numpy as np
+    from PIL import Image
+    from studio_api.services import engine as engine_service
+
+    monkeypatch.setattr(engine_service, "queue", lambda: _StubEngineQueue())
+
+    # 1. Create a legacy run with a saved chart mesh.
+    legacy_run_id, root = output(client, headers, project_id, worker)
+    chart(root)
+
+    # 2. Seed native C++ flattened + CT run, 3D-only run, and non-mesh run.
+    flat_run_id = "1" * 32
+    mesh_run_id = "2" * 32
+    no_obj_run_id = "3" * 32
+
+    buf_ct = io.BytesIO()
+    Image.fromarray(np.full((4, 4), 120.0, dtype=np.float32), mode="F").save(buf_ct, format="TIFF")
+    buf_mask = io.BytesIO()
+    mask = np.full((4, 4), 255, dtype=np.uint8)
+    mask[0, 3] = 0
+    Image.fromarray(mask, mode="L").save(buf_mask, format="TIFF")
+
+    uv_bytes = b"v 0 0 1\nv 2 0 2\nv 0 1 1.5\nvt 0 0\nvt 1 0\nvt 0 1\nf 1/1 2/2 3/3\n"
+    flat_prod_root = _seed_native_engine_run(
+        project_id,
+        flat_run_id,
+        "flatten-mesh",
+        "SUCCEEDED",
+        {
+            "flatten/data/uv.obj": uv_bytes,
+            "render/data/tifxyz/meta.json": json.dumps({"shape_yx": [4, 4], "depth_offsets_um": [0.0]}).encode(),
+            "render/data/tifxyz/layers/0000.tif": buf_ct.getvalue(),
+            "render/data/tifxyz/layers/0000-mask.tif": buf_mask.getvalue(),
+        },
+    )
+    _seed_native_engine_run(
+        project_id,
+        mesh_run_id,
+        "extract-sheet",
+        "SUCCEEDED",
+        {"mesh/data/mesh.obj": b"v 0 0 1\nv 2 0 2\nv 0 1 1.5\nf 1 2 3\n"},
+    )
+    _seed_native_engine_run(
+        project_id,
+        no_obj_run_id,
+        "system-check",
+        "SUCCEEDED",
+        {"report/summary.json": b'{"ok": true}'},
+    )
+
+    # 3. Unified /mesh-runs lists legacy + native runs with .obj products, omitting non-mesh native runs.
+    res = client.get(f"/v1/projects/{project_id}/mesh-runs", headers=headers)
+    assert res.status_code == 200
+    by_id = {r["id"]: r for r in res.json()["runs"]}
+    assert legacy_run_id in by_id and by_id[legacy_run_id]["source"] == "legacy"
+    assert flat_run_id in by_id and by_id[flat_run_id]["source"] == "native"
+    assert mesh_run_id in by_id and by_id[mesh_run_id]["source"] == "native"
+    assert no_obj_run_id not in by_id
+
+    # 4. Direct /mesh-runs/{run_id} resolves native run.
+    single = client.get(f"/v1/projects/{project_id}/mesh-runs/{flat_run_id}", headers=headers)
+    assert single.status_code == 200
+    assert single.json()["source"] == "native"
+    assert single.json()["status"] == "SUCCEEDED"
+
+    # 5. Native flattened + CT run exposes all 4 modes and serves geometry, texture, and original.
+    models_res = client.get(f"/v1/projects/{project_id}/runs/{flat_run_id}/mesh-models", headers=headers)
+    assert models_res.status_code == 200
+    models = models_res.json()["models"]
+    assert len(models) == 1
+    model = models[0]
+    assert model["name"] == "uv.obj"
+    assert model["format"] == "packed"
+    assert model["texture"] == {"width": 4, "height": 4}
+    for mode in ("3d", "flat", "3d-ct", "flat-ct"):
+        assert model["modes"][mode]["available"] is True
+
+    geom = client.get(
+        f"/v1/projects/{project_id}/runs/{flat_run_id}/mesh-models/{model['id']}/components/geometry",
+        headers=headers,
+    )
+    assert geom.status_code == 200
+    assert geom.headers["X-Studio-Mesh-Binding"] == model["binding"]
+    header_len = int.from_bytes(geom.content[:4], "little")
+    header = json.loads(geom.content[4 : 4 + header_len].decode("utf-8"))
+    assert "flat" in header["arrays"]
+    assert "texcoords" in header["arrays"]
+
+    tex = client.get(
+        f"/v1/projects/{project_id}/runs/{flat_run_id}/mesh-models/{model['id']}/components/texture",
+        headers=headers,
+    )
+    assert tex.status_code == 200
+    assert tex.headers["X-Studio-Mesh-Binding"] == model["binding"]
+    assert tex.content[:8] == b"\x89PNG\r\n\x1a\n"
+
+    orig = client.get(
+        f"/v1/projects/{project_id}/runs/{flat_run_id}/mesh-models/{model['id']}/components/original",
+        headers=headers,
+    )
+    assert orig.status_code == 200
+    assert orig.content == uv_bytes
+
+    # 6. Native 3D-only run exposes 3d only with explicit non-empty reasons for flat, 3d-ct, flat-ct.
+    models_3d = client.get(f"/v1/projects/{project_id}/runs/{mesh_run_id}/mesh-models", headers=headers).json()[
+        "models"
+    ]
+    assert len(models_3d) == 1
+    m3d = models_3d[0]
+    assert m3d["modes"]["3d"]["available"] is True
+    for mode in ("flat", "3d-ct", "flat-ct"):
+        assert m3d["modes"][mode]["available"] is False
+        assert m3d["modes"][mode]["reason"]
+
+    # 7. Tampering on disk after commit fails binding/checksum check with 409.
+    (flat_prod_root / "flatten" / "data" / "uv.obj").write_bytes(uv_bytes + b"# tampered\n")
+    tampered = client.get(
+        f"/v1/projects/{project_id}/runs/{flat_run_id}/mesh-models/{model['id']}/components/geometry",
+        headers=headers,
+    )
+    assert tampered.status_code == 409
+
+
+def test_mesh_viewer_native_run_auth_and_read_only(client, headers, project_id, monkeypatch):
+    from studio_api.services import engine as engine_service
+    from studio_api.settings import settings
+
+    monkeypatch.setattr(engine_service, "queue", lambda: _StubEngineQueue())
+
+    # Fresh project with no engine directory must remain untouched (read-only).
+    p2_res = client.post("/v1/projects", headers=headers, json={"slug": "readonly-check", "name": "ReadOnly Check"})
+    assert p2_res.status_code == 201, p2_res.text
+    p2 = p2_res.json()["id"]
+    p2_engine_dir = settings().data_root / "engine" / engine_service.digest(p2.encode())
+    assert not p2_engine_dir.exists()
+
+    res = client.get(f"/v1/projects/{p2}/mesh-runs", headers=headers)
+    assert res.status_code == 200
+    assert res.json()["runs"] == []
+    assert not p2_engine_dir.exists(), "Viewing /mesh-runs must not create engine directories on disk"
+
+    # Cross-project isolation: p2 cannot read a native run belonging to project_id.
+    private_run_id = "4" * 32
+    _seed_native_engine_run(
+        project_id,
+        private_run_id,
+        "extract-sheet",
+        "SUCCEEDED",
+        {"mesh/data/mesh.obj": b"v 0 0 1\nv 2 0 2\nv 0 1 1.5\nf 1 2 3\n"},
+    )
+    assert client.get(f"/v1/projects/{p2}/mesh-runs/{private_run_id}", headers=headers).status_code == 404
+    assert client.get(f"/v1/projects/{p2}/runs/{private_run_id}/mesh-models", headers=headers).status_code == 404
+
+
+def test_mesh_runs_resilient_to_non_0700_engine_dir_and_sorts_utc_with_pagination(
+    client, headers, project_id, worker, monkeypatch
+):
+    from datetime import datetime, timedelta
+
+    from studio_api.models import Run
+    from studio_api.services import engine as engine_service
+    from studio_api.settings import settings
+
+    monkeypatch.setattr(engine_service, "queue", lambda: _StubEngineQueue())
+
+    legacy_run_id, _ = output(client, headers, project_id, worker)
+    older_native_id = "5" * 32
+    newer_native_id = "6" * 32
+    _seed_native_engine_run(
+        project_id,
+        older_native_id,
+        "extract-sheet",
+        "SUCCEEDED",
+        {"mesh/data/mesh.obj": b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n"},
+    )
+    _seed_native_engine_run(
+        project_id,
+        newer_native_id,
+        "extract-sheet",
+        "SUCCEEDED",
+        {"mesh/data/mesh.obj": b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n"},
+    )
+
+    base = datetime(2026, 6, 1, 12, 0, 0, tzinfo=UTC)
+    from studio_api.models import AuditEvent
+
+    with SessionLocal() as session:
+        legacy = session.get(Run, legacy_run_id)
+        legacy.created_at = (base + timedelta(minutes=1)).replace(tzinfo=None)  # naive UTC
+        old_ev = session.scalar(
+            select(AuditEvent).where(
+                AuditEvent.project_id == project_id,
+                AuditEvent.action == "engine.submit",
+                AuditEvent.object_id == older_native_id,
+            )
+        )
+        new_ev = session.scalar(
+            select(AuditEvent).where(
+                AuditEvent.project_id == project_id,
+                AuditEvent.action == "engine.submit",
+                AuditEvent.object_id == newer_native_id,
+            )
+        )
+        old_ev.created_at = base  # aware UTC
+        new_ev.created_at = base + timedelta(minutes=2)  # aware UTC
+        session.commit()
+
+    # UTC ordering: newer_native (12:02) > legacy (12:01) > older_native (12:00), and limit=2 paginates cleanly.
+    page1 = client.get(f"/v1/projects/{project_id}/mesh-runs?limit=2", headers=headers)
+    assert page1.status_code == 200
+    body1 = page1.json()
+    assert [r["id"] for r in body1["runs"]] == [newer_native_id, legacy_run_id]
+    assert body1["next_cursor"] is not None
+
+    page2 = client.get(f"/v1/projects/{project_id}/mesh-runs?limit=2&cursor={body1['next_cursor']}", headers=headers)
+    assert page2.status_code == 200
+    assert older_native_id in [r["id"] for r in page2.json()["runs"]]
+
+    # Non-0700 <data_root>/engine directory must not break legacy /mesh-runs with 503.
+    engine_root = settings().data_root / "engine"
+    engine_root.chmod(0o755)
+    try:
+        res = client.get(f"/v1/projects/{project_id}/mesh-runs", headers=headers)
+        assert res.status_code == 200
+        ids = [r["id"] for r in res.json()["runs"]]
+        assert legacy_run_id in ids
+    finally:
+        engine_root.chmod(0o700)

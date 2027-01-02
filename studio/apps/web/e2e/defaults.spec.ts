@@ -70,7 +70,7 @@ test("asset filters and search include the 51st asset from a later page", async 
   });
   await page.goto("/resources");
   await page.getByRole("button", { name: "Next page", exact: true }).click();
-  await page.getByRole("tab", { name: "Fields", exact: true }).click();
+  await page.getByRole("tab", { name: /^Fields\s+\d+$/ }).click();
   await expect(page.getByRole("button", { name: "Older field", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "First page", exact: true }).click();
   await page.getByLabel("Search assets").fill("Older field");
@@ -98,11 +98,11 @@ test("the current workspace remains selected across reload without project switc
     });
   }
   await page.goto("/resources");
-  await page.getByRole("tab", { name: "CT", exact: true }).click();
+  await page.getByRole("tab", { name: /^CT\s+\d+$/ }).click();
   await page.getByLabel("Search assets").fill("First CT");
   await expect(page.getByRole("combobox", { name: "Project", exact: true })).toHaveCount(0);
   await page.reload();
-  await expect(page.getByRole("tab", { name: "CT", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab", { name: /^All\s+\d+$/ })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByLabel("Search assets")).toHaveValue("");
   await expect(page.getByRole("button", { name: "First CT", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Second field", exact: true })).toHaveCount(0);

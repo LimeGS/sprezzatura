@@ -463,3 +463,183 @@ def test_describe_batch_reuses_sqlite_preserves_order_and_isolates_errors(tmp_pa
         fmt.describe_batch(str(tmp_path), [str(chart_paths[0])] * 101)
     with pytest.raises(ValueError, match="list"):
         fmt.describe_batch(str(tmp_path), str(chart_paths[0]))  # type: ignore[arg-type]
+
+
+def test_native_uv_obj_and_tifxyz_describe_and_render(tmp_path):
+    import io
+
+    from studio_science import mesh as fmt
+
+    prod = tmp_path / "product"
+    (prod / "flatten" / "data").mkdir(parents=True)
+    (prod / "mesh" / "data").mkdir(parents=True)
+    layers = prod / "render" / "data" / "tifxyz" / "layers"
+    layers.mkdir(parents=True)
+
+    uv_obj = prod / "flatten" / "data" / "uv.obj"
+    uv_obj.write_text("v 0 0 1\nv 2 0 2\nv 0 1 1.5\nvt 0.0 0.0\nvt 1.0 0.0\nvt 0.0 1.0\nf 1/1 2/2 3/3\n")
+    mesh_obj = prod / "mesh" / "data" / "mesh.obj"
+    mesh_obj.write_text("v 0 0 1\nv 2 0 2\nv 0 1 1.5\nf 1 2 3\n")
+
+    ct_arr = np.array(
+        [[10.0, 20.0, 30.0, 40.0], [50.0, 60.0, 70.0, 80.0], [90.0, 100.0, 110.0, 120.0], [130.0, 140.0, 150.0, 160.0]],
+        dtype=np.float32,
+    )
+    mask_arr = np.array(
+        [[255, 255, 0, 0], [255, 255, 255, 0], [0, 255, 255, 255], [0, 0, 255, 255]],
+        dtype=np.uint8,
+    )
+    ct_tif = layers / "0000.tif"
+    mask_tif = layers / "0000-mask.tif"
+    Image.fromarray(ct_arr, mode="F").save(ct_tif, format="TIFF")
+    Image.fromarray(mask_arr, mode="L").save(mask_tif, format="TIFF")
+    meta_json = prod / "render" / "data" / "tifxyz" / "meta.json"
+    meta_json.write_text(json.dumps({"shape_yx": [4, 4], "depth_offsets_um": [0.0]}))
+
+    checksums = {
+        "flatten/data/uv.obj": sha(uv_obj),
+        "mesh/data/mesh.obj": sha(mesh_obj),
+        "render/data/tifxyz/meta.json": sha(meta_json),
+        "render/data/tifxyz/layers/0000.tif": sha(ct_tif),
+        "render/data/tifxyz/layers/0000-mask.tif": sha(mask_tif),
+    }
+
+    # 1. Native uv.obj with sibling CT tifxyz
+    info = fmt.describe(str(prod), str(uv_obj), native_checksums=checksums)
+    assert info["family"] == "native"
+    assert info["format"] == "packed"
+    assert info["flat"] is True
+    assert info["textured"] is True
+    assert info["texture"] == {"width": 4, "height": 4}
+    assert info["texture_error"] is None
+
+    geom_raw, geom_media = fmt.render(
+        str(prod),
+        str(uv_obj),
+        "native",
+        "geometry",
+        texture_size=[info["texture"]["width"], info["texture"]["height"]],
+        native_checksums=checksums,
+    )
+    assert geom_media == "application/octet-stream"
+    header_len = int.from_bytes(geom_raw[:4], "little")
+    header = json.loads(geom_raw[4 : 4 + header_len].decode("utf-8"))
+    assert header["vertices"] == 3
+    assert header["faces"] == 1
+    assert "flat" in header["arrays"]
+    assert "texcoords" in header["arrays"]
+
+    tex_raw, tex_media = fmt.render(str(prod), str(uv_obj), "native", "texture", native_checksums=checksums)
+    assert tex_media == "image/png"
+    with Image.open(io.BytesIO(tex_raw)) as decoded:
+        rgba = np.asarray(decoded.convert("RGBA"))
+    assert rgba.shape == (4, 4, 4)
+    np.testing.assert_array_equal(rgba[0, :, 3], [255, 255, 0, 0])
+
+    # 2. Native mesh.obj (3D only, no vt)
+    mesh_info = fmt.describe(str(prod), str(mesh_obj), native_checksums=checksums)
+    assert mesh_info["family"] == "obj"
+    assert mesh_info["format"] == "obj"
+    assert mesh_info["flat"] is False
+    assert mesh_info["textured"] is False
+
+    # 3. Native uv.obj without CT layers reports flat=True, textured=False
+    ct_tif.unlink()
+    no_ct_info = fmt.describe(str(prod), str(uv_obj), native_checksums={"flatten/data/uv.obj": sha(uv_obj)})
+    assert no_ct_info["family"] == "native"
+    assert no_ct_info["flat"] is True
+    assert no_ct_info["textured"] is False
+    assert no_ct_info["texture"] is None
+
+    # 4. Checksum tampering is rejected on render
+    uv_obj.write_text(uv_obj.read_text() + "# tampered\n")
+    with pytest.raises(ValueError, match="checksum"):
+        fmt.render(str(prod), str(uv_obj), "native", "geometry", native_checksums=checksums)
+
+
+def test_native_isotropic_uv_pitch_and_metadata_hardening(tmp_path, monkeypatch):
+    import struct
+
+    from studio_science import mesh as fmt
+
+    prod = tmp_path / "product"
+    (prod / "flatten" / "data").mkdir(parents=True)
+    layers = prod / "render" / "data" / "tifxyz" / "layers"
+    layers.mkdir(parents=True)
+
+    # Non-square UV box: u in [0, 10], v in [0, 3] on 6x3 texture -> pitch = max(10/5, 3/2) = 2.0 (isotropic).
+    uv_obj = prod / "flatten" / "data" / "uv.obj"
+    uv_obj.write_text("v 0 0 0\nv 10 0 0\nv 0 3 0\nvt 0 0\nvt 10 0\nvt 0 3\nf 1/1 2/2 3/3\n")
+    checksums = {"flatten/data/uv.obj": sha(uv_obj)}
+    geom_raw, _ = fmt.render(
+        str(prod), str(uv_obj), "native", "geometry", texture_size=[6, 3], native_checksums=checksums
+    )
+    header_len = int.from_bytes(geom_raw[:4], "little")
+    header = json.loads(geom_raw[4 : 4 + header_len].decode("utf-8"))
+    tc_meta = header["arrays"]["texcoords"]
+    payload = geom_raw[4 + header_len :]
+    texcoords = np.frombuffer(
+        payload[tc_meta["offset"] : tc_meta["offset"] + tc_meta["count"] * tc_meta["item_size"]], dtype="<f4"
+    ).reshape(3, 2)
+    # Vertex 3 has (u=0, v=3) -> row = 3/2.0 = 1.5 -> (1.5 + 0.5) / 3 = 2/3 (NOT stretched to 2.5/3).
+    assert np.isclose(texcoords[2, 1], 2.0 / 3.0, atol=1e-6)
+    assert np.isclose(texcoords[1, 0], 5.5 / 6.0, atol=1e-6)
+
+    # Corrupt meta.json isolates error into texture_error while keeping flat=True and error=None.
+    meta_json = prod / "render" / "data" / "tifxyz" / "meta.json"
+    meta_json.write_text("{not-json")
+    cs_bad_meta = {**checksums, "render/data/tifxyz/meta.json": sha(meta_json)}
+    info = fmt.describe(str(prod), str(uv_obj), native_checksums=cs_bad_meta)
+    assert info["error"] is None
+    assert info["flat"] is True
+    assert info["texture_error"]
+
+    # Non-finite depth offset and bool ct_pixels are rejected/ignored safely.
+    meta_json.write_text(json.dumps({"ct_pixels": [True, 10], "depth_offsets_um": [0.0, float("nan")]}))
+    cs_nan = {**checksums, "render/data/tifxyz/meta.json": sha(meta_json)}
+    info_nan = fmt.describe(str(prod), str(uv_obj), native_checksums=cs_nan)
+    assert info_nan["error"] is None
+    assert info_nan["flat"] is True
+    assert info_nan["texture_error"] and "offset" in info_nan["texture_error"].lower()
+
+    # Non-TIFF disguised as .tif is rejected by admit_publication and describe.
+    ct_tif = layers / "0000.tif"
+    mask_tif = layers / "0000-mask.tif"
+    Image.fromarray(np.zeros((2, 2), dtype=np.uint8), mode="L").save(ct_tif, format="PNG")
+    Image.fromarray(np.full((2, 2), 255, dtype=np.uint8), mode="L").save(mask_tif, format="TIFF")
+    meta_json.write_text(json.dumps({"ct_pixels": [4], "depth_offsets_um": [0.0]}))
+    with pytest.raises(ValueError, match="TIFF"):
+        fmt.admit_publication([ct_tif])
+    cs_png_tif = {
+        **checksums,
+        "render/data/tifxyz/meta.json": sha(meta_json),
+        "render/data/tifxyz/layers/0000.tif": sha(ct_tif),
+        "render/data/tifxyz/layers/0000-mask.tif": sha(mask_tif),
+    }
+    info_png_tif = fmt.describe(str(prod), str(uv_obj), native_checksums=cs_png_tif)
+    assert info_png_tif["error"] is None
+    assert info_png_tif["texture"] is None
+    assert info_png_tif["texture_error"] and "TIFF" in info_png_tif["texture_error"]
+
+    # Symlinked VERIFIED.json is excluded from files.
+    Image.fromarray(np.zeros((2, 2), dtype=np.float32), mode="F").save(ct_tif, format="TIFF")
+    outside = tmp_path / "outside.json"
+    outside.write_text("{}")
+    verified_link = prod / "render" / "data" / "tifxyz" / "VERIFIED.json"
+    verified_link.symlink_to(outside)
+    cs_valid = {
+        **checksums,
+        "render/data/tifxyz/meta.json": sha(meta_json),
+        "render/data/tifxyz/layers/0000.tif": sha(ct_tif),
+        "render/data/tifxyz/layers/0000-mask.tif": sha(mask_tif),
+        "render/data/tifxyz/VERIFIED.json": sha(outside),
+    }
+    info_sym = fmt.describe(str(prod), str(uv_obj), native_checksums=cs_valid)
+    assert str(verified_link) not in info_sym["files"]
+
+    # Working-set cap rejects oversized native OBJ inside _inspect_native_obj.
+    monkeypatch.setattr(fmt, "MAX_NATIVE_VERTICES", 2)
+    with pytest.raises(ValueError, match="working set"):
+        fmt._inspect_native_obj(b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
+    # Ensure struct import is used cleanly (or unused check avoided by checking packed len).
+    assert struct.unpack("<I", geom_raw[:4])[0] == header_len

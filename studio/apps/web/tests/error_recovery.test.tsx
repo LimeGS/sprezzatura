@@ -8,6 +8,7 @@ import type { Operation, Project, Recipe } from "../src/api/types";
 import { ErrorBoundary } from "../src/components/ErrorBoundary";
 import { NativeRunMonitor } from "../src/components/NativeRunMonitor";
 import { describeError, isEngineUnavailableError, shouldRetryQuery } from "../src/errorRecovery";
+import { MeshExtractorScreen } from "../src/screens/MeshExtractor";
 import { PlanScreen } from "../src/screens/Plan";
 import { ErrorNotice, ProjectProvider, useProject } from "../src/ui";
 import { installBrowserEnv, makeQueryClient, mountWithQuery, renderWithQuery, stubFetch } from "./test_env";
@@ -219,6 +220,41 @@ test("NativeRunMonitor renders previously silent report and events query errors 
     assert.ok(monitorHtml.includes("Report query failed"));
     assert.ok(monitorHtml.includes("Events query failed"));
     assert.ok(monitorHtml.includes("Retry"));
+  } finally {
+    env.restore();
+  }
+});
+
+test("MeshExtractorScreen renders recent runs 503 error with clickable Retry button", () => {
+  const env = installBrowserEnv("http://localhost:5173/mesh-extractor");
+  try {
+    const client = makeQueryClient();
+    client.setQueryData(["projects", "dev"], { projects: [PROJECT] });
+    client.setQueryData(["mesh-sources", PROJECT.id], {
+      pages: [{ sources: [], next_cursor: null }],
+      pageParams: [null],
+    });
+    client.setQueryData(["mesh-extractor-ct", PROJECT.id], { resources: [] });
+    client.setQueryData(["engine-runtime"], { runtime_identity: {} });
+    client.setQueryData(["engine-capabilities"], { engine: { worker_status: "OFFLINE" } });
+    client
+      .getQueryCache()
+      .build(client, { queryKey: ["engine-history", PROJECT.id, "mesh-extractor"] })
+      .setState({
+        status: "error",
+        error: new ApiError(503, "ENGINE_UNAVAILABLE", "Engine worker is unavailable"),
+        fetchStatus: "idle",
+      });
+
+    const html = renderWithQuery(
+      <ProjectProvider>
+        <MeshExtractorScreen />
+      </ProjectProvider>,
+      client,
+    );
+    assert.ok(html.includes("Recent C++ extractions"));
+    assert.ok(html.includes("Engine worker is unavailable"));
+    assert.ok(html.includes(">Retry</button>"));
   } finally {
     env.restore();
   }

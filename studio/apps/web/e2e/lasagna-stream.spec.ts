@@ -62,10 +62,10 @@ test("Assets filters scientific components rather than receipt formats", async (
   await page.goto("/resources");
   const kinds = page.getByRole("tablist", { name: "Asset kinds", exact: true });
   for (const label of ["Fibers", "Lasagna", "CT", "Fields", "Meshes"]) {
-    await expect(kinds.getByRole("tab", { name: label, exact: true })).toHaveCount(1);
+    await expect(kinds.getByRole("tab", { name: new RegExp(`^${label}\\s+\\d+$`) })).toHaveCount(1);
   }
   await expect(kinds.getByRole("tab", { name: /receipt|bundle/i })).toHaveCount(0);
-  await kinds.getByRole("tab", { name: "Lasagna", exact: true }).click();
+  await kinds.getByRole("tab", { name: /^Lasagna\s+\d+$/ }).click();
   await expect(page.getByRole("button", { name: "Community predictions", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Run log", exact: true })).toHaveCount(0);
 });

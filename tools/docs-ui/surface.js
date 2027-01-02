@@ -283,6 +283,16 @@ export function createSurface(host, mode, onError, measured) {
     camera.updateProjectionMatrix()
     draw()
   }
+  function rotate(dAzimuth, dPolar) {
+    rotated = true
+    const a = new T.Spherical().setFromVector3(
+      camera.position.clone().applyAxisAngle(new T.Vector3(1, 0, 0), -Math.PI / 2),
+    )
+    a.theta += dAzimuth
+    a.phi = T.MathUtils.clamp(a.phi + dPolar, 0.01, Math.PI - 0.01)
+    camera.position.setFromSpherical(a).applyAxisAngle(new T.Vector3(1, 0, 0), Math.PI / 2)
+    controls.update()
+  }
   canvas.onkeydown = (e) => {
     if (['+', '=', '-'].includes(e.key)) {
       zoom(e.key === '-' ? 0.82 : 1.22)
@@ -290,18 +300,10 @@ export function createSurface(host, mode, onError, measured) {
     }
     if (!e.key.startsWith('Arrow')) return
     e.preventDefault()
-    rotated = true
-    const a = new T.Spherical().setFromVector3(
-      camera.position.clone().applyAxisAngle(new T.Vector3(1, 0, 0), -Math.PI / 2),
+    rotate(
+      e.key === 'ArrowLeft' ? -0.12 : e.key === 'ArrowRight' ? 0.12 : 0,
+      e.key === 'ArrowUp' ? -0.12 : e.key === 'ArrowDown' ? 0.12 : 0,
     )
-    a.theta += e.key === 'ArrowLeft' ? -0.12 : e.key === 'ArrowRight' ? 0.12 : 0
-    a.phi = T.MathUtils.clamp(
-      a.phi + (e.key === 'ArrowUp' ? -0.12 : e.key === 'ArrowDown' ? 0.12 : 0),
-      0.01,
-      Math.PI - 0.01,
-    )
-    camera.position.setFromSpherical(a).applyAxisAngle(new T.Vector3(1, 0, 0), Math.PI / 2)
-    controls.update()
   }
   resize()
   ;(!measured ? Promise.resolve(synthetic()) : (crop ??= readMesh()))
@@ -322,6 +324,7 @@ export function createSurface(host, mode, onError, measured) {
   return {
     morph,
     zoom,
+    rotate,
     reset() {
       rotated = false
       camera.zoom = 1

@@ -27,7 +27,7 @@ import {
   Select,
   useProject,
 } from "../ui";
-import type { EngineRun } from "./engineHelpers";
+import { canFlattenEngineRun, flattenDisabledReason, sortObjProducts, type EngineRun } from "./engineHelpers";
 import {
   buildNativeExtractionSubmission,
   levelsFor,
@@ -495,16 +495,33 @@ export function MeshExtractorScreen() {
             projectId={project.id}
             runId={activeRunId}
             title="Extraction job"
-            actions={
-              <div className="flex flex-wrap gap-2">
-                <Button asChild>
-                  <Link to={`/mesh-flattener?run=${encodeURIComponent(activeRunId)}`}>Flatten these meshes</Link>
-                </Button>
-                <Button asChild>
-                  <Link to={`/engine?run=${encodeURIComponent(activeRunId)}`}>Open in C++ engine</Link>
-                </Button>
-              </div>
-            }
+            actions={(run) => {
+              const flattenReady = canFlattenEngineRun(run);
+              const firstMesh = sortObjProducts(run?.products)[0];
+              return (
+                <div className="flex flex-wrap gap-2">
+                  {flattenReady ? (
+                    <Button asChild>
+                      <Link to={`/mesh-flattener?run=${encodeURIComponent(activeRunId)}`}>Flatten these meshes</Link>
+                    </Button>
+                  ) : (
+                    <Button disabled title={flattenDisabledReason(run)}>
+                      Flatten these meshes
+                    </Button>
+                  )}
+                  {flattenReady && firstMesh ? (
+                    <Button asChild variant="subtle">
+                      <Link to={`/viewer?run=${encodeURIComponent(activeRunId)}&mesh=${encodeURIComponent(firstMesh)}`}>
+                        Open in Mesh viewer
+                      </Link>
+                    </Button>
+                  ) : null}
+                  <Button asChild>
+                    <Link to={`/engine?run=${encodeURIComponent(activeRunId)}`}>Open in C++ engine</Link>
+                  </Button>
+                </div>
+              );
+            }}
           />
         </section>
       ) : null}
@@ -1076,28 +1093,46 @@ export function MeshExtractorScreen() {
             ) : null}
             {extractionRuns.length > 0 ? (
               <div className="space-y-2">
-                {extractionRuns.map((r) => (
-                  <div key={r.run_id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
-                    <button
-                      type="button"
-                      className="underline"
-                      onClick={() => {
-                        setActiveRunId(r.run_id);
-                        window.scrollTo({ top: 0, behavior: "smooth" });
-                      }}
-                    >
-                      {r.command} · {r.run_id}
-                    </button>
-                    <div className="flex items-center gap-2">
-                      <Badge tone={r.status === "SUCCEEDED" ? "good" : r.status === "RUNNING" ? "info" : "neutral"}>
-                        {r.status}
-                      </Badge>
-                      <Link className="text-xs underline" to={`/mesh-flattener?run=${encodeURIComponent(r.run_id)}`}>
-                        Flatten
-                      </Link>
+                {extractionRuns.map((r) => {
+                  const flattenReady = canFlattenEngineRun(r);
+                  const isActive = ["QUEUED", "RUNNING", "STOP_REQUESTED"].includes(r.status);
+                  return (
+                    <div key={r.run_id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                      <button
+                        type="button"
+                        className="underline"
+                        onClick={() => {
+                          setActiveRunId(r.run_id);
+                          window.scrollTo({ top: 0, behavior: "smooth" });
+                        }}
+                      >
+                        {r.command} · {r.run_id}
+                      </button>
+                      <div className="flex items-center gap-2">
+                        <Badge tone={r.status === "SUCCEEDED" ? "good" : r.status === "RUNNING" ? "info" : "neutral"}>
+                          {r.status}
+                        </Badge>
+                        {flattenReady ? (
+                          <>
+                            <Link
+                              className="text-xs underline"
+                              to={`/mesh-flattener?run=${encodeURIComponent(r.run_id)}`}
+                            >
+                              Flatten
+                            </Link>
+                            <Link className="text-xs underline" to={`/viewer?run=${encodeURIComponent(r.run_id)}`}>
+                              Viewer
+                            </Link>
+                          </>
+                        ) : isActive ? (
+                          <span className="text-xs text-muted-foreground" title={flattenDisabledReason(r)}>
+                            Waiting…
+                          </span>
+                        ) : null}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             ) : null}
           </div>

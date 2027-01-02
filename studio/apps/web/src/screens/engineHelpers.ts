@@ -257,7 +257,6 @@ export function sortObjProducts(products?: Record<string, string>): string[] {
 
 export function buildNativeMeshModel(activeMesh: string, binding?: string): MeshModel | undefined {
   if (!binding || !activeMesh) return undefined;
-  const disabled = { available: false, reason: null };
   return {
     id: "native",
     binding,
@@ -265,8 +264,41 @@ export function buildNativeMeshModel(activeMesh: string, binding?: string): Mesh
     path: activeMesh,
     format: "obj",
     bytes: 0,
-    modes: { "3d": { available: true, reason: null }, flat: disabled, "3d-ct": disabled, "flat-ct": disabled },
+    modes: {
+      "3d": { available: true, reason: null },
+      flat: {
+        available: false,
+        reason:
+          "Flattened view is unavailable in inline raw OBJ preview. Open in Mesh viewer to inspect flattened coordinates.",
+      },
+      "3d-ct": {
+        available: false,
+        reason:
+          "CT texture is unavailable in inline raw OBJ preview. Open in Mesh viewer to inspect saved CT textures.",
+      },
+      "flat-ct": {
+        available: false,
+        reason:
+          "Flattened CT view is unavailable in inline raw OBJ preview. Open in Mesh viewer to inspect flattened CT textures.",
+      },
+    },
   };
+}
+
+export function canFlattenEngineRun(run?: Pick<EngineRun, "status" | "products">): boolean {
+  if (!run || !["SUCCEEDED", "PAUSED"].includes(run.status)) return false;
+  if (run.products !== undefined) return sortObjProducts(run.products).length > 0;
+  return true;
+}
+
+export function flattenDisabledReason(run?: Pick<EngineRun, "status" | "products">): string {
+  if (!run || ["QUEUED", "RUNNING", "STOP_REQUESTED"].includes(run.status)) {
+    return "Waiting for extraction to finish before flattening.";
+  }
+  if (!["SUCCEEDED", "PAUSED"].includes(run.status)) {
+    return `Extraction ended with status ${run.status} and has no .obj meshes to flatten.`;
+  }
+  return "This run produced no .obj mesh products to flatten.";
 }
 
 export function assertProductMatchesReceipt(

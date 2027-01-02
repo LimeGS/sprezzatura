@@ -44,6 +44,7 @@ import {
 } from "../ui";
 
 import { ModelView } from "./Viewer";
+import type { MeshModel } from "../mesh/geometry";
 import {
   allowZeroInputsForOperation,
   appendTailEntries,
@@ -103,7 +104,20 @@ export function EngineProducts({ project, run }: { project: string; run: EngineR
     retry: false,
   });
   const binding = activeMesh ? run.products?.[activeMesh] : undefined;
-  const model = useMemo(() => buildNativeMeshModel(activeMesh, binding), [binding, activeMesh]);
+  const fallbackModel = useMemo(() => buildNativeMeshModel(activeMesh, binding), [binding, activeMesh]);
+  const catalog = useQuery({
+    queryKey: ["engine-mesh-models", project, run.run_id, run.attempt_id],
+    enabled: expanded && objNames.length > 0,
+    queryFn: () =>
+      api<{ models: MeshModel[] }>("list_mesh_models_v1_projects__project_id__runs__run_id__mesh_models_get", {
+        path: { project_id: project, run_id: run.run_id },
+      }),
+    retry: false,
+  });
+  const catalogModel = catalog.data?.models.find(
+    (m) => m.id === activeMesh || m.name === activeMesh || m.path === activeMesh,
+  );
+  const model = catalogModel ?? fallbackModel;
   const url = (name: string) => apiUrl(productEndpoint, { path: { project_id: project, run_id: run.run_id, name } });
   const download = async (name: string, sha256: string, bytes: number) => {
     setLastDownload({ name, sha256, bytes });
@@ -161,27 +175,34 @@ export function EngineProducts({ project, run }: { project: string; run: EngineR
           summary={`Mesh viewer (${activeMesh})`}
           variant="bordered"
         >
-          {objNames.length > 1 && (
-            <div className="mb-3 max-w-xs">
-              <Field label="Mesh product">
-                <Select aria-label="Mesh product" value={activeMesh} onChange={(e) => setChosenMesh(e.target.value)}>
-                  {objNames.map((name) => (
-                    <option key={name} value={name}>
-                      {name}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-            </div>
-          )}
+          <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+            {objNames.length > 1 ? (
+              <div className="min-w-48 max-w-xs flex-1">
+                <Field label="Mesh product">
+                  <Select aria-label="Mesh product" value={activeMesh} onChange={(e) => setChosenMesh(e.target.value)}>
+                    {objNames.map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              </div>
+            ) : null}
+            <Button asChild size="sm" variant="subtle">
+              <Link to={`/viewer?run=${encodeURIComponent(run.run_id)}&mesh=${encodeURIComponent(activeMesh)}`}>
+                Open in Mesh viewer
+              </Link>
+            </Button>
+          </div>
           {expanded && (
             <ModelView
-              key={`${activeMesh}:${binding}`}
+              key={`${activeMesh}:${binding}:${catalogModel ? "catalog" : "fallback"}`}
               projectId={project}
               runId={run.run_id}
               model={model}
               initiallyFlat={false}
-              nativeUrl={url(activeMesh)}
+              nativeUrl={catalogModel ? undefined : url(activeMesh)}
             />
           )}
         </Disclosure>

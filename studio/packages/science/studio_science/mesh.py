@@ -105,9 +105,11 @@ def admit_publication(paths: list[Path]) -> None:
                     if len(entries) > 32:
                         raise ValueError("Too many array archive members")
                     expanded += sum(entry.file_size for entry in entries)
-            elif path.suffix == ".png":
+            elif path.suffix in {".png", ".tif", ".tiff"}:
                 with Image.open(stream) as image:
-                    if image.format != "PNG" or max(image.size) > 4096:
+                    if path.suffix == ".png" and image.format != "PNG":
+                        raise ValueError("Texture exceeds 4096×4096")
+                    if max(image.size) > 4096 or min(image.size) < 1:
                         raise ValueError("Texture exceeds 4096×4096")
                     pixels += image.width * image.height
         if encoded * 2 + expanded * 6 + pixels * 10 > WORKING:
@@ -524,7 +526,260 @@ def original_notice(record: dict) -> str:
     return notice
 
 
-def _describe_one(root: Path, path: Path, uncommitted_ok: bool = False, *, batch: _BatchContext | None = None) -> dict:
+def _parse_native_obj(raw: bytes) -> dict:
+    """Bounded parse of a native C++ OBJ file (3D vertices, optional flattened UVs, triangular/polygon faces)."""
+    vertices: list[tuple[float, float, float]] = []
+    uvs: list[tuple[float, float]] = []
+    raw_faces: list[list[tuple[int, int | None]]] = []
+    uses_uv = False
+    saw_without_uv = False
+
+    for raw_line in raw.splitlines():
+        line = raw_line.split(b"#", 1)[0].strip()
+        if not line:
+            continue
+        parts = line.split()
+        tag = parts[0]
+        if tag == b"v":
+            if len(parts) != 4:
+                raise ValueError("Expected three finite OBJ coordinates")
+            x, y, z = float(parts[1]), float(parts[2]), float(parts[3])
+            if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
+                raise ValueError("Nonfinite OBJ coordinate")
+            vertices.append((x, y, z))
+        elif tag == b"vt":
+            if len(parts) not in (3, 4):
+                raise ValueError("Invalid OBJ texture coordinate")
+            u, v = float(parts[1]), float(parts[2])
+            if not (math.isfinite(u) and math.isfinite(v)):
+                raise ValueError("Nonfinite OBJ texture coordinate")
+            uvs.append((u, v))
+        elif tag == b"f":
+            if len(parts) < 4:
+                raise ValueError("Face has fewer than three vertices")
+            face_verts: list[tuple[int, int | None]] = []
+            for token in parts[1:]:
+                fields = token.split(b"/")
+                vi = int(fields[0])
+                v_idx = vi - 1 if vi > 0 else len(vertices) + vi
+                if vi == 0 or v_idx < 0 or v_idx >= len(vertices):
+                    raise ValueError("OBJ face vertex index out of bounds")
+                vt_idx: int | None = None
+                if len(fields) > 1 and fields[1]:
+                    ti = int(fields[1])
+                    t_idx = ti - 1 if ti > 0 else len(uvs) + ti
+                    if ti == 0 or t_idx < 0 or t_idx >= len(uvs):
+                        raise ValueError("OBJ face UV index out of bounds")
+                    vt_idx = t_idx
+                    uses_uv = True
+                else:
+                    saw_without_uv = True
+                face_verts.append((v_idx, vt_idx))
+            raw_faces.append(face_verts)
+
+    if not vertices or not raw_faces:
+        raise ValueError("Mesh is empty: no faces to display")
+    if uses_uv and saw_without_uv:
+        raise ValueError("Inconsistent OBJ texture coordinates")
+
+    if not uses_uv:
+        positions = np.asarray(vertices, dtype=np.float64)
+        tris: list[tuple[int, int, int]] = []
+        for fv in raw_faces:
+            v0 = fv[0][0]
+            for i in range(1, len(fv) - 1):
+                tris.append((v0, fv[i][0], fv[i + 1][0]))
+        indices = np.asarray(tris, dtype=np.int64)
+        return dict(positions=positions, indices=indices)
+
+    same_indexing = len(uvs) == len(vertices) and all(v_idx == vt_idx for fv in raw_faces for v_idx, vt_idx in fv)
+    if same_indexing:
+        positions = np.asarray(vertices, dtype=np.float64)
+        flat = np.asarray(uvs, dtype=np.float64)
+        tris = []
+        for fv in raw_faces:
+            v0 = fv[0][0]
+            for i in range(1, len(fv) - 1):
+                tris.append((v0, fv[i][0], fv[i + 1][0]))
+        indices = np.asarray(tris, dtype=np.int64)
+        return dict(positions=positions, indices=indices, flat=flat)
+
+    seam_map: dict[tuple[int, int], int] = {}
+    out_pos: list[tuple[float, float, float]] = []
+    out_uv: list[tuple[float, float]] = []
+    tris = []
+    for fv in raw_faces:
+        mapped: list[int] = []
+        for v_idx, vt_idx in fv:
+            assert vt_idx is not None
+            key = (v_idx, vt_idx)
+            idx = seam_map.get(key)
+            if idx is None:
+                idx = len(out_pos)
+                seam_map[key] = idx
+                out_pos.append(vertices[v_idx])
+                out_uv.append(uvs[vt_idx])
+            mapped.append(idx)
+        m0 = mapped[0]
+        for i in range(1, len(mapped) - 1):
+            tris.append((m0, mapped[i], mapped[i + 1]))
+    return dict(
+        positions=np.asarray(out_pos, dtype=np.float64),
+        indices=np.asarray(tris, dtype=np.int64),
+        flat=np.asarray(out_uv, dtype=np.float64),
+    )
+
+
+def _native_rel(root: Path, path: Path) -> str:
+    return path.relative_to(root).as_posix()
+
+
+def _native_tifxyz_info(root: Path, path: Path, checksums: dict[str, str] | None = None) -> dict | None:
+    if path.parent.name == "data" and path.parent.parent.name == "flatten":
+        tifxyz = path.parent.parent.parent / "render" / "data" / "tifxyz"
+    elif (path.parent / "tifxyz").is_dir():
+        tifxyz = path.parent / "tifxyz"
+    else:
+        return None
+    try:
+        meta_path = secure_join(root, _native_rel(root, tifxyz / "meta.json"), must_exist=True)
+    except (ScienceError, ValueError, OSError):
+        return None
+    meta_rel = _native_rel(root, meta_path)
+    if checksums is not None and meta_rel not in checksums:
+        return None
+    meta_raw = read(meta_path, expected=checksums[meta_rel] if checksums is not None else None, limit=4 << 20)
+    meta = json.loads(meta_raw)
+    if not isinstance(meta, dict):
+        raise ValueError("Invalid native tifxyz metadata")
+    offsets = meta.get("depth_offsets_um")
+    ct_pixels = meta.get("ct_pixels")
+    if isinstance(ct_pixels, list) and ct_pixels:
+        valid_layers = [idx for idx, count in enumerate(ct_pixels) if isinstance(count, int) and count > 0]
+        if not valid_layers:
+            return None
+    else:
+        valid_layers = [0]
+    if isinstance(offsets, list) and all(idx < len(offsets) for idx in valid_layers):
+        layer_index = min(valid_layers, key=lambda idx: (abs(float(offsets[idx])), idx))
+    else:
+        layer_index = valid_layers[len(valid_layers) // 2]
+    layer_name = f"layers/{layer_index:04d}.tif"
+    mask_name = f"layers/{layer_index:04d}-mask.tif"
+    try:
+        layer_path = secure_join(root, _native_rel(root, tifxyz / layer_name), must_exist=True)
+        mask_path = secure_join(root, _native_rel(root, tifxyz / mask_name), must_exist=True)
+    except (ScienceError, ValueError, OSError):
+        return None
+    layer_rel = _native_rel(root, layer_path)
+    mask_rel = _native_rel(root, mask_path)
+    if checksums is not None and (layer_rel not in checksums or mask_rel not in checksums):
+        return None
+    verified_path = tifxyz / "VERIFIED.json"
+    verified_rel = _native_rel(root, verified_path)
+    if not verified_path.is_file() or (checksums is not None and verified_rel not in checksums):
+        verified_path = None
+    return dict(
+        tifxyz=tifxyz,
+        meta_path=meta_path,
+        meta=meta,
+        layer_path=layer_path,
+        mask_path=mask_path,
+        verified_path=verified_path,
+    )
+
+
+def load_native(
+    root: Path,
+    path: Path,
+    *,
+    with_texture: bool = False,
+    texture_size: tuple[int, int] | None = None,
+    checksums: dict[str, str] | None = None,
+) -> dict:
+    rel = _native_rel(root, path)
+    safe = secure_join(root, rel, must_exist=True)
+    expected = checksums.get(rel) if checksums is not None else None
+    if checksums is not None and expected is None:
+        raise ValueError("Native mesh product is not committed")
+    admit_publication([safe])
+    raw = read(safe, expected=expected)
+    model = _parse_native_obj(raw)
+    if "flat" in model and texture_size:
+        w, h = int(texture_size[0]), int(texture_size[1])
+        if w < 1 or h < 1 or max(w, h) > 4096:
+            raise ValueError("Texture exceeds the 4096×4096 display budget")
+        uv = model["flat"]
+        lo = uv.min(axis=0)
+        span = uv.max(axis=0) - lo
+        step_x = float(span[0]) / (w - 1) if w > 1 and span[0] > 0 else 1.0
+        step_y = float(span[1]) / (h - 1) if h > 1 and span[1] > 0 else 1.0
+        cols = (uv[:, 0] - lo[0]) / step_x
+        rows = (uv[:, 1] - lo[1]) / step_y
+        model["texcoords"] = (np.column_stack((cols, rows)) + 0.5) / np.array([w, h], dtype=np.float64)
+    return model
+
+
+def load_native_texture(root: Path, path: Path, checksums: dict[str, str] | None = None) -> bytes:
+    info = _native_tifxyz_info(root, path, checksums=checksums)
+    if info is None:
+        raise ValueError("CT texture unavailable")
+    layer_path: Path = info["layer_path"]
+    mask_path: Path = info["mask_path"]
+    admit_publication([layer_path, mask_path])
+    layer_rel = _native_rel(root, layer_path)
+    mask_rel = _native_rel(root, mask_path)
+    layer_raw = read(layer_path, expected=checksums[layer_rel] if checksums is not None else None, limit=80 << 20)
+    mask_raw = read(mask_path, expected=checksums[mask_rel] if checksums is not None else None, limit=80 << 20)
+    try:
+        with Image.open(io.BytesIO(layer_raw)) as layer_img, Image.open(io.BytesIO(mask_raw)) as mask_img:
+            if (
+                max(layer_img.size) > 4096
+                or min(layer_img.size) < 1
+                or max(mask_img.size) > 4096
+                or min(mask_img.size) < 1
+                or layer_img.size != mask_img.size
+            ):
+                raise ValueError("CT mask/image dimensions differ or exceed 4096×4096")
+            values = np.asarray(layer_img, dtype=np.float32)
+            mask = np.asarray(mask_img)
+    except Image.DecompressionBombError:
+        raise ValueError("Texture exceeds the image budget") from None
+    if values.ndim == 3:
+        values = values[:, :, 0]
+    if mask.ndim == 3:
+        mask = mask[:, :, 0]
+    valid = (mask > 0) & np.isfinite(values)
+    gray = np.zeros(values.shape, dtype=np.uint8)
+    if np.any(valid):
+        samples = values[valid]
+        lo, hi = np.percentile(samples, [1.0, 99.0])
+        if not math.isfinite(lo) or not math.isfinite(hi) or hi <= lo:
+            lo = float(samples.min())
+            hi = float(samples.max())
+        if math.isfinite(lo) and math.isfinite(hi) and hi > lo:
+            scaled = np.clip((values[valid] - lo) / (hi - lo), 0.0, 1.0)
+            gray[valid] = np.rint(scaled * 255.0).astype(np.uint8)
+        else:
+            gray[valid] = 128
+    rgba = np.empty((values.shape[0], values.shape[1], 4), dtype=np.uint8)
+    rgba[:, :, 0] = gray
+    rgba[:, :, 1] = gray
+    rgba[:, :, 2] = gray
+    rgba[:, :, 3] = valid.astype(np.uint8) * 255
+    buffer = io.BytesIO()
+    Image.fromarray(rgba, mode="RGBA").save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def _describe_one(
+    root: Path,
+    path: Path,
+    uncommitted_ok: bool = False,
+    *,
+    batch: _BatchContext | None = None,
+    native_checksums: dict[str, str] | None = None,
+) -> dict:
     out = dict(
         format="obj",
         family="obj",
@@ -540,7 +795,27 @@ def _describe_one(root: Path, path: Path, uncommitted_ok: bool = False, *, batch
     )
     files = [path]
     try:
-        if path.parent.name == "flat" and path.name.startswith("chart-"):
+        if native_checksums is not None:
+            rel = _native_rel(root, path)
+            expected = native_checksums.get(rel)
+            if expected is None:
+                raise ValueError("Native mesh product is not committed")
+            if path.stat().st_size > ENCODED:
+                raise ValueError("Encoded mesh exceeds 256MiB")
+            parsed = _parse_native_obj(read(path, expected=expected))
+            out["faces"] = len(parsed["indices"])
+            if "flat" in parsed:
+                out.update(format="packed", family="native", flat=True)
+                tifxyz_info = _native_tifxyz_info(root, path, checksums=native_checksums)
+                if tifxyz_info is not None:
+                    files.append(tifxyz_info["meta_path"])
+                    files.append(tifxyz_info["layer_path"])
+                    files.append(tifxyz_info["mask_path"])
+                    if tifxyz_info["verified_path"] is not None:
+                        files.append(tifxyz_info["verified_path"])
+                    out["textured"] = True
+                    out["texture_path"] = str(tifxyz_info["layer_path"])
+        elif path.parent.name == "flat" and path.name.startswith("chart-"):
             _, record = chart_record(path, batch=batch)
             files += [secure_join(path.parent, name) for name in record["exports"]]
             files += [
@@ -580,7 +855,9 @@ def _describe_one(root: Path, path: Path, uncommitted_ok: bool = False, *, batch
         try:
             texture = secure_join(root, str(Path(out["texture_path"]).relative_to(root)), must_exist=True)
             with Image.open(texture) as image:
-                if image.format != "PNG" or max(image.size) > 4096:
+                if out["family"] != "native" and image.format != "PNG":
+                    raise ValueError("Texture exceeds the 4096×4096 display budget")
+                if max(image.size) > 4096 or min(image.size) < 1:
                     raise ValueError("Texture exceeds the 4096×4096 display budget")
                 out["texture"] = dict(width=image.width, height=image.height)
         except (ValueError, OSError, Image.DecompressionBombError) as exc:
@@ -593,12 +870,22 @@ def _describe_one(root: Path, path: Path, uncommitted_ok: bool = False, *, batch
     return out
 
 
-def describe(root: str, path: str, uncommitted_ok: bool = False) -> dict:
+def describe(
+    root: str,
+    path: str,
+    uncommitted_ok: bool = False,
+    native_checksums: dict[str, str] | None = None,
+) -> dict:
     """Publication family, member files and display availability of one mesh candidate."""
-    return _describe_one(Path(root), Path(path), uncommitted_ok)
+    return _describe_one(Path(root), Path(path), uncommitted_ok, native_checksums=native_checksums)
 
 
-def describe_batch(root: str, paths: list[str], uncommitted_ok: bool = False) -> list[dict | None]:
+def describe_batch(
+    root: str,
+    paths: list[str],
+    uncommitted_ok: bool = False,
+    native_checksums: dict[str, str] | None = None,
+) -> list[dict | None]:
     """Describe up to 100 mesh candidates in input order, reusing per-directory catalog connections."""
     if not isinstance(paths, list):
         raise ValueError("paths must be a list")
@@ -611,7 +898,15 @@ def describe_batch(root: str, paths: list[str], uncommitted_ok: bool = False) ->
     with _BatchContext() as batch:
         for raw_path in paths:
             try:
-                results.append(_describe_one(root_path, Path(raw_path), uncommitted_ok, batch=batch))
+                results.append(
+                    _describe_one(
+                        root_path,
+                        Path(raw_path),
+                        uncommitted_ok,
+                        batch=batch,
+                        native_checksums=native_checksums,
+                    )
+                )
             except (ScienceError, OSError, ValueError, KeyError, TypeError, IndexError, sqlite3.Error):
                 results.append(None)
     return results
@@ -663,9 +958,18 @@ def load_surface_texture(root: Path, path: Path) -> bytes:
     return png_bytes(image_path, files["ct_preview.png"]["sha256"])
 
 
-def render(root: str, path: str, family: str, part: str, texture_size: list | None = None) -> tuple[bytes, str]:
+def render(
+    root: str,
+    path: str,
+    family: str,
+    part: str,
+    texture_size: list | None = None,
+    native_checksums: dict[str, str] | None = None,
+) -> tuple[bytes, str]:
     """Packed display geometry or the CT texture PNG of one committed publication."""
     if part == "texture":
+        if family == "native":
+            return load_native_texture(Path(root), Path(path), checksums=native_checksums), "image/png"
         texture_loader = {
             "chart": load_chart_texture,
             "surface": load_surface_texture,
@@ -673,6 +977,15 @@ def render(root: str, path: str, family: str, part: str, texture_size: list | No
         }[family]
         return texture_loader(Path(root), Path(path)), "image/png"
     if part == "geometry":
+        if family == "native":
+            loaded = load_native(
+                Path(root),
+                Path(path),
+                with_texture=False,
+                texture_size=tuple(texture_size) if texture_size else None,
+                checksums=native_checksums,
+            )
+            return pack(loaded), "application/octet-stream"
         loader = {"chart": load_chart, "surface": load_surface, "original": load_original}[family]
         loaded = loader(
             Path(root),

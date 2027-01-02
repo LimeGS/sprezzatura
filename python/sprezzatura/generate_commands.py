@@ -116,17 +116,7 @@ def render() -> str:
             elif spec["type"] == "flag":
                 optional.append(f"{param}: bool = False")
             else:
-                line = f"{param}: {kind} | None = None"
-                if "enum" in spec and len(f"    {line},") > 88:
-                    vals = ", ".join(json.dumps(v) for v in spec["enum"])
-                    if len(f"    {param}: {kind}") > 88:
-                        optional.append(
-                            f"{param}: Literal[\n        {vals}\n    ]\n    | None = None"
-                        )
-                    else:
-                        optional.append(f"{param}: {kind}\n    | None = None")
-                else:
-                    optional.append(line)
+                optional.append(f"{param}: {kind} | None = None")
         params = ["*", *required, *optional, "check: bool = True"]
         if "config" in entry["options"]:
             params.append("config_dir: str | os.PathLike[str] | None = None")

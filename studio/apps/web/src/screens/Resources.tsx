@@ -8,7 +8,14 @@ import { listResources } from "../api/resources";
 import { ASSET_KIND_LABELS, IMPORT_MODE_LABELS, assetKindLabel } from "../copy";
 import { isNativeEngine, Link, replaceRoute, useSearchParam } from "../router";
 import { PUBLIC_SCANS, publicScanKey } from "../publicScans";
-import { componentKind } from "./screenHelpers";
+import {
+  componentKind,
+  didActiveImportFinish,
+  hasActiveImports,
+  importsRefetchInterval,
+  isTerminalImportState,
+  resourcesRefetchInterval,
+} from "./screenHelpers";
 import type { ImportJob, Resource, ResourceDetail } from "../api/types";
 import {
   Badge,
@@ -188,6 +195,32 @@ export function ResourcesScreen() {
     },
   });
 
+  const imports = useQuery({
+    queryKey: ["imports", project.id],
+    queryFn: () =>
+      api<{ imports: ImportJob[] }>("list_imports_v1_projects__project_id__imports_get", {
+        path: { project_id: project.id },
+      }),
+    refetchInterval: (query) => importsRefetchInterval(query.state.data?.imports),
+  });
+  const activeImports = hasActiveImports(imports.data?.imports);
+  const prevActiveImportsRef = useRef<{ projectId: string; ids: Set<string> }>({
+    projectId: project.id,
+    ids: new Set(),
+  });
+  useEffect(() => {
+    if (!imports.data) return;
+    if (prevActiveImportsRef.current.projectId !== project.id) {
+      const { nextActiveIds } = didActiveImportFinish(new Set(), imports.data.imports);
+      prevActiveImportsRef.current = { projectId: project.id, ids: nextActiveIds };
+      return;
+    }
+    const { finished, nextActiveIds } = didActiveImportFinish(prevActiveImportsRef.current.ids, imports.data.imports);
+    prevActiveImportsRef.current = { projectId: project.id, ids: nextActiveIds };
+    if (finished) {
+      void client.invalidateQueries({ queryKey: ["resources", project.id] });
+    }
+  }, [client, imports.data, project.id]);
   const resources = useQuery({
     queryKey: ["resources", project.id, cursor, search.trim()],
     queryFn: () =>
@@ -195,21 +228,12 @@ export function ResourcesScreen() {
         "list_resources_v1_projects__project_id__resources_get",
         { path: { project_id: project.id }, query: { limit: 200, cursor, q: search.trim() } },
       ),
-    refetchInterval: 8_000,
+    refetchInterval: resourcesRefetchInterval(activeImports),
   });
   const bindings = useQuery({
     queryKey: ["resources", project.id, "bindings"],
     queryFn: () => listResources(project.id),
     enabled: needsCtBinding,
-  });
-  const imports = useQuery({
-    queryKey: ["imports", project.id],
-    queryFn: () =>
-      api<{ imports: ImportJob[] }>("list_imports_v1_projects__project_id__imports_get", {
-        path: { project_id: project.id },
-      }),
-    refetchInterval: (query) =>
-      query.state.data?.imports.some((job) => !["COMPLETED", "FAILED"].includes(job.state)) ? 2_000 : 15_000,
   });
   const detail = useQuery({
     queryKey: ["resource", project.id, selected],
@@ -1044,7 +1068,7 @@ export function ResourcesScreen() {
           />
           <Stat
             label="Imports in flight"
-            value={imports.data?.imports.filter((job) => !["COMPLETED", "FAILED"].includes(job.state)).length ?? "—"}
+            value={imports.data?.imports.filter((job) => !isTerminalImportState(job.state)).length ?? "—"}
           />
           <Stat label="Role" value={role} detail="viewer can inspect; operator can import" />
         </div>

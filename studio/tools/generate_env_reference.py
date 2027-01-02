@@ -7,7 +7,8 @@ Usage:
 Runs offline with the Python standard library only (no database, Docker daemon,
 GPU, or third-party packages required). Extracts Pydantic ``Settings`` fields
 from ``studio/services/api/studio_api/settings.py`` and verifies all ``STUDIO_*``
-environment reads across Studio services and packages.
+environment reads across Studio services, packages, Compose, host scripts, and
+the native worker.
 """
 
 from __future__ import annotations
@@ -15,14 +16,21 @@ from __future__ import annotations
 import argparse
 import ast
 import difflib
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 STUDIO_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = STUDIO_ROOT.parent
 SETTINGS_PATH = STUDIO_ROOT / "services" / "api" / "studio_api" / "settings.py"
 API_MAIN_PATH = STUDIO_ROOT / "services" / "api" / "studio_api" / "main.py"
 TARGET = STUDIO_ROOT / "docs" / "ENVIRONMENT.md"
+
+_STUDIO_VAR_RE = re.compile(r"\b(STUDIO_[A-Z0-9_]+)\b")
+_BRACED_EXPANSION_RE = re.compile(r"\$\{(STUDIO_[A-Z0-9_]+)(?:(:-|-)([^}]*)|(?::\?|\?)[^}]*)?\}")
+_BARE_COMPOSE_VAR_RE = re.compile(r"(?<!\$)\$(STUDIO_[A-Z0-9_]+)\b")
+_CPP_STUDIO_LITERAL_RE = re.compile(r'"(STUDIO_[A-Z0-9_]+)"')
 
 
 @dataclass(frozen=True)
@@ -224,14 +232,16 @@ NON_PYDANTIC_VARS: tuple[VarSpec, ...] = (
         default_str="`1000:1000`",
         sources=("services/worker/studio_worker/launcher.py",),
         description="`uid:gid` passed to `docker run --user`.",
+        code_default="1000:1000",
     ),
     VarSpec(
         name="STUDIO_WORKER_CONTAINER_NETWORK",
         service="worker",
         type_str="str",
-        default_str="`none` for native jobs, `host` for non-native jobs",
+        default_str="`none`",
         sources=("services/worker/studio_worker/launcher.py",),
-        description="Value for `docker run --network`. Native jobs always force `none`, and non-native jobs fall back to `host` when unset.",
+        description="Value for `docker run --network`. Both native and non-native jobs default to `none` when unset; only non-native jobs allow an override.",
+        code_default="none",
     ),
     VarSpec(
         name="STUDIO_WORKER_CONTAINER_MEMORY",
@@ -309,6 +319,41 @@ NON_PYDANTIC_VARS: tuple[VarSpec, ...] = (
         default_str="`studio/deploy/candidate/cli-contract.snapshot.json`",
         sources=("packages/contracts/studio_contracts/snapshot.py",),
         description="Path to the frozen CLI contract snapshot.",
+    ),
+    # Compose, host scripts, and native worker
+    VarSpec(
+        name="STUDIO_HOST_DATA_ROOT",
+        service="deployment",
+        type_str="Path",
+        default_str="`/srv/winding-field-studio/data`",
+        sources=("docker-compose.yml",),
+        description="Host directory bind-mounted into Compose containers as `STUDIO_DATA_ROOT`.",
+        code_default="/srv/winding-field-studio/data",
+    ),
+    VarSpec(
+        name="STUDIO_WEB_PORT",
+        service="deployment",
+        type_str="int",
+        default_str="`8080`",
+        sources=("docker-compose.yml",),
+        description="Loopback host TCP port published for the Compose `web` service.",
+        code_default="8080",
+    ),
+    VarSpec(
+        name="STUDIO_ENGINE_BIN",
+        service="deployment",
+        type_str="Path",
+        default_str="`<repo>/build/studio/sprezzatura`",
+        sources=("tools/install.sh", "tools/local_stack.sh"),
+        description="Absolute path to the native `sprezzatura` engine executable used by host installation and local stack scripts.",
+    ),
+    VarSpec(
+        name="STUDIO_ENGINE_CHECKPOINTS",
+        service="deployment",
+        type_str="JSON array",
+        default_str="unset",
+        sources=("apps/native/worker.cpp",),
+        description="JSON array of lowercase 64-hex SHA-256 strings listing approved inference checkpoints for the native worker. An empty list does not enable inference.",
     ),
 )
 
@@ -419,12 +464,176 @@ def _is_os_getenv(node: ast.expr) -> bool:
     return False
 
 
-def scan_studio_env_reads(studio_root: Path | None = None) -> dict[str, list[tuple[str, int, str | None]]]:
-    """Scan all non-test Python files under studio/services and studio/packages for STUDIO_* reads.
+def _strip_hash_comment(line: str) -> str:
+    """Strip an unquoted ``#`` comment from a YAML or shell line."""
+    in_single = False
+    in_double = False
+    escaped = False
+    for idx, ch in enumerate(line):
+        if escaped:
+            escaped = False
+            continue
+        if in_double and ch == "\\":
+            escaped = True
+            continue
+        if ch == "'" and not in_double:
+            in_single = not in_single
+        elif ch == '"' and not in_single:
+            in_double = not in_double
+        elif ch == "#" and not in_single and not in_double:
+            if idx == 0 or line[idx - 1].isspace():
+                return line[:idx]
+    return line
+
+
+def _literal_expansion_default(op: str | None, value: str | None) -> str | None:
+    """Return a literal fallback from ``${VAR:-default}`` / ``${VAR-default}`` when static."""
+    if op is None or value is None:
+        return None
+    if "$" in value or "`" in value:
+        return None
+    return value
+
+
+def scan_compose_env_reads(
+    path: Path, rel_path: str = "docker-compose.yml"
+) -> dict[str, list[tuple[str, int, str | None]]]:
+    """Scan a Docker Compose file for ``STUDIO_*`` host environment substitutions."""
+    found: dict[str, list[tuple[str, int, str | None]]] = {}
+    if not path.exists():
+        return found
+    for lineno, raw_line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        line = _strip_hash_comment(raw_line)
+        covered: list[tuple[int, int]] = []
+        for match in _BRACED_EXPANSION_RE.finditer(line):
+            covered.append(match.span())
+            var_name = match.group(1)
+            default_val = _literal_expansion_default(match.group(2), match.group(3))
+            found.setdefault(var_name, []).append((rel_path, lineno, default_val))
+        for match in _BARE_COMPOSE_VAR_RE.finditer(line):
+            start, end = match.span()
+            if any(c_start <= start and end <= c_end for c_start, c_end in covered):
+                continue
+            found.setdefault(match.group(1), []).append((rel_path, lineno, None))
+    return found
+
+
+def scan_shell_env_reads(path: Path, rel_path: str) -> dict[str, list[tuple[str, int, str | None]]]:
+    """Scan a shell script for ``STUDIO_*`` variable references and literal fallbacks."""
+    found: dict[str, list[tuple[str, int, str | None]]] = {}
+    if not path.exists():
+        return found
+    for lineno, raw_line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        line = _strip_hash_comment(raw_line)
+        covered: list[tuple[int, int]] = []
+        for match in _BRACED_EXPANSION_RE.finditer(line):
+            covered.append(match.span())
+            var_name = match.group(1)
+            default_val = _literal_expansion_default(match.group(2), match.group(3))
+            found.setdefault(var_name, []).append((rel_path, lineno, default_val))
+        for match in _STUDIO_VAR_RE.finditer(line):
+            start, end = match.span()
+            if any(c_start <= start and end <= c_end for c_start, c_end in covered):
+                continue
+            found.setdefault(match.group(1), []).append((rel_path, lineno, None))
+    return found
+
+
+def _strip_cpp_comments(source: str) -> str:
+    """Remove C++ ``//`` and ``/* ... */`` comments while preserving line numbers and strings."""
+    out: list[str] = []
+    i = 0
+    n = len(source)
+    in_string = False
+    in_char = False
+    while i < n:
+        ch = source[i]
+        nxt = source[i + 1] if i + 1 < n else ""
+        if in_string:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(nxt)
+                i += 2
+                continue
+            if ch == '"':
+                in_string = False
+            i += 1
+            continue
+        if in_char:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(nxt)
+                i += 2
+                continue
+            if ch == "'":
+                in_char = False
+            i += 1
+            continue
+        if ch == "/" and nxt == "/":
+            i += 2
+            while i < n and source[i] != "\n":
+                i += 1
+            continue
+        if ch == "/" and nxt == "*":
+            i += 2
+            while i + 1 < n and not (source[i] == "*" and source[i + 1] == "/"):
+                if source[i] == "\n":
+                    out.append("\n")
+                i += 1
+            i = min(i + 2, n)
+            continue
+        if ch == '"':
+            in_string = True
+        elif ch == "'":
+            in_char = True
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def scan_cpp_env_reads(
+    path: Path, rel_path: str = "apps/native/worker.cpp"
+) -> dict[str, list[tuple[str, int, str | None]]]:
+    """Scan a C++ source file for ``"STUDIO_*"`` environment variable string literals."""
+    found: dict[str, list[tuple[str, int, str | None]]] = {}
+    if not path.exists():
+        return found
+    cleaned = _strip_cpp_comments(path.read_text(encoding="utf-8"))
+    for lineno, line in enumerate(cleaned.splitlines(), start=1):
+        for match in _CPP_STUDIO_LITERAL_RE.finditer(line):
+            found.setdefault(match.group(1), []).append((rel_path, lineno, None))
+    return found
+
+
+def _merge_reads(
+    target: dict[str, list[tuple[str, int, str | None]]],
+    extra: dict[str, list[tuple[str, int, str | None]]],
+) -> None:
+    for var_name, locations in extra.items():
+        target.setdefault(var_name, []).extend(locations)
+
+
+def _index_or_fallbacks(tree: ast.AST) -> dict[int, str]:
+    """Map ``ast.Call`` node IDs to immediate string literal fallbacks in ``or`` expressions."""
+    fallbacks: dict[int, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or):
+            for left, right in zip(node.values, node.values[1:], strict=False):
+                if isinstance(left, ast.Call) and isinstance(right, ast.Constant) and isinstance(right.value, str):
+                    fallbacks[id(left)] = right.value
+    return fallbacks
+
+
+def scan_studio_env_reads(
+    studio_root: Path | None = None,
+    repo_root: Path | None = None,
+) -> dict[str, list[tuple[str, int, str | None]]]:
+    """Scan Python services/packages plus Compose, host scripts, and native worker for STUDIO_* reads.
 
     Returns a mapping: var_name -> list of (relative_path, lineno, literal_default_or_None).
     """
     root = studio_root or STUDIO_ROOT
+    repo = repo_root or root.parent
     found: dict[str, list[tuple[str, int, str | None]]] = {}
     for base in (root / "services", root / "packages"):
         if not base.exists():
@@ -434,6 +643,7 @@ def scan_studio_env_reads(studio_root: Path | None = None) -> dict[str, list[tup
             if "tests" in rel.parts or py_file.name.startswith("test_"):
                 continue
             tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+            or_fallbacks = _index_or_fallbacks(tree)
             rel_posix = rel.as_posix()
             for node in ast.walk(tree):
                 var_name: str | None = None
@@ -451,6 +661,8 @@ def scan_studio_env_reads(studio_root: Path | None = None) -> dict[str, list[tup
                                 if len(node.args) >= 2 and isinstance(node.args[1], ast.Constant):
                                     if isinstance(node.args[1].value, str):
                                         default_val = node.args[1].value
+                                if (default_val is None or default_val == "") and id(node) in or_fallbacks:
+                                    default_val = or_fallbacks[id(node)]
                     elif _is_os_getenv(node.func) and node.args:
                         first = node.args[0]
                         if (
@@ -462,6 +674,8 @@ def scan_studio_env_reads(studio_root: Path | None = None) -> dict[str, list[tup
                             if len(node.args) >= 2 and isinstance(node.args[1], ast.Constant):
                                 if isinstance(node.args[1].value, str):
                                     default_val = node.args[1].value
+                            if (default_val is None or default_val == "") and id(node) in or_fallbacks:
+                                default_val = or_fallbacks[id(node)]
                 elif isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load):
                     if _is_env_mapping(node.value):
                         key = node.slice
@@ -473,6 +687,11 @@ def scan_studio_env_reads(studio_root: Path | None = None) -> dict[str, list[tup
                             var_name = key.value
                 if var_name is not None:
                     found.setdefault(var_name, []).append((rel_posix, getattr(node, "lineno", 0), default_val))
+
+    _merge_reads(found, scan_compose_env_reads(root / "docker-compose.yml", "docker-compose.yml"))
+    _merge_reads(found, scan_shell_env_reads(root / "tools" / "install.sh", "tools/install.sh"))
+    _merge_reads(found, scan_shell_env_reads(root / "tools" / "local_stack.sh", "tools/local_stack.sh"))
+    _merge_reads(found, scan_cpp_env_reads(repo / "apps" / "native" / "worker.cpp", "apps/native/worker.cpp"))
     return found
 
 
@@ -532,7 +751,12 @@ def validate_inventory(
                 errors.append(f"documented variable {spec.name} not found in declared source {declared}")
         if spec.code_default is not None:
             observed_defaults = {d for p, _, d in reads if p in spec.sources and d is not None}
-            if observed_defaults and spec.code_default not in observed_defaults:
+            if not observed_defaults:
+                errors.append(
+                    f"default missing for {spec.name}: generator expects {spec.code_default!r}, "
+                    f"but no literal default was found in {', '.join(spec.sources)}"
+                )
+            elif spec.code_default not in observed_defaults:
                 errors.append(
                     f"default mismatch for {spec.name}: generator expects {spec.code_default!r}, "
                     f"code uses {sorted(observed_defaults)!r}"
@@ -587,6 +811,11 @@ def render(settings_fields: list[FieldInfo]) -> str:
         for spec in NON_PYDANTIC_VARS
         if spec.service == "adapters"
     ]
+    deployment_rows = [
+        (spec.name, spec.type_str, spec.default_str, spec.description)
+        for spec in NON_PYDANTIC_VARS
+        if spec.service == "deployment"
+    ]
     internal_rows = [(name, "internal", "worker/API-injected", desc) for name, desc in sorted(INTERNAL_VARS.items())]
 
     lines = [
@@ -594,7 +823,7 @@ def render(settings_fields: list[FieldInfo]) -> str:
         "",
         "# Studio environment variables",
         "",
-        "This reference lists every active `STUDIO_*` environment variable read by Studio services and packages.",
+        "This reference lists every active `STUDIO_*` environment variable read by Studio services, packages, Compose, host scripts, and the native worker.",
         "Regenerate this document with `python3 studio/tools/generate_env_reference.py` after configuration changes.",
         "For native engine and CLI variables (`SPREZZATURA_*`, `WF_*`), see [Runtime environment variables](https://limegs.github.io/sprezzatura/ref/environment/).",
         "",
@@ -645,6 +874,12 @@ def render(settings_fields: list[FieldInfo]) -> str:
         "Defined in `studio/packages/adapters/studio_adapters/native_mesh.py` and `studio/packages/contracts/studio_contracts/snapshot.py`.",
         "",
         *_format_table(adapter_rows),
+        "",
+        "## Deployment, host scripts, and native worker",
+        "",
+        "Defined in `studio/docker-compose.yml`, `studio/tools/install.sh`, `studio/tools/local_stack.sh`, and `apps/native/worker.cpp`.",
+        "",
+        *_format_table(deployment_rows),
         "",
         "## Internal runtime variables",
         "",

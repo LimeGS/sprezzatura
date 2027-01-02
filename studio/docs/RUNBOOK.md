@@ -91,7 +91,7 @@ for all defaults and worker polling options):
 - `STUDIO_WORKER_CONTAINER_IMAGE`: pinned CLI image. `STUDIO_ENV=production`
   requires an `@sha256:` digest.
 - `STUDIO_WORKER_CONTAINER_NETWORK`: native jobs always force `--network none`.
-  Non-native jobs fall back to `host` when unset.
+  Non-native jobs also default to `--network none` when unset, and allow an override when explicitly set.
 - `STUDIO_WORKER_CONTAINER_GPUS`: unset by default. The launcher passes `--gpus`
   to Docker on non-native jobs only when this variable has a value.
 - `STUDIO_WORKER_CONTAINER_USER` (default `1000:1000`),

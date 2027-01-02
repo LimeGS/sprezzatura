@@ -10,27 +10,28 @@
 
 :root {
   color-scheme: dark;
-  --background: #090a0a;
-  --foreground: #f5f5f5;
-  --card: #121414;
-  --card-foreground: #f5f5f5;
-  --popover: #121414;
-  --popover-foreground: #f5f5f5;
-  --primary: #fafafa;
-  --primary-foreground: #111111;
-  --secondary: #242626;
-  --secondary-foreground: #f5f5f5;
-  --muted: #242626;
-  --muted-foreground: #a3a3a3;
-  --text-subtle: #96928e;
-  --status-running-bg: #155dfc;
-  --status-running-fg: #ffffff;
-  --accent: #242626;
-  --accent-foreground: #f5f5f5;
+  /* Palette aligned with the documentation dark theme (tools/docs-ui/styles.css). */
+  --background: #12161c;
+  --foreground: #eff3fc;
+  --card: #161b23;
+  --card-foreground: #eff3fc;
+  --popover: #161b23;
+  --popover-foreground: #eff3fc;
+  --primary: #5ad5bf;
+  --primary-foreground: #12161c;
+  --secondary: #202834;
+  --secondary-foreground: #eff3fc;
+  --muted: #202834;
+  --muted-foreground: #9dabc0;
+  --text-subtle: #8a99af;
+  --status-running-bg: #007f73;
+  --status-running-fg: #eff3fc;
+  --accent: #143b3b;
+  --accent-foreground: #5ad5bf;
   --destructive: #be3344;
-  --border: #343636;
-  --input: #6e7373;
-  --ring: #d4d4d4;
+  --border: #2a3340;
+  --input: #66758a;
+  --ring: #5ad5bf;
   --radius: 0.625rem;
   --shell-header-height: 3.5rem;
   --scroll-offset-top: calc(var(--shell-header-height) + 1rem);
@@ -63,13 +64,13 @@
   --radius-lg: var(--radius);
   --radius-md: calc(var(--radius) - 2px);
   --radius-sm: calc(var(--radius) - 4px);
-  --color-ink-950: #090a0a;
-  --color-ink-900: #101212;
-  --color-ink-800: #171919;
-  --color-ink-700: #242626;
-  --color-ink-600: #343636;
+  --color-ink-950: #12161c;
+  --color-ink-900: #161b23;
+  --color-ink-800: #1b222c;
+  --color-ink-700: #202834;
+  --color-ink-600: #2a3340;
   --color-amber-glow: #facc15;
-  --color-teal-glow: #5eead4;
+  --color-teal-glow: #5ad5bf;
 }
 
 @layer base {
@@ -87,17 +88,17 @@ body,
 }
 body {
   margin: 0;
-  background: #090a0a;
-  color: #f5f5f5;
+  background: var(--background);
+  color: var(--foreground);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
 }
 * {
   scrollbar-width: thin;
-  scrollbar-color: #343636 transparent;
+  scrollbar-color: var(--border) transparent;
 }
 ::selection {
-  background: #facc1540;
+  background: #5ad5bf40;
 }
 :focus-visible {
   outline: 2px solid var(--ring);
@@ -116,7 +117,7 @@ button:disabled {
     border-color: var(--border);
   }
   .text-dim {
-    color: #a3a3a3;
+    color: var(--muted-foreground);
   }
 }
 .start-panel [data-slot="card-header"] {

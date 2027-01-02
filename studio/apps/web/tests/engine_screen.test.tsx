@@ -27,7 +27,13 @@ import {
   type EngineRun,
 } from "../src/screens/engineHelpers";
 import { AttemptHistory, EngineHistory, EngineProducts, EngineScreen } from "../src/screens/Engine";
-import { filterNativeRuns, NativeRunsScreen, type EngineRunSummary } from "../src/screens/NativeRuns";
+import {
+  filterNativeRuns,
+  formatSubmittedAt,
+  NATIVE_STATUS_OPTIONS,
+  NativeRunsScreen,
+  type EngineRunSummary,
+} from "../src/screens/NativeRuns";
 import { ProjectProvider, setStudioView } from "../src/ui";
 import type { Project, Resource } from "../src/api/types";
 import { installBrowserEnv, makeQueryClient, renderWithQuery } from "./test_env";
@@ -914,20 +920,57 @@ test("EngineScreen renders form view (capabilities, inline options, CUDA sample)
 
 test("NativeRunsScreen and filterNativeRuns render loading, populated, paginated, empty, and error states", () => {
   const sampleRuns: EngineRunSummary[] = [
-    { run_id: "eng_01j9k2m4", attempt_id: "att-1", operation: "run", command: "run", status: "RUNNING" },
+    {
+      run_id: "eng_01j9k2m4",
+      attempt_id: "att-1",
+      operation: "run",
+      command: "run",
+      status: "RUNNING",
+      submitted_at: "2026-11-09T14:20:00Z",
+    },
     {
       run_id: "eng_01j9k1p8",
       attempt_id: "att-2",
       operation: "extract-sheet",
       command: "extract-sheet",
-      status: "COMPLETED",
+      status: "SUCCEEDED",
+      submitted_at: "2026-11-09T14:05:00Z",
     },
-    { run_id: "eng_01j9j4c9", status: "INVALID_RECEIPT" },
+    {
+      run_id: "eng_01j9j4c9",
+      status: "INVALID_RECEIPT",
+      submitted_at: "2026-11-08T17:48:00Z",
+    },
   ];
+
+  // All 11 native statuses + "All states" appear in the filter dropdown, with Completed -> SUCCEEDED.
+  assert.equal(NATIVE_STATUS_OPTIONS.length, 12);
+  assert.deepEqual(
+    NATIVE_STATUS_OPTIONS.find((opt) => opt.label === "Completed"),
+    { value: "SUCCEEDED", label: "Completed" },
+  );
+  for (const requiredStatus of [
+    "QUEUED",
+    "RUNNING",
+    "STOP_REQUESTED",
+    "SUCCEEDED",
+    "PAUSED",
+    "STOPPED",
+    "FAILED",
+    "AUDIT_FAILED",
+    "REJECTED",
+    "RECONCILIATION_REQUIRED",
+    "INVALID_RECEIPT",
+  ]) {
+    assert.ok(
+      NATIVE_STATUS_OPTIONS.some((opt) => opt.value === requiredStatus),
+      `missing status option ${requiredStatus}`,
+    );
+  }
 
   assert.equal(filterNativeRuns(sampleRuns, "", "").length, 3);
   assert.deepEqual(
-    filterNativeRuns(sampleRuns, "COMPLETED", "").map((r) => r.run_id),
+    filterNativeRuns(sampleRuns, "SUCCEEDED", "").map((r) => r.run_id),
     ["eng_01j9k1p8"],
   );
   assert.deepEqual(
@@ -939,6 +982,11 @@ test("NativeRunsScreen and filterNativeRuns render loading, populated, paginated
     ["eng_01j9k2m4"],
   );
   assert.deepEqual(filterNativeRuns(sampleRuns, "FAILED", ""), []);
+
+  const refNow = new Date("2026-11-09T14:22:00Z");
+  assert.ok(formatSubmittedAt("2026-11-09T14:20:00Z", refNow).startsWith("2 min ago · "));
+  assert.ok(formatSubmittedAt("2026-11-09T13:15:00Z", refNow).startsWith("1 hr ago · "));
+  assert.equal(formatSubmittedAt(undefined, refNow), "—");
 
   const env = installBrowserEnv("http://localhost:5173/runs");
   try {
@@ -958,7 +1006,7 @@ test("NativeRunsScreen and filterNativeRuns render loading, populated, paginated
     // Empty state
     const emptyQc = makeQueryClient();
     emptyQc.setQueryData(["projects", "dev"], { projects: [PROJECT] });
-    emptyQc.setQueryData(["engine-runs", "proj-1", null], { runs: [], next_cursor: null });
+    emptyQc.setQueryData(["engine-runs", "proj-1", null, "", ""], { runs: [], next_cursor: null });
     const emptyHtml = renderWithQuery(
       <ProjectProvider>
         <NativeRunsScreen />
@@ -970,7 +1018,7 @@ test("NativeRunsScreen and filterNativeRuns render loading, populated, paginated
     // Populated + paginated state
     const popQc = makeQueryClient();
     popQc.setQueryData(["projects", "dev"], { projects: [PROJECT] });
-    popQc.setQueryData(["engine-runs", "proj-1", null], { runs: sampleRuns, next_cursor: "cursor-2" });
+    popQc.setQueryData(["engine-runs", "proj-1", null, "", ""], { runs: sampleRuns, next_cursor: "cursor-2" });
     const popHtml = renderWithQuery(
       <ProjectProvider>
         <NativeRunsScreen />
@@ -978,19 +1026,27 @@ test("NativeRunsScreen and filterNativeRuns render loading, populated, paginated
       popQc,
     );
     assert.ok(popHtml.includes("Sprezzatura · C++"));
+    assert.ok(popHtml.includes("Submitted"));
     assert.ok(popHtml.includes("eng_01j9k2m4"));
     assert.ok(popHtml.includes('href="/engine?run=eng_01j9k2m4"'));
     assert.ok(popHtml.includes("extract-sheet"));
+    assert.ok(popHtml.includes("Succeeded"));
     assert.ok(popHtml.includes("Invalid receipt"));
+    assert.ok(popHtml.includes("bg-sky-400"));
+    assert.ok(popHtml.includes("bg-emerald-400"));
+    assert.ok(popHtml.includes("bg-rose-500"));
+    assert.ok(popHtml.includes("Page 1"));
     assert.ok(popHtml.includes("Next page"));
 
     // Error state
     const errQc = makeQueryClient();
     errQc.setQueryData(["projects", "dev"], { projects: [PROJECT] });
-    errQc.setQueryDefaults(["engine-runs", "proj-1", null], { queryFn: () => Promise.reject(new Error("boom")) });
+    errQc.setQueryDefaults(["engine-runs", "proj-1", null, "", ""], {
+      queryFn: () => Promise.reject(new Error("boom")),
+    });
     errQc
       .getQueryCache()
-      .build(errQc, { queryKey: ["engine-runs", "proj-1", null] })
+      .build(errQc, { queryKey: ["engine-runs", "proj-1", null, "", ""] })
       .setState({
         status: "error",
         error: new Error("runs fetch failed"),

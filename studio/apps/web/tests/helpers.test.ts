@@ -35,6 +35,7 @@ import {
 import {
   extractLatestNativeProgress,
   formatSpan,
+  isNativeActiveStatus,
   isNativeTerminal,
   nativeStatusTone,
 } from "../src/components/nativeMonitorHelpers";
@@ -852,12 +853,23 @@ test("nativeMonitorHelpers extracts progress, ETA, tones, terminal flags, and sp
   assert.equal(isNativeTerminal("FAILED"), true);
   assert.equal(isNativeTerminal("PAUSED"), false);
   assert.equal(isNativeTerminal("RUNNING"), false);
+  assert.equal(isNativeActiveStatus("QUEUED"), true);
+  assert.equal(isNativeActiveStatus("RUNNING"), true);
+  assert.equal(isNativeActiveStatus("STOP_REQUESTED"), true);
+  assert.equal(isNativeActiveStatus("SUCCEEDED"), false);
+  assert.equal(isNativeActiveStatus("PAUSED"), false);
   assert.equal(nativeStatusTone("SUCCEEDED"), "good");
+  assert.equal(nativeStatusTone("QUEUED"), "info");
   assert.equal(nativeStatusTone("RUNNING"), "info");
+  assert.equal(nativeStatusTone("STOP_REQUESTED"), "info");
   assert.equal(nativeStatusTone("PAUSED"), "warn");
   assert.equal(nativeStatusTone("STOPPED"), "warn");
   assert.equal(nativeStatusTone("CANCELLED"), "warn");
   assert.equal(nativeStatusTone("FAILED"), "bad");
+  assert.equal(nativeStatusTone("REJECTED"), "bad");
+  assert.equal(nativeStatusTone("RECONCILIATION_REQUIRED"), "bad");
+  assert.equal(nativeStatusTone("AUDIT_FAILED"), "bad");
+  assert.equal(nativeStatusTone("INVALID_RECEIPT"), "bad");
   assert.equal(nativeStatusTone("UNKNOWN"), "neutral");
 
   assert.equal(formatSpan(null), "Unavailable");

@@ -192,6 +192,7 @@ export interface EngineRun {
   operation: string;
   command: string;
   status: string;
+  submitted_at?: string;
   result?: Record<string, unknown>;
   manifest_sha256?: string;
   products?: Record<string, string>;

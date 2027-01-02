@@ -9,7 +9,7 @@ from fastapi import APIRouter, Header, Query
 from fastapi.responses import FileResponse
 from pydantic import Field, JsonValue
 from sprezzatura.worker import Operation, QueueError
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from ..auth import DbSession
 from ..models import AuditEvent
@@ -58,45 +58,115 @@ def start_engine_run(
     return start(payload, context, session, idempotency_key)
 
 
+MAX_RUN_SCAN = 500
+
+
 @router.get("/runs")
 def list_engine_runs(
     context: ViewerProject,
     session: DbSession,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
     cursor: RunId | None = None,
+    status: Annotated[str | None, Query(max_length=64)] = None,
+    q: Annotated[str | None, Query(max_length=200)] = None,
 ) -> dict:
-    """List project jobs by run ID. Supply next_cursor to read another page."""
+    """List project jobs newest-first by submission recency. Supply next_cursor to read another page."""
     folder = project_dir(context.project.id)
-    query = (
-        select(AuditEvent.object_id)
+    latest = (
+        select(func.max(AuditEvent.id).label("latest_id"))
         .where(
             AuditEvent.project_id == context.project.id,
             AuditEvent.action == "engine.submit",
             AuditEvent.object_type == "engine_run",
         )
-        .distinct()
-        .order_by(AuditEvent.object_id)
+        .group_by(AuditEvent.object_id)
+        .subquery()
     )
-    ids = []
-    while len(ids) <= limit:
-        page = query.where(AuditEvent.object_id > cursor) if cursor else query
-        batch = session.scalars(page.limit(limit + 1)).all()
-        ids.extend(
-            key for key in batch if re.fullmatch("[0-9a-f]{32}", key) and (folder / key / "current.json").is_file()
+    base_query = (
+        select(AuditEvent.object_id, AuditEvent.id, AuditEvent.created_at)
+        .join(latest, AuditEvent.id == latest.c.latest_id)
+        .order_by(AuditEvent.id.desc())
+    )
+    after_id: int | None = None
+    if cursor:
+        after_id = session.scalar(
+            select(func.max(AuditEvent.id)).where(
+                AuditEvent.project_id == context.project.id,
+                AuditEvent.action == "engine.submit",
+                AuditEvent.object_type == "engine_run",
+                AuditEvent.object_id == cursor,
+            )
         )
-        if len(batch) <= limit:
+        if after_id is None:
+            raise QueueError("ENGINE_INPUT", "Unknown run cursor for this project")
+
+    status_filter = status.strip().upper() if status and status.strip() else None
+    search_filter = q.strip().lower() if q and q.strip() else None
+    batch_size = max(limit + 1, 50)
+    items: list[dict] = []
+    scanned = 0
+    last_scanned_run_id: str | None = None
+    has_more_db = False
+    scan_capped = False
+
+    while len(items) <= limit and scanned < MAX_RUN_SCAN:
+        page = base_query.where(AuditEvent.id < after_id) if after_id is not None else base_query
+        batch = session.execute(page.limit(batch_size + 1)).all()
+        has_more_in_query = len(batch) > batch_size
+        rows = batch[:batch_size]
+        if not rows:
+            has_more_db = False
             break
-        cursor = batch[-1]
-    items = []
-    for run_id in ids[:limit]:
-        try:
-            run = queue().status(folder / run_id)
-            items.append({key: run[key] for key in ("run_id", "operation", "command", "status", "attempt_id")})
-        except QueueError as error:
-            if error.code != "ENGINE_RECEIPT":
-                raise
-            items.append({"run_id": run_id, "status": "INVALID_RECEIPT"})
-    return {"runs": items, "next_cursor": ids[limit - 1] if len(ids) > limit else None}
+        for run_id, event_id, created_at in rows:
+            after_id = event_id
+            if not re.fullmatch("[0-9a-f]{32}", run_id) or not (folder / run_id / "current.json").is_file():
+                continue
+            if scanned >= MAX_RUN_SCAN:
+                scan_capped = True
+                has_more_db = True
+                break
+            scanned += 1
+            last_scanned_run_id = run_id
+            submitted_at = created_at.isoformat()
+            try:
+                run = queue().status(folder / run_id)
+                summary = {key: run[key] for key in ("run_id", "operation", "command", "status", "attempt_id")}
+                summary["submitted_at"] = submitted_at
+            except QueueError as error:
+                if error.code != "ENGINE_RECEIPT":
+                    raise
+                summary = {"run_id": run_id, "status": "INVALID_RECEIPT", "submitted_at": submitted_at}
+            if status_filter and summary["status"].upper() != status_filter:
+                continue
+            if search_filter:
+                haystack = (
+                    summary["run_id"].lower(),
+                    (summary.get("command") or "").lower(),
+                    (summary.get("operation") or "").lower(),
+                )
+                if not any(search_filter in field for field in haystack):
+                    continue
+            items.append(summary)
+            if len(items) > limit:
+                break
+        else:
+            has_more_db = has_more_in_query
+            if not has_more_in_query:
+                break
+            if scanned >= MAX_RUN_SCAN:
+                scan_capped = True
+                break
+            continue
+        if len(items) > limit or scan_capped:
+            break
+
+    if len(items) > limit:
+        next_cursor = items[limit - 1]["run_id"]
+    elif scan_capped and has_more_db:
+        next_cursor = last_scanned_run_id
+    else:
+        next_cursor = None
+    return {"runs": items[:limit], "next_cursor": next_cursor}
 
 
 class EngineAttempt(BaseModel):

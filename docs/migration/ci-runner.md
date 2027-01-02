@@ -166,7 +166,7 @@ The manual `preflight` job in `migration.yml` can run before you set the variabl
 
 The [fast checks](../../.github/workflows/ci-fast.yml) run on GitHub-hosted `ubuntu-latest` runners
 for every pull request (from repository branches and from forks) and every push to `main`.
-The fast workflow runs seven jobs (`plan`, `docs`, `native`, `python-lint`, `studio-web`, `studio-backend`, `fast`)
+The fast workflow runs eight jobs (`plan`, `docs`, `native`, `workflow-cpp`, `python-lint`, `studio-web`, `studio-backend`, `fast`)
 with job timeouts up to 30 minutes.
 A pull request from a fork never reaches the self-hosted `gpu-1` runner.
 The persistent `gpu-1` runner must never execute untrusted pull request code.

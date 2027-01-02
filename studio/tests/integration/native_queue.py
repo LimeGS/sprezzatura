@@ -79,6 +79,7 @@ def test_native_capability_states(client, headers, monkeypatch, tmp_path):
     from sprezzatura.worker import CATALOGUE_SHA256, encode
 
     monkeypatch.setattr(settings(), "native_only", True)
+    monkeypatch.setenv("STUDIO_DATA_ROOT", str(tmp_path))
     monkeypatch.setattr(settings(), "data_root", tmp_path)
     monkeypatch.setattr(settings(), "engine_sha256", "b" * 64)
     monkeypatch.setattr(settings(), "engine_cuda_sha256", "c" * 64)
@@ -140,6 +141,7 @@ def test_active_attempt_events_and_stop(client, project_id, monkeypatch, tmp_pat
     from studio_api.models import Membership, Project
     from studio_api.services.engine import project_dir, queue
 
+    monkeypatch.setenv("STUDIO_DATA_ROOT", str(tmp_path))
     monkeypatch.setattr(settings(), "data_root", tmp_path)
     monkeypatch.setattr(settings(), "dev_admin", False)
     monkeypatch.setattr(settings(), "engine_sha256", "b" * 64)
@@ -268,6 +270,7 @@ def test_native_queue(client, headers, project_id, monkeypatch, tmp_path):
     binary = Path(os.environ["STUDIO_TEST_ENGINE"]).resolve(strict=True)
     monkeypatch.setattr(settings(), "engine_sha256", hashlib.sha256(binary.read_bytes()).hexdigest())
     root = tmp_path / "engine"
+    monkeypatch.setenv("STUDIO_DATA_ROOT", str(tmp_path))
     monkeypatch.setattr(settings(), "data_root", tmp_path)
     settings().ensure_directories()
     root.mkdir(mode=0o700)

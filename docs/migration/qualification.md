@@ -320,7 +320,7 @@ Each change passes through four tiers (GitHub-hosted `ubuntu-latest` for CPU and
 | Tier | Trigger | Checks | Target |
 |---|---|---|---|
 | Local | Before a push | `make install-hooks`, `make check-local`, `make affected`, `make check-fast` | Under 1 minute |
-| Fast | Pull request (branches and forks), push to `main` | Seven `ubuntu-latest` jobs: `plan`, `docs`, `native`, `python-lint`, `studio-web`, `studio-backend`, `fast` | 30-minute maximum job timeout |
+| Fast | Pull request (branches and forks), push to `main` | Eight `ubuntu-latest` jobs: `plan`, `docs`, `native`, `workflow-cpp`, `python-lint`, `studio-web`, `studio-backend`, `fast` | 30-minute maximum job timeout |
 | Lean | 06:30 UTC on `main`; manual | Proofs and axiom audit | 25 minutes |
 | Nightly | 06:00 UTC on `main`; manual Linux run | Full Release CTest including SDK and fuzzers, Studio, sanitizers, clang-tidy when installed, coverage and installed science | Overnight |
 

@@ -72,8 +72,14 @@ if(WF_WORKFLOW)
     add_test(NAME workflow-${unit} COMMAND workflow_${unit}_test)
   endforeach()
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT WF_SANITIZE AND NOT WF_TSAN)
+    set(_afv_page_limit_kb 45056)
+    if(WF_CURL)
+      # libcurl and its TLS/GSSAPI transitive libraries map >34 MiB of virtual address space;
+      # 96 MiB remains below the 128 MiB RLIMIT_AS paging threshold in afv.cpp.
+      set(_afv_page_limit_kb 98304)
+    endif()
     add_test(NAME workflow-afv-bounded-pages COMMAND bash -ec
-             "ulimit -Sv 45056 && exec \"$1\" --pages" bash $<TARGET_FILE:workflow_afv_test>)
+             "ulimit -Sv ${_afv_page_limit_kb} && exec \"$1\" --pages" bash $<TARGET_FILE:workflow_afv_test>)
   endif()
   add_executable(workflow_surface_app surface_app.cpp)
   target_link_libraries(workflow_surface_app PRIVATE wf_workflow)

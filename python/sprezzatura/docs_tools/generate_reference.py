@@ -145,7 +145,10 @@ def example(command: str, options: dict[str, Row]) -> str:
         "remote call": {"file": "request.json"},
         "reconstruct": {"until": "field"},
         "benchmark": {"seconds": "30", "stages": "field,mesh,slim"},
-        "scroll whole-solve": {"compact-dir": "whole_scroll/compact_obs", "ct-voxel-um": "7.91"},
+        "scroll whole-solve": {
+            "compact-dir": "whole_scroll/compact_obs",
+            "ct-voxel-um": "7.91",
+        },
     }.get(command, {})
     args = ["sprezzatura", command]
     for key, spec in options.items():

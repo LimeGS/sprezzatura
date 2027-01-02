@@ -92,10 +92,7 @@ export function admitTexture(geometry: MeshGeometry, width: number, height: numb
     );
 }
 
-function admit(encoded: number, vertices: number, corners: number, extra = 0) {
-  if (vertices < 1 || corners < 3) {
-    throw new Error("Mesh is empty: this level produced no faces to display.");
-  }
+function checkBudget(encoded: number, vertices: number, corners: number, extra = 0) {
   if (
     !Number.isSafeInteger(vertices) ||
     !Number.isSafeInteger(corners) ||
@@ -108,148 +105,457 @@ function admit(encoded: number, vertices: number, corners: number, extra = 0) {
   }
 }
 
-function* lines(buffer: ArrayBuffer): Generator<string> {
-  const bytes = new Uint8Array(buffer),
-    decoder = new TextDecoder("utf-8", { fatal: true });
-  let carry = "";
-  for (let offset = 0; offset < bytes.length; offset += 65536) {
-    carry += decoder.decode(bytes.subarray(offset, offset + 65536), { stream: true });
-    let begin = 0,
-      end;
-    while ((end = carry.indexOf("\n", begin)) >= 0) {
-      if (end - begin > 16384) throw new Error("OBJ line exceeds the bounded parser limit.");
-      yield carry.slice(begin, end).split("#", 1)[0].trim();
-      begin = end + 1;
-    }
-    carry = carry.slice(begin);
-    if (carry.length > 16384) throw new Error("OBJ line exceeds the bounded parser limit.");
+function admit(encoded: number, vertices: number, corners: number, extra = 0) {
+  if (vertices < 1 || corners < 3) {
+    throw new Error("Mesh is empty: this level produced no faces to display.");
   }
-  carry += decoder.decode();
-  if (carry.trim()) yield carry.split("#", 1)[0].trim();
+  checkBudget(encoded, vertices, corners, extra);
+}
+
+const OBJ_LINE_LIMIT = 16384;
+const UV_KEY_STRIDE = 67108864; // 2^26; max textureVertices under WORKING_LIMIT is < 2^25.
+
+function isSpace(code: number): boolean {
+  return (
+    code === 32 ||
+    code === 9 ||
+    code === 13 ||
+    code === 11 ||
+    code === 12 ||
+    (code >= 0x80 && /\s/.test(String.fromCharCode(code)))
+  );
+}
+
+function parseSignedInt(text: string, start: number, end: number): number {
+  if (start >= end) return Number.NaN;
+  let i = start;
+  let neg = false;
+  if (text.charCodeAt(i) === 45) {
+    neg = true;
+    i++;
+    if (i >= end) return Number.NaN;
+  }
+  let value = 0;
+  for (; i < end; i++) {
+    const digit = text.charCodeAt(i) - 48;
+    if (digit < 0 || digit > 9) return Number.NaN;
+    value = value * 10 + digit;
+  }
+  return neg ? -value : value;
+}
+
+function hasSignedIntPrefix(text: string, start: number, end: number): boolean {
+  if (start >= end) return false;
+  let c = text.charCodeAt(start);
+  if (c === 45) {
+    if (start + 1 >= end) return false;
+    c = text.charCodeAt(start + 1);
+  }
+  return c >= 48 && c <= 57;
+}
+
+function growFloat64(buf: Float64Array, needed: number) {
+  const next = new Float64Array(Math.max(needed, buf.length * 2));
+  next.set(buf);
+  return next;
+}
+
+function growFloat32(buf: Float32Array, needed: number) {
+  const next = new Float32Array(Math.max(needed, buf.length * 2));
+  next.set(buf);
+  return next;
+}
+
+function growUint32(buf: Uint32Array, needed: number) {
+  const next = new Uint32Array(Math.max(needed, buf.length * 2));
+  next.set(buf);
+  return next;
+}
+
+function resolveObjIndex(text: string, start: number, end: number, available: number): number {
+  const value = parseSignedInt(text, start, end);
+  if (Number.isNaN(value)) throw new Error("Invalid OBJ face index.");
+  const index = value > 0 ? value - 1 : available + value;
+  if (!Number.isSafeInteger(value) || value === 0 || index < 0 || index >= available) {
+    throw new Error("OBJ face index out of bounds or references a later record.");
+  }
+  return index;
 }
 
 export function normals(positions: Float32Array, indices: Uint32Array): Float32Array {
   const result = new Float32Array(positions.length);
   for (let i = 0; i < indices.length; i += 3) {
-    const a = indices[i] * 3,
-      b = indices[i + 1] * 3,
-      c = indices[i + 2] * 3;
-    const ux = positions[b] - positions[a],
-      uy = positions[b + 1] - positions[a + 1],
-      uz = positions[b + 2] - positions[a + 2];
-    const vx = positions[c] - positions[a],
-      vy = positions[c + 1] - positions[a + 1],
-      vz = positions[c + 2] - positions[a + 2];
-    const n = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
-    const scale = Math.hypot(...n) || 1;
-    for (const vertex of [a, b, c]) for (let axis = 0; axis < 3; axis++) result[vertex + axis] += n[axis] / scale;
+    const a = indices[i] * 3;
+    const b = indices[i + 1] * 3;
+    const c = indices[i + 2] * 3;
+    const ax = positions[a];
+    const ay = positions[a + 1];
+    const az = positions[a + 2];
+    const ux = positions[b] - ax;
+    const uy = positions[b + 1] - ay;
+    const uz = positions[b + 2] - az;
+    const vx = positions[c] - ax;
+    const vy = positions[c + 1] - ay;
+    const vz = positions[c + 2] - az;
+    const nx = uy * vz - uz * vy;
+    const ny = uz * vx - ux * vz;
+    const nz = ux * vy - uy * vx;
+    const lenSq = nx * nx + ny * ny + nz * nz;
+    let inv: number;
+    if (lenSq > 0 && lenSq < Infinity) {
+      inv = 1 / Math.sqrt(lenSq);
+    } else if (nx !== 0 || ny !== 0 || nz !== 0) {
+      inv = 1 / Math.hypot(nx, ny, nz);
+    } else {
+      continue;
+    }
+    const sx = nx * inv;
+    const sy = ny * inv;
+    const sz = nz * inv;
+    result[a] += sx;
+    result[a + 1] += sy;
+    result[a + 2] += sz;
+    result[b] += sx;
+    result[b + 1] += sy;
+    result[b + 2] += sz;
+    result[c] += sx;
+    result[c + 1] += sy;
+    result[c + 2] += sz;
   }
   for (let i = 0; i < result.length; i += 3) {
-    const length = Math.hypot(result[i], result[i + 1], result[i + 2]) || 1;
-    for (let axis = 0; axis < 3; axis++) result[i + axis] /= length;
+    const rx = result[i];
+    const ry = result[i + 1];
+    const rz = result[i + 2];
+    const lenSq = rx * rx + ry * ry + rz * rz;
+    let inv: number;
+    if (lenSq > 0 && lenSq < Infinity) {
+      inv = 1 / Math.sqrt(lenSq);
+    } else if (rx !== 0 || ry !== 0 || rz !== 0) {
+      inv = 1 / Math.hypot(rx, ry, rz);
+    } else {
+      continue;
+    }
+    result[i] = rx * inv;
+    result[i + 1] = ry * inv;
+    result[i + 2] = rz * inv;
   }
   return result;
 }
 
 export function parseObj(buffer: ArrayBuffer): MeshGeometry {
-  if (buffer.byteLength > ENCODED_LIMIT) throw new Error("Encoded mesh exceeds 256 MiB.");
-  let vertices = 0,
-    corners = 0,
-    textureVertices = 0,
-    usesUV = false;
-  const low = [Infinity, Infinity, Infinity],
-    high = [-Infinity, -Infinity, -Infinity];
-  for (const line of lines(buffer)) {
-    if (/^v\s/.test(line)) {
-      const row = line.split(/\s+/);
-      if (row.length !== 4) throw new Error("Expected three finite OBJ coordinates.");
-      for (let axis = 0; axis < 3; axis++) {
-        const value = Number(row[axis + 1]);
-        if (!Number.isFinite(value)) throw new Error("Nonfinite mesh coordinate.");
-        low[axis] = Math.min(low[axis], value);
-        high[axis] = Math.max(high[axis], value);
-      }
-      vertices++;
-    } else if (/^vt\s/.test(line)) {
-      const row = line.split(/\s+/).slice(1).map(Number);
-      if (row.length < 2 || row.length > 3 || !row.every(Number.isFinite))
-        throw new Error("Invalid OBJ texture coordinate.");
-      textureVertices++;
-    } else if (/^f\s/.test(line)) {
-      const count = line.split(/\s+/).length - 1;
-      if (count < 3) throw new Error("Face has fewer than three vertices.");
-      corners += (count - 2) * 3;
-      usesUV ||= /\d\/-?\d/.test(line);
+  const encodedBytes = buffer.byteLength;
+  if (encodedBytes > ENCODED_LIMIT) throw new Error("Encoded mesh exceeds 256 MiB.");
+
+  let vertices = 0;
+  let corners = 0;
+  let textureVertices = 0;
+  let usesUV = false;
+  let sawFaceWithoutUV = false;
+  let uvOverflow = false;
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let minZ = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  let maxZ = -Infinity;
+
+  let rawPositions = new Float64Array(1024 * 3);
+  let rawUVs = new Float32Array(256 * 2);
+  let rawIndices = new Uint32Array(1024 * 3);
+  let seamVerts = new Uint32Array(0);
+  let seamUvs = new Uint32Array(0);
+  let seamCount = 0;
+  const seams = new Map<number, number>();
+  const faceIds: number[] = [];
+
+  const bytes = new Uint8Array(buffer);
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let carry = "";
+
+  for (let offset = 0; ; offset += 65536) {
+    const isFinal = offset >= bytes.length;
+    if (isFinal) {
+      carry += decoder.decode();
+      if (carry.length > OBJ_LINE_LIMIT) throw new Error("OBJ line exceeds the bounded parser limit.");
+      if (carry.length === 0) break;
+    } else {
+      carry += decoder.decode(bytes.subarray(offset, offset + 65536), { stream: true });
     }
-  }
-  admit(buffer.byteLength, vertices, corners, textureVertices * 8 + (usesUV ? corners * 96 : 0));
-  const center = low.map((v, i) => (v + high[i]) / 2);
-  const positions = new Float32Array(vertices * 3),
-    indices = new Uint32Array(corners);
-  const sourceUV = new Float32Array(textureVertices * 2);
-  const expanded = usesUV ? new Float32Array(corners * 3) : positions;
-  const texcoords = usesUV ? new Float32Array(corners * 2) : undefined;
-  const seams = new Map<string, number>();
-  let seen = 0,
-    seenUV = 0,
-    cursor = 0;
-  const resolve = (raw: string, count: number, available: number) => {
-    if (!/^-?\d+$/.test(raw)) throw new Error("Invalid OBJ face index.");
-    const value = Number(raw),
-      index = value > 0 ? value - 1 : available + value;
-    if (!Number.isSafeInteger(value) || value === 0 || index < 0 || index >= count || index >= available)
-      throw new Error("OBJ face index out of bounds or references a later record.");
-    return index;
-  };
-  for (const line of lines(buffer)) {
-    if (/^v\s/.test(line)) {
-      const row = line.split(/\s+/);
-      for (let axis = 0; axis < 3; axis++) {
-        const value = Number(row[axis + 1]) - center[axis];
-        positions[seen * 3 + axis] = value;
-        if (!Number.isFinite(positions[seen * 3 + axis])) throw new Error("Display coordinate exceeds float32.");
+
+    let begin = 0;
+    let nextHash = carry.indexOf("#", 0);
+
+    while (true) {
+      let end: number;
+      if (isFinal) {
+        end = carry.indexOf("\n", begin);
+        if (end < 0) {
+          end = carry.length;
+          if (begin >= end) break;
+        }
+      } else {
+        end = carry.indexOf("\n", begin);
+        if (end < 0) break;
       }
-      seen++;
-    } else if (/^vt\s/.test(line)) {
-      const row = line.split(/\s+/);
-      for (let axis = 0; axis < 2; axis++) {
-        sourceUV[seenUV * 2 + axis] = Number(row[axis + 1]);
-        if (!Number.isFinite(sourceUV[seenUV * 2 + axis])) throw new Error("Display UV exceeds float32.");
+
+      if (end - begin > OBJ_LINE_LIMIT) throw new Error("OBJ line exceeds the bounded parser limit.");
+
+      while (nextHash >= 0 && nextHash < begin) {
+        nextHash = carry.indexOf("#", begin);
       }
-      seenUV++;
-    } else if (/^f\s/.test(line)) {
-      const ids = line
-        .split(/\s+/)
-        .slice(1)
-        .map((corner) => {
-          const fields = corner.split("/");
-          const index = resolve(fields[0], vertices, seen);
-          if (!usesUV) return index;
-          const uv = resolve(fields[1] ?? "", textureVertices, seenUV),
-            key = `${index}/${uv}`;
+      let lineEnd = nextHash >= begin && nextHash < end ? nextHash : end;
+      let pos = begin;
+      begin = end + 1;
+
+      while (pos < lineEnd && isSpace(carry.charCodeAt(pos))) pos++;
+      while (lineEnd > pos && isSpace(carry.charCodeAt(lineEnd - 1))) lineEnd--;
+      if (pos >= lineEnd) continue;
+
+      const first = carry.charCodeAt(pos);
+      if (first === 118) {
+        // 'v' or 'vt'
+        if (pos + 1 >= lineEnd) continue;
+        const second = carry.charCodeAt(pos + 1);
+        if (isSpace(second)) {
+          pos += 2;
+          while (pos < lineEnd && isSpace(carry.charCodeAt(pos))) pos++;
+          if (pos >= lineEnd) throw new Error("Expected three finite OBJ coordinates.");
+          const xStart = pos;
+          while (pos < lineEnd && !isSpace(carry.charCodeAt(pos))) pos++;
+          const xEnd = pos;
+
+          while (pos < lineEnd && isSpace(carry.charCodeAt(pos))) pos++;
+          if (pos >= lineEnd) throw new Error("Expected three finite OBJ coordinates.");
+          const yStart = pos;
+          while (pos < lineEnd && !isSpace(carry.charCodeAt(pos))) pos++;
+          const yEnd = pos;
+
+          while (pos < lineEnd && isSpace(carry.charCodeAt(pos))) pos++;
+          if (pos >= lineEnd) throw new Error("Expected three finite OBJ coordinates.");
+          const zStart = pos;
+          while (pos < lineEnd && !isSpace(carry.charCodeAt(pos))) pos++;
+          const zEnd = pos;
+
+          if (pos < lineEnd) throw new Error("Expected three finite OBJ coordinates.");
+
+          const x = Number(carry.slice(xStart, xEnd));
+          const y = Number(carry.slice(yStart, yEnd));
+          const z = Number(carry.slice(zStart, zEnd));
+          if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
+            throw new Error("Nonfinite mesh coordinate.");
+          }
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+          if (z < minZ) minZ = z;
+          if (z > maxZ) maxZ = z;
+
+          const base = vertices * 3;
+          vertices++;
+          if (base + 3 > rawPositions.length) {
+            checkBudget(encodedBytes, vertices, corners, textureVertices * 8 + (usesUV ? corners * 96 : 0));
+            rawPositions = growFloat64(rawPositions, base + 3);
+          } else if ((vertices & 4095) === 0) {
+            checkBudget(encodedBytes, vertices, corners, textureVertices * 8 + (usesUV ? corners * 96 : 0));
+          }
+          rawPositions[base] = x;
+          rawPositions[base + 1] = y;
+          rawPositions[base + 2] = z;
+        } else if (second === 116 && pos + 2 < lineEnd && isSpace(carry.charCodeAt(pos + 2))) {
+          // 'vt'
+          pos += 3;
+          while (pos < lineEnd && isSpace(carry.charCodeAt(pos))) pos++;
+          if (pos >= lineEnd) throw new Error("Invalid OBJ texture coordinate.");
+          const uStart = pos;
+          while (pos < lineEnd && !isSpace(carry.charCodeAt(pos))) pos++;
+          const uEnd = pos;
+
+          while (pos < lineEnd && isSpace(carry.charCodeAt(pos))) pos++;
+          if (pos >= lineEnd) throw new Error("Invalid OBJ texture coordinate.");
+          const vStart = pos;
+          while (pos < lineEnd && !isSpace(carry.charCodeAt(pos))) pos++;
+          const vEnd = pos;
+
+          const u = Number(carry.slice(uStart, uEnd));
+          const v = Number(carry.slice(vStart, vEnd));
+          if (!Number.isFinite(u) || !Number.isFinite(v)) {
+            throw new Error("Invalid OBJ texture coordinate.");
+          }
+
+          if (pos < lineEnd) {
+            while (pos < lineEnd && isSpace(carry.charCodeAt(pos))) pos++;
+            const wStart = pos;
+            while (pos < lineEnd && !isSpace(carry.charCodeAt(pos))) pos++;
+            const wEnd = pos;
+            if (pos < lineEnd) throw new Error("Invalid OBJ texture coordinate.");
+            const w = Number(carry.slice(wStart, wEnd));
+            if (!Number.isFinite(w)) throw new Error("Invalid OBJ texture coordinate.");
+          }
+
+          const base = textureVertices * 2;
+          textureVertices++;
+          if (base + 2 > rawUVs.length) {
+            checkBudget(encodedBytes, vertices, corners, textureVertices * 8 + (usesUV ? corners * 96 : 0));
+            rawUVs = growFloat32(rawUVs, base + 2);
+          } else if ((textureVertices & 4095) === 0) {
+            checkBudget(encodedBytes, vertices, corners, textureVertices * 8 + (usesUV ? corners * 96 : 0));
+          }
+          rawUVs[base] = u;
+          rawUVs[base + 1] = v;
+          if (!Number.isFinite(rawUVs[base]) || !Number.isFinite(rawUVs[base + 1])) {
+            uvOverflow = true;
+          }
+        }
+      } else if (first === 102 && pos + 1 < lineEnd && isSpace(carry.charCodeAt(pos + 1))) {
+        // 'f'
+        pos += 2;
+        faceIds.length = 0;
+        while (pos < lineEnd) {
+          while (pos < lineEnd && isSpace(carry.charCodeAt(pos))) pos++;
+          if (pos >= lineEnd) break;
+          const tokStart = pos;
+          let slash1 = -1;
+          let slash2 = -1;
+          while (pos < lineEnd && !isSpace(carry.charCodeAt(pos))) {
+            if (carry.charCodeAt(pos) === 47) {
+              if (slash1 < 0) slash1 = pos;
+              else if (slash2 < 0) slash2 = pos;
+            }
+            pos++;
+          }
+          const tokEnd = pos;
+          const vEnd = slash1 >= 0 ? slash1 : tokEnd;
+          const vIdx = resolveObjIndex(carry, tokStart, vEnd, vertices);
+
+          let uvStart = tokEnd;
+          let uvEnd = tokEnd;
+          if (slash1 >= 0) {
+            uvStart = slash1 + 1;
+            uvEnd = slash2 >= 0 ? slash2 : tokEnd;
+          }
+
+          if (!usesUV) {
+            if (uvStart < uvEnd && hasSignedIntPrefix(carry, uvStart, uvEnd)) {
+              if (sawFaceWithoutUV) throw new Error("Invalid OBJ face index.");
+              usesUV = true;
+            } else {
+              sawFaceWithoutUV = true;
+              faceIds.push(vIdx);
+              continue;
+            }
+          }
+
+          const uvIdx = resolveObjIndex(carry, uvStart, uvEnd, textureVertices);
+          const key = vIdx * UV_KEY_STRIDE + uvIdx;
           let output = seams.get(key);
           if (output === undefined) {
-            output = seams.size;
+            output = seamCount++;
             seams.set(key, output);
-            expanded.set(positions.subarray(index * 3, index * 3 + 3), output * 3);
-            texcoords!.set(sourceUV.subarray(uv * 2, uv * 2 + 2), output * 2);
+            if (seamCount > seamVerts.length) {
+              const nextCap = seamVerts.length === 0 ? 1024 : seamVerts.length * 2;
+              const nextVerts = new Uint32Array(Math.max(seamCount, nextCap));
+              nextVerts.set(seamVerts);
+              seamVerts = nextVerts;
+              const nextUvs = new Uint32Array(nextVerts.length);
+              nextUvs.set(seamUvs);
+              seamUvs = nextUvs;
+            }
+            seamVerts[output] = vIdx;
+            seamUvs[output] = uvIdx;
           }
-          return output;
-        });
-      for (let i = 1; i + 1 < ids.length; i++) {
-        indices[cursor++] = ids[0];
-        indices[cursor++] = ids[i];
-        indices[cursor++] = ids[i + 1];
+          faceIds.push(output);
+        }
+
+        const count = faceIds.length;
+        if (count < 3) throw new Error("Face has fewer than three vertices.");
+        const addedCorners = (count - 2) * 3;
+        const needed = corners + addedCorners;
+        if (needed > rawIndices.length) {
+          checkBudget(encodedBytes, vertices, needed, textureVertices * 8 + (usesUV ? needed * 96 : 0));
+          rawIndices = growUint32(rawIndices, needed);
+        } else if ((needed & 12287) < addedCorners) {
+          checkBudget(encodedBytes, vertices, needed, textureVertices * 8 + (usesUV ? needed * 96 : 0));
+        }
+        const id0 = faceIds[0];
+        for (let i = 1; i + 1 < count; i++) {
+          rawIndices[corners++] = id0;
+          rawIndices[corners++] = faceIds[i];
+          rawIndices[corners++] = faceIds[i + 1];
+        }
+      }
+    }
+
+    if (isFinal) break;
+    carry = carry.slice(begin);
+    if (carry.length > OBJ_LINE_LIMIT) throw new Error("OBJ line exceeds the bounded parser limit.");
+  }
+
+  admit(encodedBytes, vertices, corners, textureVertices * 8 + (usesUV ? corners * 96 : 0));
+  if (uvOverflow) throw new Error("Display UV exceeds float32.");
+
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+  const cz = (minZ + maxZ) / 2;
+  const center = [cx, cy, cz];
+  if (
+    !Number.isFinite(Math.fround(minX - cx)) ||
+    !Number.isFinite(Math.fround(maxX - cx)) ||
+    !Number.isFinite(Math.fround(minY - cy)) ||
+    !Number.isFinite(Math.fround(maxY - cy)) ||
+    !Number.isFinite(Math.fround(minZ - cz)) ||
+    !Number.isFinite(Math.fround(maxZ - cz))
+  ) {
+    throw new Error("Display coordinate exceeds float32.");
+  }
+
+  const indices = rawIndices.length === corners ? rawIndices : rawIndices.slice(0, corners);
+  let positions: Float32Array;
+  let texcoords: Float32Array | undefined;
+
+  if (usesUV) {
+    positions = new Float32Array(seamCount * 3);
+    texcoords = new Float32Array(seamCount * 2);
+    for (let i = 0; i < seamCount; i++) {
+      const vBase = seamVerts[i] * 3;
+      const pBase = i * 3;
+      const px = rawPositions[vBase] - cx;
+      const py = rawPositions[vBase + 1] - cy;
+      const pz = rawPositions[vBase + 2] - cz;
+      positions[pBase] = px;
+      positions[pBase + 1] = py;
+      positions[pBase + 2] = pz;
+      if (
+        !Number.isFinite(positions[pBase]) ||
+        !Number.isFinite(positions[pBase + 1]) ||
+        !Number.isFinite(positions[pBase + 2])
+      ) {
+        throw new Error("Display coordinate exceeds float32.");
+      }
+      const uvBase = seamUvs[i] * 2;
+      const tBase = i * 2;
+      texcoords[tBase] = rawUVs[uvBase];
+      texcoords[tBase + 1] = rawUVs[uvBase + 1];
+    }
+  } else {
+    positions = new Float32Array(vertices * 3);
+    for (let i = 0; i < vertices * 3; i += 3) {
+      positions[i] = rawPositions[i] - cx;
+      positions[i + 1] = rawPositions[i + 1] - cy;
+      positions[i + 2] = rawPositions[i + 2] - cz;
+      if (!Number.isFinite(positions[i]) || !Number.isFinite(positions[i + 1]) || !Number.isFinite(positions[i + 2])) {
+        throw new Error("Display coordinate exceeds float32.");
       }
     }
   }
-  const displayed = usesUV ? expanded.slice(0, seams.size * 3) : positions;
+
   return {
-    positions: displayed,
+    positions,
     indices,
-    normals: normals(displayed, indices),
+    normals: normals(positions, indices),
     center,
-    texcoords: texcoords?.slice(0, seams.size * 2),
+    texcoords,
   };
 }
 

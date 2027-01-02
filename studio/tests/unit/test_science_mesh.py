@@ -357,3 +357,109 @@ def test_render_texture_skips_arrays_and_verify_obj_for_all_families(tmp_path, m
     (chart_dir / (chart_name + ".png")).write_bytes(chart_raw + b"tampered")
     with pytest.raises(ValueError, match="checksum"):
         fmt.render(str(tmp_path / "c"), str(chart_dir / (chart_name + ".obj")), "chart", "texture")
+
+
+def test_describe_batch_reuses_sqlite_preserves_order_and_isolates_errors(tmp_path, monkeypatch):
+    from studio_science import mesh as fmt
+
+    # Create a multi-chart directory sharing one atlas.sqlite and a multi-level original sharing publications.sqlite.
+    flat_dir = tmp_path / "flat"
+    flat_dir.mkdir(parents=True)
+    vertices = np.array([[0.0, 0.0, 1.0], [2.0, 0.0, 2.0], [0.0, 1.0, 1.5]])
+    faces = np.array([[0, 1, 2]], dtype=np.int64)
+    uv = np.array([[0.0, 0.0], [2.0, 0.0], [0.0, 1.0]])
+    (flat_dir / "IDENTITY.json").write_text(
+        json.dumps(dict(mesh="a" * 64, chart_faces=1024, algorithm="lscm-linked-charts-v2", ct_previews=True))
+    )
+    chart_paths = []
+    with sqlite3.connect(flat_dir / "atlas.sqlite") as db:
+        db.execute("CREATE TABLE charts(name TEXT PRIMARY KEY,sha TEXT,faces INTEGER,quality TEXT,exports TEXT)")
+        for idx in range(3):
+            name = f"chart-{idx:09d}"
+            np.savez(flat_dir / f"{name}.npz", vertices=vertices, faces=faces, uv=uv)
+            exports = {}
+            for suffix in (".obj", "-flat.obj"):
+                p = flat_dir / f"{name}{suffix}"
+                p.write_text("v 0 0 1\nv 2 0 2\nv 0 1 1.5\nf 1 2 3\n")
+                exports[p.name] = sha(p)
+            png = flat_dir / f"{name}.png"
+            Image.fromarray(np.full((16, 16, 4), 64, dtype=np.uint8)).save(png)
+            exports[png.name] = sha(png)
+            db.execute(
+                "INSERT INTO charts VALUES(?,?,?,?,?)",
+                (name, sha(flat_dir / f"{name}.npz"), 1, "{}", json.dumps(exports)),
+            )
+            chart_paths.append(flat_dir / f"{name}.obj")
+    # Remove texture from chart 1 to verify per-item texture_error matches single describe.
+    (flat_dir / "chart-000000001.png").unlink()
+
+    orig_dir = tmp_path / "original"
+    orig_paths = []
+    level_hashes = {}
+    for idx in range(2):
+        lvl_name = f"level-{idx:04d}"
+        lvl = orig_dir / lvl_name
+        lvl.mkdir(parents=True)
+        np.savez(lvl / "map.npz", world=vertices, faces=faces, uv=uv)
+        Image.fromarray(np.full((4, 4), 120, dtype="u1")).save(lvl / "image.png")
+        Image.fromarray(np.full((4, 4), 2, dtype="u1")).save(lvl / "mask.png")
+        rec = dict(
+            identity=dict(mesh_sha256="a" * 64, level=idx),
+            files={p.name: sha(p) for p in lvl.iterdir()},
+            rendering=dict(canvas=dict(width=4, height=4, pitch=1.0, u0=0.0, v_top=1.0)),
+            coverage=dict(coverage_fraction=1.0),
+        )
+        (lvl / "LEVEL.json").write_text(json.dumps(rec))
+        level_hashes[lvl_name] = sha(lvl / "LEVEL.json")
+        orig_paths.append(lvl / "map.npz")
+    (orig_dir / "ORIGINAL.json").write_text(json.dumps({"level_receipt_sha256": level_hashes}))
+    with sqlite3.connect(orig_dir / "publications.sqlite") as db:
+        db.execute("CREATE TABLE levels(name TEXT PRIMARY KEY,receipt_sha TEXT,pending TEXT)")
+        for lvl_name, digest in level_hashes.items():
+            db.execute("INSERT INTO levels VALUES(?,?,?)", (lvl_name, digest, ".unused"))
+
+    # Add an unsafe symlinked surface that raises ScienceError in single describe.
+    real_surf_root = tmp_path / "real_surf"
+    surf_dir = surface(real_surf_root)
+    linked_surf = tmp_path / "linked_surf"
+    linked_surf.symlink_to(real_surf_root)
+    unsafe_path = linked_surf / "surfaces" / surf_dir.name / "surface.obj"
+
+    batch_paths = [
+        str(chart_paths[0]),
+        str(unsafe_path),
+        str(chart_paths[1]),
+        str(orig_paths[0]),
+        str(chart_paths[2]),
+        str(orig_paths[1]),
+    ]
+
+    connect_calls: list[str] = []
+    real_connect = sqlite3.connect
+
+    def tracked_connect(target, *args, **kwargs):
+        connect_calls.append(str(target))
+        return real_connect(target, *args, **kwargs)
+
+    monkeypatch.setattr(fmt.sqlite3, "connect", tracked_connect)
+    results = fmt.describe_batch(str(tmp_path), batch_paths, uncommitted_ok=True)
+    monkeypatch.undo()
+
+    # Each catalog database is opened once across all items in its directory.
+    assert len(connect_calls) == 2
+    assert any("atlas.sqlite" in call for call in connect_calls)
+    assert any("publications.sqlite" in call for call in connect_calls)
+
+    assert len(results) == len(batch_paths)
+    assert results[1] is None  # Unsafe symlink entry isolated without failing the batch.
+    for idx, p in enumerate(batch_paths):
+        if idx == 1:
+            continue
+        assert results[idx] == fmt.describe(str(tmp_path), p, uncommitted_ok=True)
+
+    # Empty list returns empty list; >100 items or non-list is rejected.
+    assert fmt.describe_batch(str(tmp_path), []) == []
+    with pytest.raises(ValueError, match="100"):
+        fmt.describe_batch(str(tmp_path), [str(chart_paths[0])] * 101)
+    with pytest.raises(ValueError, match="list"):
+        fmt.describe_batch(str(tmp_path), str(chart_paths[0]))  # type: ignore[arg-type]

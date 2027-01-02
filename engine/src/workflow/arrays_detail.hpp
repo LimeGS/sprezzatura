@@ -18,6 +18,12 @@ constexpr std::size_t max_values = 64u << 20;
 // Hard ceiling of the resident limit. It keeps every node index of a scalar
 // grid inside 32 bits and admits XYZ targets of up to 1,431,655,765 nodes.
 constexpr std::size_t resident_ceiling = std::size_t{1} << 32;
+// Physical memory, reduced to the control-group limit when one applies (zero when unknown).
+std::size_t usable_memory();
+// Byte budget for an ArrayReader's decoded Zarr chunk LRU cache.
+std::size_t zarr_cache_budget(Span shape, Span chunks, std::size_t chunk_bytes,
+                              std::size_t memory_bytes, bool address_constrained,
+                              const char* override_text);
 // Values one resident array or crop may hold on this machine. It is a quarter
 // of the usable memory in binary64 values, never below max_values and never
 // above resident_ceiling. WF_MAX_ARRAY_VALUES replaces the memory rule with an
@@ -49,6 +55,7 @@ public:
     File(const File&) = delete;
     File& operator=(const File&) = delete;
     [[nodiscard]] std::size_t size() const { return size_; }
+    void read_into(std::size_t offset, unsigned char* dst, std::size_t count) const;
     [[nodiscard]] Bytes read(std::size_t offset, std::size_t count) const;
 private:
     int fd_;

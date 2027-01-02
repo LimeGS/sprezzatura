@@ -6,11 +6,10 @@ from dataclasses import dataclass
 from itertools import product
 
 import numpy as np
-from scipy.signal import lfilter
-
+import wsm
 from detector import KEEP, UNKNOWN
 from recovery import dot, unit
-import wsm
+from scipy.signal import lfilter
 
 DISTAL = 36
 MIN_ARM = 12

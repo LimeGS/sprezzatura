@@ -1,0 +1,301 @@
+name: Release
+
+# Build deterministic C++ archives, Python SDK distributions, and the Linux CPU pilot
+# on version tags (v*) or manual rehearsal on main. Publish a GitHub Release with SLSA
+# provenance only on matching version tags once SPREZZATURA_RELEASE_READY is true.
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CUDA_VISIBLE_DEVICES: ''
+  CMAKE_BUILD_PARALLEL_LEVEL: '4'
+  MAX_JOBS: '4'
+  OMP_NUM_THREADS: '1'
+  OPENBLAS_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+
+concurrency:
+  group: sprezzatura-release-${{ github.ref }}
+  queue: max
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate release metadata
+    if: >-
+      github.repository == 'LimeGS/sprezzatura' &&
+      ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      tag: ${{ steps.check.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ubuntu-deps
+        with:
+          apt: 'false'
+          python-version: '3.12'
+      - id: check
+        name: Check version tag against python/sprezzatura/pyproject.toml
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          version=$(python -I -c 'import pathlib, tomllib; print(tomllib.loads(pathlib.Path("python/sprezzatura/pyproject.toml").read_text(encoding="utf-8"))["project"]["version"])')
+          test -n "$version"
+          if [[ "$EVENT_NAME" == push ]]; then
+            expected="v$version"
+            if [[ "$REF_NAME" != "$expected" ]]; then
+              echo "Tag $REF_NAME does not match python/sprezzatura/pyproject.toml version $version (expected $expected)" >&2
+              exit 1
+            fi
+            echo "tag=$REF_NAME" >> "$GITHUB_OUTPUT"
+          else
+            echo "Dry-run rehearsal on $REF_NAME for version $version; publishing will be skipped."
+            echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  package-cpp:
+    name: Package C++ source and binary archives
+    needs: [validate]
+    if: >-
+      github.repository == 'LimeGS/sprezzatura' &&
+      ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ubuntu-deps
+      - name: Build and verify deterministic C++ release archives
+        run: |
+          root="$RUNNER_TEMP/cpp"
+          mkdir "$root"
+          bash tools/packaging/package-cpp.sh --output "$root/source"
+          (cd "$root/source" && sha256sum --check --strict SHA256SUMS)
+          tar -xzf "$root/source/sprezzatura-cpp-source.tar.gz" -C "$root"
+          cmake -S "$root/sprezzatura-cpp-source" -B "$root/build" -DCMAKE_BUILD_TYPE=Release -DWF_WORKFLOW=ON -DWF_CT=ON -DWF_CURL=ON
+          cmake --build "$root/build" --parallel 2
+          ctest --test-dir "$root/build" --output-on-failure --no-tests=error -j2
+          bash tools/packaging/package-cpp.sh --output "$root/dist" --build "$root/build"
+          (cd "$root/dist" && sha256sum --check --strict SHA256SUMS)
+          cmp "$root/source/sprezzatura-cpp-source.tar.gz" "$root/dist/sprezzatura-cpp-source.tar.gz"
+          tar -xzf "$root/dist/sprezzatura-cpp.tar.gz" -C "$root"
+          test -z "$(find "$root"/sprezzatura-cpp* \( -name '*.py' -o -name '*.pyc' -o -name '*.ipynb' -o -name 'libpython*' \) -print -quit)"
+          exe="$root/sprezzatura-cpp/bin/sprezzatura"
+          ldd "$exe" > "$root/libraries"
+          if grep -i libpython "$root/libraries"; then exit 1; fi
+          env -i PATH=/nonexistent "$exe" demo --output "$root/demo"
+          env -i PATH=/nonexistent "$exe" verify --output "$root/demo/run"
+          env -i PATH=/nonexistent "$exe" verify-tifxyz --source "$root/demo/run/render/data/tifxyz"
+          env -i PATH=/nonexistent "$exe" plan --config "$root/demo/recipe.json"
+          env -i PATH=/nonexistent "$exe" run --config "$root/demo/recipe.json" --output "$root/replay"
+          env -i PATH=/nonexistent "$exe" verify --output "$root/replay"
+      - name: Upload C++ release archives
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-cpp-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cpp/dist/*.tar.gz
+          retention-days: 3
+          if-no-files-found: error
+
+  package-sdk:
+    name: Package Python SDK distributions
+    needs: [validate]
+    if: >-
+      github.repository == 'LimeGS/sprezzatura' &&
+      ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/ubuntu-deps
+        with:
+          python-version: '3.12'
+      - name: Build deterministic Python SDK wheel and source distribution
+        run: |
+          python -m pip install --require-hashes -r tools/ci/locks/ci-build.txt
+          PYTHON=python bash tools/packaging/packages.sh --component sdk "$RUNNER_TEMP/sdk-dist"
+          test -s "$RUNNER_TEMP/sdk-dist/packages.json"
+      - name: Upload Python SDK distributions
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-sdk-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/sdk-dist/sdk/*.whl
+            ${{ runner.temp }}/sdk-dist/sdk/*.tar.gz
+          retention-days: 3
+          if-no-files-found: error
+
+  package-cpu-pilot:
+    name: Package Linux CPU pilot archive
+    needs: [validate]
+    if: >-
+      github.repository == 'LimeGS/sprezzatura' &&
+      ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/ubuntu-deps
+        with:
+          python-version: '3.12'
+      - name: Build and verify the Linux CPU pilot tarball
+        run: |
+          python -m pip install --require-hashes -r tools/ci/locks/ci-build.txt
+          cmake -S . -B "$RUNNER_TEMP/cpu" -DWF_CT=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/cpu" --parallel 2
+          ct_digest=$(sha256sum "$RUNNER_TEMP/cpu/libwf_ct.so")
+          ct_sha256=${ct_digest%% *}
+          ctest --test-dir "$RUNNER_TEMP/cpu" --output-on-failure --no-tests=error -R 'grid'
+          export PATH="$RUNNER_TEMP/cpu:$PATH"
+          export WF_SOLVER_LIBRARY="$RUNNER_TEMP/cpu/libwf_solver.so"
+          make test-profiles PYTHON=python OUT="$RUNNER_TEMP/profiles" BARE_RUNTIME=1
+          PYTHON=python bash tools/packaging/package_cpu.sh --build "$RUNNER_TEMP/cpu" --profile "$RUNNER_TEMP/profiles" \
+            --ct-sha256 "$ct_sha256" --output "$RUNNER_TEMP/cpu-pilot"
+          test -s "$RUNNER_TEMP/cpu-pilot/recovery.json"
+      - name: Upload Linux CPU pilot archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-cpu-pilot-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/cpu-pilot/*.tar
+            ${{ runner.temp }}/cpu-pilot/recovery.json
+          retention-days: 3
+          if-no-files-found: error
+
+  verify-manifest:
+    name: Assemble and verify release SHA256SUMS
+    needs: [validate, package-cpp, package-sdk, package-cpu-pilot]
+    if: >-
+      github.repository == 'LimeGS/sprezzatura' &&
+      ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ubuntu-deps
+        with:
+          apt: 'false'
+      - name: Download C++ release archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-cpp-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/staging/cpp
+      - name: Download Python SDK distributions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-sdk-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/staging/sdk
+      - name: Download Linux CPU pilot archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-cpu-pilot-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/staging/cpu-pilot
+      - name: Generate and verify combined SHA256SUMS manifest
+        run: |
+          export LC_ALL=C
+          release_dir="$RUNNER_TEMP/release"
+          mkdir -p "$release_dir"
+          for src in "$RUNNER_TEMP/staging"/cpp/* "$RUNNER_TEMP/staging"/sdk/* "$RUNNER_TEMP/staging"/cpu-pilot/*; do
+            test -f "$src"
+            base=${src##*/}
+            if [[ -e "$release_dir/$base" ]]; then
+              echo "Duplicate release asset name: $base" >&2
+              exit 1
+            fi
+            cp -- "$src" "$release_dir/$base"
+          done
+          cd "$release_dir"
+          test -f sprezzatura-cpp.tar.gz
+          test -f sprezzatura-cpp-source.tar.gz
+          test -f recovery.json
+          shopt -s nullglob
+          wheels=(sprezzatura-*.whl)
+          pilots=(sprezzatura-cpu-pilot-*.tar)
+          test "${#wheels[@]}" -eq 1
+          test "${#pilots[@]}" -eq 1
+          files=(*)
+          sha256sum -- "${files[@]}" > SHA256SUMS
+          sha256sum --check --strict SHA256SUMS
+          cat SHA256SUMS
+      - name: Upload verified release bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-bundle-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release/*
+          retention-days: 3
+          if-no-files-found: error
+
+  publish:
+    name: Attest and publish GitHub Release
+    needs: [validate, verify-manifest]
+    if: >-
+      github.repository == 'LimeGS/sprezzatura' &&
+      github.event_name == 'push' &&
+      startsWith(github.ref, 'refs/tags/v') &&
+      vars.SPREZZATURA_RELEASE_READY == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    environment:
+      name: github-release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ubuntu-deps
+        with:
+          apt: 'false'
+      - name: Download verified release bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-bundle-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release
+      - name: Re-verify SHA256SUMS before signing and publishing
+        run: |
+          cd "$RUNNER_TEMP/release"
+          sha256sum --check --strict SHA256SUMS
+      - name: Generate SLSA build provenance attestations
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: '${{ runner.temp }}/release/*'
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$RELEASE_TAG" \
+            --repo "$RELEASE_REPO" \
+            --verify-tag \
+            --generate-notes \
+            --title "$RELEASE_TAG" \
+            "$RUNNER_TEMP/release/"*

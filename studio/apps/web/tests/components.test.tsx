@@ -612,7 +612,7 @@ test("Shell, Empty, ProjectProvider, and App satisfy skip link, title, focus, si
 
       const mainEl = findByTag(mountedShell.container, "MAIN");
       assert.ok(mainEl, "expected <main> element");
-      assert.equal(document.title, "C++ engine - Winding Field Studio");
+      assert.equal(document.title, "Engine - Winding Field Studio");
       // Initial mount must not move focus to <main>
       assert.notEqual(document.activeElement, mainEl);
 
@@ -624,14 +624,14 @@ test("Shell, Empty, ProjectProvider, and App satisfy skip link, title, focus, si
         navigate("/engine?run=run-42");
       });
       assert.equal(document.activeElement, sentinel);
-      assert.equal(document.title, "C++ engine - Winding Field Studio");
+      assert.equal(document.title, "Engine - Winding Field Studio");
 
       // Pathname navigation moves focus to <main> and updates document.title
       await act(async () => {
         navigate("/resources");
       });
       assert.equal(document.activeElement, mainEl);
-      assert.equal(document.title, "Resources - Winding Field Studio");
+      assert.equal(document.title, "Assets - Winding Field Studio");
 
       // Unknown route sets "Page not found - Winding Field Studio"
       sentinel.focus();

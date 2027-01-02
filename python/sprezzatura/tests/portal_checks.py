@@ -136,7 +136,10 @@ class ReferenceChecks(unittest.TestCase):
         added = json.loads(portal.CATALOGUE.read_text())
         for row in added["commands"]:
             if row["command"] == ["plan"]:
-                row["options"]["unexpected-inline"] = {"type": "string", "required": False}
+                row["options"]["unexpected-inline"] = {
+                    "type": "string",
+                    "required": False,
+                }
         with self.assertRaisesRegex(ValueError, "Unexpected inline controls on plan"):
             portal.command_pages(self.root, added)
 
@@ -596,6 +599,7 @@ class ReferenceChecks(unittest.TestCase):
                 resolved.is_file(),
                 f"Broken link in docs/ref/formats.md: {target} -> {resolved}",
             )
+
     def test_mcp_docs_generator(self) -> None:
         import generate_mcp_docs as mcp_docs
 

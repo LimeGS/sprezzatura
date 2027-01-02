@@ -24,6 +24,7 @@
 #include <complex>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -543,153 +544,141 @@ __global__ inline void k_pcg_update_p(int n, const double* z, const double* d_rz
 }
 
 // ============================================================================
-// GpuRealSpdSolver: Full-symmetric CSR input (sorted columns per row).
-// Supports cuDSS (upper view extracted automatically), cusolverSp (METIS ND),
-// and low-VRAM FP64 GPU Block-2x2 / Scalar Jacobi PCG (for 6 GB GPUs & large meshes).
+// Header-private scalar traits & shared GPU direct SPD/HPD solver core
 // ============================================================================
-class GpuRealSpdSolver {
-public:
-    GpuRealSpdSolver(int n, const std::vector<int>& h_full_ptr, const std::vector<int>& h_full_col,
-                     int32_t precision_mode, bool is_block2x2 = false,
-                     bool allow_pcg = true, bool accept_inexact_descent = false)
-        : n_(n), nnz_full_(h_full_ptr.back()),
-          try_mixed_(should_use_mixed_precision(precision_mode)),
-          is_block2x2_(is_block2x2 && (n % 2 == 0)),
-          allow_pcg_(allow_pcg),
-          accept_inexact_descent_(accept_inexact_descent) {
-        d_full_ptr_.upload(h_full_ptr.data(), h_full_ptr.size());
-        d_full_col_.upload(h_full_col.data(), h_full_col.size());
-        d_scale_.alloc(static_cast<size_t>(n_));
-        d_res64_.alloc(static_cast<size_t>(n_));
-        d_ax64_.alloc(static_cast<size_t>(n_));
-        d_norms_.alloc(4);
+namespace detail {
 
-        bool force_pcg = false;
-        if (allow_pcg_) {
-            if (const char* env = std::getenv("WF_GPU_SLIM_PCG")) {
-                if (std::strcmp(env, "1") == 0) force_pcg = true;
-            }
-        }
-        const auto& cudss = CudssApi::instance();
-        if (force_pcg) {
-            init_pcg();
-        } else if (cudss.available()) {
-            try {
-                init_cudss(h_full_ptr, h_full_col);
-            } catch (...) {
-                cleanup_handles();
-                if (allow_pcg_) init_pcg();
-                else throw;
-            }
-        } else {
-            // Without cuDSS, cusolverSp Cholesky fill-in exceeds 6 GB VRAM and stalls above ~30k verts.
-            if (allow_pcg_ && n_ > 60'000) {
-                init_pcg();
-            } else {
-                try {
-                    init_cusolver(h_full_ptr, h_full_col);
-                } catch (...) {
-                    cleanup_handles();
-                    if (allow_pcg_) init_pcg();
-                    else throw;
-                }
-            }
-        }
+template <class T>
+struct SpdScalarTraits;
+
+template <>
+struct SpdScalarTraits<double> {
+    using Scalar64 = double;
+    using Scalar32 = float;
+
+    static constexpr cudaDataType_t kCudaType64 = CUDA_R_64F;
+    static constexpr cudaDataType_t kCudaType32 = CUDA_R_32F;
+    static constexpr int kCudssMtype = CudssApi::kMtypeSpd;
+    static constexpr const char* kBufInfo64Name = "DcsrcholBufferInfo";
+    static constexpr const char* kBufInfo32Name = "ScsrcholBufferInfo";
+
+    static constexpr auto buffer_info_64 = &cusolverSpDcsrcholBufferInfo;
+    static constexpr auto buffer_info_32 = &cusolverSpScsrcholBufferInfo;
+    static constexpr auto factor_32 = &cusolverSpScsrcholFactor;
+    static constexpr auto zero_pivot_32 = &cusolverSpScsrcholZeroPivot;
+    static constexpr auto solve_32 = &cusolverSpScsrcholSolve;
+    static constexpr auto factor_64 = &cusolverSpDcsrcholFactor;
+    static constexpr auto zero_pivot_64 = &cusolverSpDcsrcholZeroPivot;
+    static constexpr auto solve_64 = &cusolverSpDcsrcholSolve;
+
+    static void gather_csr_vals(unsigned g, int nnz, const int* map, const double* s, double* d) {
+        k_gather_csr_vals_real<<<g, 256>>>(nnz, map, s, d);
     }
-
-    ~GpuRealSpdSolver() {
-        cleanup_handles();
+    static void permute_vec(unsigned g, int n, const int* perm, const double* in, double* out) {
+        k_permute_vec_real<<<g, 256>>>(n, perm, in, out);
     }
-
-    // Factor matrix (full CSR values on GPU) and solve A * x = b (both on GPU).
-    bool factor_and_solve(const double* d_full_vals, const double* d_rhs, double* d_sol,
-                          double rtol = 1e-10) {
-        const unsigned grid_n = static_cast<unsigned>((n_ + 255) / 256);
-        last_used_mixed_ = false;
-
-        if (use_pcg_) {
-            return solve_pcg(d_full_vals, d_rhs, d_sol, rtol);
-        }
-
-        try {
-            if (use_cudss_) {
-                // Gather upper-triangle values from full CSR
-                const unsigned grid_u = static_cast<unsigned>((nnz_work_ + 255) / 256);
-                k_gather_csr_vals_real<<<grid_u, 256>>>(nnz_work_, d_map_.ptr, d_full_vals, d_vals64_.ptr);
-                if (try_mixed_ && solve_cudss_mixed(d_full_vals, d_rhs, d_sol, rtol)) {
-                    last_used_mixed_ = true;
-                    return true;
-                }
-                return solve_cudss_fp64(d_rhs, d_sol);
-            }
-
-            // cusolverSp path (permuted by METIS Nested Dissection!)
-            const unsigned grid_nnz = static_cast<unsigned>((nnz_work_ + 255) / 256);
-            k_gather_csr_vals_real<<<grid_nnz, 256>>>(nnz_work_, d_map_.ptr, d_full_vals, d_vals64_.ptr);
-            k_permute_vec_real<<<grid_n, 256>>>(n_, d_perm_.ptr, d_rhs, d_prhs64_.ptr);
-
-            if (try_mixed_ && solve_cusolver_mixed(d_full_vals, d_rhs, d_sol, rtol)) {
-                last_used_mixed_ = true;
-                return true;
-            }
-            return solve_cusolver_fp64(d_sol);
-        } catch (...) {
-            if (!allow_pcg_) throw;
-            cleanup_handles();
-            (void)cudaGetLastError();
-            init_pcg();
-            last_used_mixed_ = false;
-            return solve_pcg(d_full_vals, d_rhs, d_sol, rtol);
-        }
+    static void unpermute_vec(unsigned g, int n, const int* perm, const double* in, double* out) {
+        k_unpermute_vec_real<<<g, 256>>>(n, perm, in, out);
     }
-
-    // Solve an additional RHS reusing the already-computed factors!
-    bool solve_rhs(const double* d_full_vals, const double* d_rhs, double* d_sol,
-                   double rtol = 1e-10) {
-        const unsigned grid_n = static_cast<unsigned>((n_ + 255) / 256);
-        if (use_pcg_) {
-            return solve_pcg(d_full_vals, d_rhs, d_sol, rtol);
-        }
-        if (use_cudss_) {
-            if (last_used_mixed_) {
-                return refine_cudss_mixed(d_full_vals, d_rhs, d_sol, rtol);
-            }
-            cuda_chk(cudaMemcpy(d_prhs64_.ptr, d_rhs, static_cast<size_t>(n_) * sizeof(double), cudaMemcpyDeviceToDevice), "D2D");
-            if (!exec_cudss(c_data64_, c_a64_, c_x64_, c_b64_, CudssApi::kPhaseSolve)) return false;
-            cuda_chk(cudaMemcpy(d_sol, d_psol64_.ptr, static_cast<size_t>(n_) * sizeof(double), cudaMemcpyDeviceToDevice), "D2D");
-            return true;
-        }
-        k_permute_vec_real<<<grid_n, 256>>>(n_, d_perm_.ptr, d_rhs, d_prhs64_.ptr);
-        if (last_used_mixed_) {
-            return refine_cusolver_mixed(d_full_vals, d_rhs, d_sol, rtol);
-        }
-        cusolver_chk(cusolverSpDcsrcholSolve(cs_handle_, n_, d_prhs64_.ptr, d_psol64_.ptr,
-                                             cs_info_, d_ws_.ptr), "DcsrcholSolve");
-        k_unpermute_vec_real<<<grid_n, 256>>>(n_, d_perm_.ptr, d_psol64_.ptr, d_sol);
-        return true;
+    static void extract_diag(unsigned g, int n, const int* ptr, const int* cols, const double* vals, double* inv_d) {
+        k_extract_diag_real<<<g, 256>>>(n, ptr, cols, vals, inv_d);
     }
+    static void scale_cast_csr(unsigned g, int n, const int* ptr, const int* cols,
+                               const double* v64, const double* s, float* v32) {
+        k_scale_cast_csr_real<<<g, 256>>>(n, ptr, cols, v64, s, v32);
+    }
+    static void scale_vec_to_f32(unsigned g, int n, const double* src, const double* s, float* dst) {
+        k_scale_vec_real_to_f32<<<g, 256>>>(n, src, s, dst);
+    }
+    static void accum_scaled(unsigned g, int n, const float* dx32, const double* s, double* x64) {
+        k_accum_scaled_real<<<g, 256>>>(n, dx32, s, x64);
+    }
+    static void spmv_full(unsigned g, int n, const int* ptr, const int* cols,
+                          const double* vals, const double* x, double* y) {
+        k_spmv_full_real<<<g, 256>>>(n, ptr, cols, vals, x, y);
+    }
+    static void res_norm(unsigned g, int n, const double* b, const double* ax,
+                         double* r, double* out_r2, double* out_b2) {
+        k_res_norm_real<<<g, 256>>>(n, b, ax, r, out_r2, out_b2);
+    }
+};
 
-    bool used_cudss() const noexcept { return use_cudss_; }
-    bool used_mixed() const noexcept { return last_used_mixed_; }
+template <>
+struct SpdScalarTraits<cuDoubleComplex> {
+    using Scalar64 = cuDoubleComplex;
+    using Scalar32 = cuFloatComplex;
 
-private:
+    static constexpr cudaDataType_t kCudaType64 = CUDA_C_64F;
+    static constexpr cudaDataType_t kCudaType32 = CUDA_C_32F;
+    static constexpr int kCudssMtype = CudssApi::kMtypeHpd;
+    static constexpr const char* kBufInfo64Name = "ZcsrcholBufferInfo";
+    static constexpr const char* kBufInfo32Name = "CcsrcholBufferInfo";
+
+    static constexpr auto buffer_info_64 = &cusolverSpZcsrcholBufferInfo;
+    static constexpr auto buffer_info_32 = &cusolverSpCcsrcholBufferInfo;
+    static constexpr auto factor_32 = &cusolverSpCcsrcholFactor;
+    static constexpr auto zero_pivot_32 = &cusolverSpCcsrcholZeroPivot;
+    static constexpr auto solve_32 = &cusolverSpCcsrcholSolve;
+    static constexpr auto factor_64 = &cusolverSpZcsrcholFactor;
+    static constexpr auto zero_pivot_64 = &cusolverSpZcsrcholZeroPivot;
+    static constexpr auto solve_64 = &cusolverSpZcsrcholSolve;
+
+    static void gather_csr_vals(unsigned g, int nnz, const int* map,
+                                const cuDoubleComplex* s, cuDoubleComplex* d) {
+        k_gather_csr_vals_cmplx<<<g, 256>>>(nnz, map, s, d);
+    }
+    static void permute_vec(unsigned g, int n, const int* perm,
+                            const cuDoubleComplex* in, cuDoubleComplex* out) {
+        k_permute_vec_cmplx<<<g, 256>>>(n, perm, in, out);
+    }
+    static void unpermute_vec(unsigned g, int n, const int* perm,
+                              const cuDoubleComplex* in, cuDoubleComplex* out) {
+        k_unpermute_vec_cmplx<<<g, 256>>>(n, perm, in, out);
+    }
+    static void extract_diag(unsigned g, int n, const int* ptr, const int* cols,
+                             const cuDoubleComplex* vals, double* inv_d) {
+        k_extract_diag_cmplx<<<g, 256>>>(n, ptr, cols, vals, inv_d);
+    }
+    static void scale_cast_csr(unsigned g, int n, const int* ptr, const int* cols,
+                               const cuDoubleComplex* v64, const double* s, cuFloatComplex* v32) {
+        k_scale_cast_csr_cmplx<<<g, 256>>>(n, ptr, cols, v64, s, v32);
+    }
+    static void scale_vec_to_f32(unsigned g, int n, const cuDoubleComplex* src,
+                                 const double* s, cuFloatComplex* dst) {
+        k_scale_vec_cmplx_to_f32<<<g, 256>>>(n, src, s, dst);
+    }
+    static void accum_scaled(unsigned g, int n, const cuFloatComplex* dx32,
+                             const double* s, cuDoubleComplex* x64) {
+        k_accum_scaled_cmplx<<<g, 256>>>(n, dx32, s, x64);
+    }
+    static void spmv_full(unsigned g, int n, const int* ptr, const int* cols,
+                          const cuDoubleComplex* vals, const cuDoubleComplex* x, cuDoubleComplex* y) {
+        k_spmv_full_cmplx<<<g, 256>>>(n, ptr, cols, vals, x, y);
+    }
+    static void res_norm(unsigned g, int n, const cuDoubleComplex* b, const cuDoubleComplex* ax,
+                         cuDoubleComplex* r, double* out_r2, double* out_b2) {
+        k_res_norm_cmplx<<<g, 256>>>(n, b, ax, r, out_r2, out_b2);
+    }
+};
+
+template <class T>
+struct GpuDirectSpdCore {
+    using Traits = SpdScalarTraits<T>;
+    using Scalar32 = typename Traits::Scalar32;
+
     int n_ = 0;
     int nnz_full_ = 0;
     int nnz_work_ = 0;
     bool try_mixed_ = false;
-    bool is_block2x2_ = false;
-    bool allow_pcg_ = true;
-    bool accept_inexact_descent_ = false;
     bool use_cudss_ = false;
-    bool use_pcg_ = false;
     bool last_used_mixed_ = false;
     bool c_fp64_ready_ = false;
 
     GpuBuf<int> d_full_ptr_, d_full_col_;
     GpuBuf<int> d_wptr_, d_wcol_, d_map_, d_perm_;
-    GpuBuf<double> d_vals64_, d_prhs64_, d_psol64_, d_scale_, d_res64_, d_ax64_, d_norms_;
-    GpuBuf<double> d_pcg_inv_, d_pcg_z_, d_pcg_p_;
-    GpuBuf<float> d_vals32_, d_rhs32_, d_sol32_;
+    GpuBuf<T> d_vals64_, d_prhs64_, d_psol64_, d_res64_, d_ax64_;
+    GpuBuf<Scalar32> d_vals32_, d_rhs32_, d_sol32_;
+    GpuBuf<double> d_scale_, d_norms_;
     GpuBuf<uint8_t> d_ws_;
 
     // cuDSS handles
@@ -703,6 +692,29 @@ private:
     cusolverSpHandle_t cs_handle_ = nullptr;
     cusparseMatDescr_t cs_descr_ = nullptr;
     csrcholInfo_t cs_info_ = nullptr;
+
+    GpuDirectSpdCore(int n, const std::vector<int>& h_full_ptr, const std::vector<int>& h_full_col,
+                     int32_t precision_mode, size_t norms_count = 2)
+        : n_(n), nnz_full_(h_full_ptr.back()),
+          try_mixed_(should_use_mixed_precision(precision_mode)) {
+        d_full_ptr_.upload(h_full_ptr.data(), h_full_ptr.size());
+        d_full_col_.upload(h_full_col.data(), h_full_col.size());
+        d_scale_.alloc(static_cast<size_t>(n_));
+        d_res64_.alloc(static_cast<size_t>(n_));
+        d_ax64_.alloc(static_cast<size_t>(n_));
+        d_norms_.alloc(norms_count);
+    }
+
+    ~GpuDirectSpdCore() {
+        cleanup_handles();
+    }
+
+    GpuDirectSpdCore(const GpuDirectSpdCore&) = delete;
+    GpuDirectSpdCore& operator=(const GpuDirectSpdCore&) = delete;
+
+    static unsigned grid_for(int count) noexcept {
+        return static_cast<unsigned>((count + 255) / 256);
+    }
 
     void cleanup_handles() {
         const auto& cudss = CudssApi::instance();
@@ -725,80 +737,10 @@ private:
         c_fp64_ready_ = false;
     }
 
-    void init_pcg() {
-        use_pcg_ = true;
-        use_cudss_ = false;
+    void free_direct_buffers() {
         d_wptr_.free(); d_wcol_.free(); d_map_.free(); d_perm_.free();
         d_vals64_.free(); d_prhs64_.free(); d_psol64_.free(); d_scale_.free();
         d_vals32_.free(); d_rhs32_.free(); d_sol32_.free(); d_ws_.free();
-        d_pcg_inv_.alloc(is_block2x2_ ? static_cast<size_t>(3 * (n_ / 2)) : static_cast<size_t>(n_));
-        d_pcg_z_.alloc(static_cast<size_t>(n_));
-        d_pcg_p_.alloc(static_cast<size_t>(n_));
-    }
-
-    bool solve_pcg(const double* d_full_vals, const double* d_rhs, double* d_sol, double rtol) {
-        const unsigned grid_n = static_cast<unsigned>((n_ + 255) / 256);
-        const unsigned grid_blk = is_block2x2_
-                                      ? static_cast<unsigned>(((n_ / 2) + 255) / 256)
-                                      : grid_n;
-
-        k_build_jacobi_inv<<<grid_blk, 256>>>(n_, is_block2x2_, d_full_ptr_.ptr, d_full_col_.ptr,
-                                              d_full_vals, d_pcg_inv_.ptr);
-
-        // d_norms_[0]=rz_cur, [1]=rz_next, [2]=pap, [3]=r2 (and b2 at init)
-        d_norms_.zero(4);
-        k_pcg_init<<<grid_blk, 256>>>(n_, is_block2x2_, d_rhs, d_pcg_inv_.ptr, d_sol,
-                                      d_res64_.ptr, d_pcg_z_.ptr, d_pcg_p_.ptr,
-                                      d_norms_.ptr + 0, d_norms_.ptr + 3);
-        double h0[4] = {};
-        d_norms_.download(h0, 4);
-        if (!std::isfinite(h0[0]) || !std::isfinite(h0[3])) return false;
-        if (h0[3] == 0.0) return true;
-        if (!(h0[0] > 0.0)) return false;
-
-        const double eff_rtol = accept_inexact_descent_
-                                    ? std::max(rtol, 5e-4)
-                                    : std::max(rtol, 1e-8);
-        const double target_r2 = h0[3] * eff_rtol * eff_rtol;
-        const int max_iters = accept_inexact_descent_ ? 600 : 2000;
-        const int check_stride = 20;
-        double last_r2 = h0[3];
-
-        for (int it = 0; it < max_iters; ++it) {
-            const int rz_old_idx = (it & 1) ? 1 : 0;
-            const int rz_new_idx = 1 - rz_old_idx;
-            cuda_chk(cudaMemset(d_norms_.ptr + 2, 0, 2 * sizeof(double)), "zero pap/r2");
-            cuda_chk(cudaMemset(d_norms_.ptr + rz_new_idx, 0, sizeof(double)), "zero rz_new");
-
-            k_pcg_spmv_pap_f64<<<grid_n, 256>>>(n_, d_full_ptr_.ptr, d_full_col_.ptr,
-                                                d_full_vals, d_pcg_p_.ptr,
-                                                d_ax64_.ptr, d_norms_.ptr + 2);
-            k_pcg_update_xrz<<<grid_blk, 256>>>(n_, is_block2x2_, d_pcg_inv_.ptr,
-                                                d_pcg_p_.ptr, d_ax64_.ptr,
-                                                d_norms_.ptr + rz_old_idx, d_norms_.ptr + 2,
-                                                d_sol, d_res64_.ptr, d_pcg_z_.ptr,
-                                                d_norms_.ptr + rz_new_idx, d_norms_.ptr + 3);
-            k_pcg_update_p<<<grid_n, 256>>>(n_, d_pcg_z_.ptr, d_norms_.ptr + rz_old_idx,
-                                            d_norms_.ptr + rz_new_idx, d_pcg_p_.ptr);
-
-            if ((it + 1) % check_stride == 0 || it + 1 == max_iters) {
-                double hc[4] = {};
-                d_norms_.download(hc, 4);
-                if (!std::isfinite(hc[3]) || !std::isfinite(hc[2]) || !std::isfinite(hc[rz_new_idx])) {
-                    return false;
-                }
-                last_r2 = hc[3];
-                if (hc[3] <= target_r2) return true;
-                if (!(hc[2] > 0.0) || !(hc[rz_new_idx] > 0.0)) return false;
-            }
-        }
-        if (!accept_inexact_descent_) return false;
-        if (!(std::isfinite(last_r2) && last_r2 < h0[3])) return false;
-        cuda_chk(cudaMemset(d_norms_.ptr + 2, 0, sizeof(double)), "zero dot_xb");
-        k_dot_real<<<grid_n, 256>>>(n_, d_sol, d_rhs, d_norms_.ptr + 2);
-        double dot_xb = 0.0;
-        cuda_chk(cudaMemcpy(&dot_xb, d_norms_.ptr + 2, sizeof(double), cudaMemcpyDeviceToHost), "dl dot_xb");
-        return std::isfinite(dot_xb) && dot_xb > 0.0;
     }
 
     bool exec_cudss(CudssApi::Data d, CudssApi::Matrix a, CudssApi::Matrix x, CudssApi::Matrix b, int phase) {
@@ -822,10 +764,10 @@ private:
         const auto& cudss = CudssApi::instance();
         if (cudss.data_create(c_handle_, &c_data64_) != CudssApi::kSuccess ||
             cudss.mat_create_csr(&c_a64_, n_, n_, nnz_work_, d_wptr_.ptr, nullptr, d_wcol_.ptr, d_vals64_.ptr,
-                                 CUDA_R_32I, CUDA_R_32I, CUDA_R_64F, CudssApi::kMtypeSpd,
+                                 CUDA_R_32I, CUDA_R_32I, Traits::kCudaType64, Traits::kCudssMtype,
                                  CudssApi::kMviewUpper, CudssApi::kBaseZero) != CudssApi::kSuccess ||
-            cudss.mat_create_dn(&c_x64_, n_, 1, n_, d_psol64_.ptr, CUDA_R_64F, CudssApi::kLayoutColMajor) != CudssApi::kSuccess ||
-            cudss.mat_create_dn(&c_b64_, n_, 1, n_, d_prhs64_.ptr, CUDA_R_64F, CudssApi::kLayoutColMajor) != CudssApi::kSuccess) {
+            cudss.mat_create_dn(&c_x64_, n_, 1, n_, d_psol64_.ptr, Traits::kCudaType64, CudssApi::kLayoutColMajor) != CudssApi::kSuccess ||
+            cudss.mat_create_dn(&c_b64_, n_, 1, n_, d_prhs64_.ptr, Traits::kCudaType64, CudssApi::kLayoutColMajor) != CudssApi::kSuccess) {
             throw std::runtime_error("cuDSS FP64 handle creation failed");
         }
         if (!exec_cudss(c_data64_, c_a64_, c_x64_, c_b64_, CudssApi::kPhaseAnalysis))
@@ -879,10 +821,10 @@ private:
             const bool created32 =
                 cudss.data_create(c_handle_, &c_data32_) == CudssApi::kSuccess &&
                 cudss.mat_create_csr(&c_a32_, n_, n_, nnz_work_, d_wptr_.ptr, nullptr, d_wcol_.ptr, d_vals32_.ptr,
-                                     CUDA_R_32I, CUDA_R_32I, CUDA_R_32F, CudssApi::kMtypeSpd,
+                                     CUDA_R_32I, CUDA_R_32I, Traits::kCudaType32, Traits::kCudssMtype,
                                      CudssApi::kMviewUpper, CudssApi::kBaseZero) == CudssApi::kSuccess &&
-                cudss.mat_create_dn(&c_x32_, n_, 1, n_, d_sol32_.ptr, CUDA_R_32F, CudssApi::kLayoutColMajor) == CudssApi::kSuccess &&
-                cudss.mat_create_dn(&c_b32_, n_, 1, n_, d_rhs32_.ptr, CUDA_R_32F, CudssApi::kLayoutColMajor) == CudssApi::kSuccess;
+                cudss.mat_create_dn(&c_x32_, n_, 1, n_, d_sol32_.ptr, Traits::kCudaType32, CudssApi::kLayoutColMajor) == CudssApi::kSuccess &&
+                cudss.mat_create_dn(&c_b32_, n_, 1, n_, d_rhs32_.ptr, Traits::kCudaType32, CudssApi::kLayoutColMajor) == CudssApi::kSuccess;
             if (!created32 || !exec_cudss(c_data32_, c_a32_, c_x32_, c_b32_, CudssApi::kPhaseAnalysis)) {
                 try_mixed_ = false;
                 ensure_cudss_fp64();
@@ -902,7 +844,7 @@ private:
         // Compute METIS Nested Dissection permutation on host (1x per chart!).
         std::vector<int> perm(static_cast<size_t>(n_));
         if (cusolverSpXcsrmetisndHost(cs_handle_, n_, nnz_full_, cs_descr_,
-                                         fptr.data(), fcol.data(), nullptr, perm.data()) != CUSOLVER_STATUS_SUCCESS) {
+                                      fptr.data(), fcol.data(), nullptr, perm.data()) != CUSOLVER_STATUS_SUCCESS) {
             for (int i = 0; i < n_; ++i) perm[static_cast<size_t>(i)] = i;
         }
         std::vector<int> inv_p(static_cast<size_t>(n_));
@@ -946,23 +888,31 @@ private:
         cusolver_chk(cusolverSpXcsrcholAnalysis(cs_handle_, n_, nnz_work_, cs_descr_,
                                                 d_wptr_.ptr, d_wcol_.ptr, cs_info_), "XcsrcholAnalysis");
         // Size workspace for the max of FP32 and FP64 Cholesky buffers.
-        size_t int_d = 0, ws_d = 0, int_s = 0, ws_s = 0;
-        cusolver_chk(cusolverSpDcsrcholBufferInfo(cs_handle_, n_, nnz_work_, cs_descr_,
-                                                  d_vals64_.ptr, d_wptr_.ptr, d_wcol_.ptr,
-                                                  cs_info_, &int_d, &ws_d), "DcsrcholBufferInfo");
+        size_t int_64 = 0, ws_64 = 0, int_32 = 0, ws_32 = 0;
+        cusolver_chk(Traits::buffer_info_64(cs_handle_, n_, nnz_work_, cs_descr_,
+                                            d_vals64_.ptr, d_wptr_.ptr, d_wcol_.ptr,
+                                            cs_info_, &int_64, &ws_64), Traits::kBufInfo64Name);
         if (try_mixed_) {
-            cusolver_chk(cusolverSpScsrcholBufferInfo(cs_handle_, n_, nnz_work_, cs_descr_,
-                                                      d_vals32_.ptr, d_wptr_.ptr, d_wcol_.ptr,
-                                                      cs_info_, &int_s, &ws_s), "ScsrcholBufferInfo");
+            cusolver_chk(Traits::buffer_info_32(cs_handle_, n_, nnz_work_, cs_descr_,
+                                                d_vals32_.ptr, d_wptr_.ptr, d_wcol_.ptr,
+                                                cs_info_, &int_32, &ws_32), Traits::kBufInfo32Name);
         }
-        d_ws_.alloc(std::max<size_t>({ws_d, ws_s, 1024}));
+        d_ws_.alloc(std::max<size_t>({ws_64, ws_32, 1024}));
     }
 
-    double compute_residual_ratio(const double* d_full_vals, const double* d_rhs, const double* d_sol) {
-        const unsigned grid_n = static_cast<unsigned>((n_ + 255) / 256);
-        k_spmv_full_real<<<grid_n, 256>>>(n_, d_full_ptr_.ptr, d_full_col_.ptr, d_full_vals, d_sol, d_ax64_.ptr);
+    void gather_work_vals(const T* d_full_vals) {
+        Traits::gather_csr_vals(grid_for(nnz_work_), nnz_work_, d_map_.ptr, d_full_vals, d_vals64_.ptr);
+    }
+
+    void permute_rhs(const T* d_rhs) {
+        Traits::permute_vec(grid_for(n_), n_, d_perm_.ptr, d_rhs, d_prhs64_.ptr);
+    }
+
+    double compute_residual_ratio(const T* d_full_vals, const T* d_rhs, const T* d_sol) {
+        const unsigned grid_n = grid_for(n_);
+        Traits::spmv_full(grid_n, n_, d_full_ptr_.ptr, d_full_col_.ptr, d_full_vals, d_sol, d_ax64_.ptr);
         d_norms_.zero(2);
-        k_res_norm_real<<<grid_n, 256>>>(n_, d_rhs, d_ax64_.ptr, d_res64_.ptr, d_norms_.ptr, d_norms_.ptr + 1);
+        Traits::res_norm(grid_n, n_, d_rhs, d_ax64_.ptr, d_res64_.ptr, d_norms_.ptr, d_norms_.ptr + 1);
         double h[2] = {0.0, 0.0};
         d_norms_.download(h, 2);
         if (!std::isfinite(h[0]) || !std::isfinite(h[1])) return std::numeric_limits<double>::infinity();
@@ -970,89 +920,304 @@ private:
         return std::sqrt(h[0] / h[1]);
     }
 
-    bool solve_cudss_mixed(const double* d_full_vals, const double* d_rhs, double* d_sol, double rtol) {
-        const unsigned grid_n = static_cast<unsigned>((n_ + 255) / 256);
-        k_extract_diag_real<<<grid_n, 256>>>(n_, d_wptr_.ptr, d_wcol_.ptr, d_vals64_.ptr, d_scale_.ptr);
-        k_scale_cast_csr_real<<<grid_n, 256>>>(n_, d_wptr_.ptr, d_wcol_.ptr, d_vals64_.ptr, d_scale_.ptr, d_vals32_.ptr);
+    bool solve_cudss_mixed(const T* d_full_vals, const T* d_rhs, T* d_sol, double rtol,
+                           int max_steps, double final_tol_mult, double* out_rel = nullptr) {
+        const unsigned grid_n = grid_for(n_);
+        Traits::extract_diag(grid_n, n_, d_wptr_.ptr, d_wcol_.ptr, d_vals64_.ptr, d_scale_.ptr);
+        Traits::scale_cast_csr(grid_n, n_, d_wptr_.ptr, d_wcol_.ptr, d_vals64_.ptr, d_scale_.ptr, d_vals32_.ptr);
         if (!exec_cudss(c_data32_, c_a32_, c_x32_, c_b32_, CudssApi::kPhaseFactorization)) return false;
-        return refine_cudss_mixed(d_full_vals, d_rhs, d_sol, rtol);
+        return refine_cudss_mixed(d_full_vals, d_rhs, d_sol, rtol, max_steps, final_tol_mult, out_rel);
     }
 
-    bool refine_cudss_mixed(const double* d_full_vals, const double* d_rhs, double* d_sol, double rtol) {
-        const unsigned grid_n = static_cast<unsigned>((n_ + 255) / 256);
-        k_scale_vec_real_to_f32<<<grid_n, 256>>>(n_, d_rhs, d_scale_.ptr, d_rhs32_.ptr);
+    bool refine_cudss_mixed(const T* d_full_vals, const T* d_rhs, T* d_sol, double rtol,
+                            int max_steps, double final_tol_mult, double* out_rel = nullptr) {
+        const unsigned grid_n = grid_for(n_);
+        Traits::scale_vec_to_f32(grid_n, n_, d_rhs, d_scale_.ptr, d_rhs32_.ptr);
         if (!exec_cudss(c_data32_, c_a32_, c_x32_, c_b32_, CudssApi::kPhaseSolve)) return false;
-        cuda_chk(cudaMemset(d_sol, 0, static_cast<size_t>(n_) * sizeof(double)), "zero sol");
-        k_accum_scaled_real<<<grid_n, 256>>>(n_, d_sol32_.ptr, d_scale_.ptr, d_sol);
+        cuda_chk(cudaMemset(d_sol, 0, static_cast<size_t>(n_) * sizeof(T)), "zero sol");
+        Traits::accum_scaled(grid_n, n_, d_sol32_.ptr, d_scale_.ptr, d_sol);
 
-        for (int step = 0; step < 6; ++step) {
+        for (int step = 0; step < max_steps; ++step) {
             const double rel = compute_residual_ratio(d_full_vals, d_rhs, d_sol);
+            if (out_rel) *out_rel = rel;
             if (!std::isfinite(rel)) return false;
             if (rel <= rtol) return true;
-            k_scale_vec_real_to_f32<<<grid_n, 256>>>(n_, d_res64_.ptr, d_scale_.ptr, d_rhs32_.ptr);
+            Traits::scale_vec_to_f32(grid_n, n_, d_res64_.ptr, d_scale_.ptr, d_rhs32_.ptr);
             if (!exec_cudss(c_data32_, c_a32_, c_x32_, c_b32_, CudssApi::kPhaseSolve)) return false;
-            k_accum_scaled_real<<<grid_n, 256>>>(n_, d_sol32_.ptr, d_scale_.ptr, d_sol);
+            Traits::accum_scaled(grid_n, n_, d_sol32_.ptr, d_scale_.ptr, d_sol);
         }
-        return compute_residual_ratio(d_full_vals, d_rhs, d_sol) <= rtol * 10.0;
+        const double rel = compute_residual_ratio(d_full_vals, d_rhs, d_sol);
+        if (out_rel) *out_rel = rel;
+        return std::isfinite(rel) && rel <= rtol * final_tol_mult;
     }
 
-    bool solve_cudss_fp64(const double* d_rhs, double* d_sol) {
+    bool solve_cudss_fp64(const T* d_rhs, T* d_sol) {
         ensure_cudss_fp64();
-        cuda_chk(cudaMemcpy(d_prhs64_.ptr, d_rhs, static_cast<size_t>(n_) * sizeof(double), cudaMemcpyDeviceToDevice), "D2D");
+        cuda_chk(cudaMemcpy(d_prhs64_.ptr, d_rhs, static_cast<size_t>(n_) * sizeof(T), cudaMemcpyDeviceToDevice), "D2D");
         if (!exec_cudss(c_data64_, c_a64_, c_x64_, c_b64_, CudssApi::kPhaseFactorization)) return false;
         if (!exec_cudss(c_data64_, c_a64_, c_x64_, c_b64_, CudssApi::kPhaseSolve)) return false;
-        cuda_chk(cudaMemcpy(d_sol, d_psol64_.ptr, static_cast<size_t>(n_) * sizeof(double), cudaMemcpyDeviceToDevice), "D2D");
+        cuda_chk(cudaMemcpy(d_sol, d_psol64_.ptr, static_cast<size_t>(n_) * sizeof(T), cudaMemcpyDeviceToDevice), "D2D");
         return true;
     }
 
-    bool solve_cusolver_mixed(const double* d_full_vals, const double* d_rhs, double* d_sol, double rtol) {
-        const unsigned grid_n = static_cast<unsigned>((n_ + 255) / 256);
-        k_extract_diag_real<<<grid_n, 256>>>(n_, d_wptr_.ptr, d_wcol_.ptr, d_vals64_.ptr, d_scale_.ptr);
-        k_scale_cast_csr_real<<<grid_n, 256>>>(n_, d_wptr_.ptr, d_wcol_.ptr, d_vals64_.ptr, d_scale_.ptr, d_vals32_.ptr);
-        if (cusolverSpScsrcholFactor(cs_handle_, n_, nnz_work_, cs_descr_,
-                                     d_vals32_.ptr, d_wptr_.ptr, d_wcol_.ptr,
-                                     cs_info_, d_ws_.ptr) != CUSOLVER_STATUS_SUCCESS) return false;
+    bool solve_cusolver_mixed(const T* d_full_vals, const T* d_rhs, T* d_sol, double rtol,
+                              int max_steps, double final_tol_mult, double* out_rel = nullptr) {
+        const unsigned grid_n = grid_for(n_);
+        Traits::extract_diag(grid_n, n_, d_wptr_.ptr, d_wcol_.ptr, d_vals64_.ptr, d_scale_.ptr);
+        Traits::scale_cast_csr(grid_n, n_, d_wptr_.ptr, d_wcol_.ptr, d_vals64_.ptr, d_scale_.ptr, d_vals32_.ptr);
+        if (Traits::factor_32(cs_handle_, n_, nnz_work_, cs_descr_,
+                              d_vals32_.ptr, d_wptr_.ptr, d_wcol_.ptr,
+                              cs_info_, d_ws_.ptr) != CUSOLVER_STATUS_SUCCESS) return false;
         int sing = -1;
-        cusolverSpScsrcholZeroPivot(cs_handle_, cs_info_, 1e-12f, &sing);
+        Traits::zero_pivot_32(cs_handle_, cs_info_, 1e-12f, &sing);
         if (sing >= 0) return false;
-        return refine_cusolver_mixed(d_full_vals, d_rhs, d_sol, rtol);
+        return refine_cusolver_mixed(d_full_vals, d_rhs, d_sol, rtol, max_steps, final_tol_mult, out_rel);
     }
 
-    bool refine_cusolver_mixed(const double* d_full_vals, const double* d_rhs, double* d_sol, double rtol) {
-        const unsigned grid_n = static_cast<unsigned>((n_ + 255) / 256);
-        k_scale_vec_real_to_f32<<<grid_n, 256>>>(n_, d_prhs64_.ptr, d_scale_.ptr, d_rhs32_.ptr);
-        if (cusolverSpScsrcholSolve(cs_handle_, n_, d_rhs32_.ptr, d_sol32_.ptr,
-                                    cs_info_, d_ws_.ptr) != CUSOLVER_STATUS_SUCCESS) return false;
+    bool refine_cusolver_mixed(const T* d_full_vals, const T* d_rhs, T* d_sol, double rtol,
+                               int max_steps, double final_tol_mult, double* out_rel = nullptr) {
+        const unsigned grid_n = grid_for(n_);
+        Traits::scale_vec_to_f32(grid_n, n_, d_prhs64_.ptr, d_scale_.ptr, d_rhs32_.ptr);
+        if (Traits::solve_32(cs_handle_, n_, d_rhs32_.ptr, d_sol32_.ptr,
+                             cs_info_, d_ws_.ptr) != CUSOLVER_STATUS_SUCCESS) return false;
         d_psol64_.zero(static_cast<size_t>(n_));
-        k_accum_scaled_real<<<grid_n, 256>>>(n_, d_sol32_.ptr, d_scale_.ptr, d_psol64_.ptr);
-        k_unpermute_vec_real<<<grid_n, 256>>>(n_, d_perm_.ptr, d_psol64_.ptr, d_sol);
+        Traits::accum_scaled(grid_n, n_, d_sol32_.ptr, d_scale_.ptr, d_psol64_.ptr);
+        Traits::unpermute_vec(grid_n, n_, d_perm_.ptr, d_psol64_.ptr, d_sol);
 
-        for (int step = 0; step < 6; ++step) {
+        for (int step = 0; step < max_steps; ++step) {
             const double rel = compute_residual_ratio(d_full_vals, d_rhs, d_sol);
+            if (out_rel) *out_rel = rel;
             if (!std::isfinite(rel)) return false;
             if (rel <= rtol) return true;
-            k_permute_vec_real<<<grid_n, 256>>>(n_, d_perm_.ptr, d_res64_.ptr, d_prhs64_.ptr);
-            k_scale_vec_real_to_f32<<<grid_n, 256>>>(n_, d_prhs64_.ptr, d_scale_.ptr, d_rhs32_.ptr);
-            if (cusolverSpScsrcholSolve(cs_handle_, n_, d_rhs32_.ptr, d_sol32_.ptr,
-                                        cs_info_, d_ws_.ptr) != CUSOLVER_STATUS_SUCCESS) return false;
-            k_accum_scaled_real<<<grid_n, 256>>>(n_, d_sol32_.ptr, d_scale_.ptr, d_psol64_.ptr);
-            k_unpermute_vec_real<<<grid_n, 256>>>(n_, d_perm_.ptr, d_psol64_.ptr, d_sol);
+            Traits::permute_vec(grid_n, n_, d_perm_.ptr, d_res64_.ptr, d_prhs64_.ptr);
+            Traits::scale_vec_to_f32(grid_n, n_, d_prhs64_.ptr, d_scale_.ptr, d_rhs32_.ptr);
+            if (Traits::solve_32(cs_handle_, n_, d_rhs32_.ptr, d_sol32_.ptr,
+                                 cs_info_, d_ws_.ptr) != CUSOLVER_STATUS_SUCCESS) return false;
+            Traits::accum_scaled(grid_n, n_, d_sol32_.ptr, d_scale_.ptr, d_psol64_.ptr);
+            Traits::unpermute_vec(grid_n, n_, d_perm_.ptr, d_psol64_.ptr, d_sol);
         }
-        return compute_residual_ratio(d_full_vals, d_rhs, d_sol) <= rtol * 10.0;
+        const double rel = compute_residual_ratio(d_full_vals, d_rhs, d_sol);
+        if (out_rel) *out_rel = rel;
+        return std::isfinite(rel) && rel <= rtol * final_tol_mult;
     }
 
-    bool solve_cusolver_fp64(double* d_sol) {
-        const unsigned grid_n = static_cast<unsigned>((n_ + 255) / 256);
-        if (cusolverSpDcsrcholFactor(cs_handle_, n_, nnz_work_, cs_descr_,
-                                     d_vals64_.ptr, d_wptr_.ptr, d_wcol_.ptr,
-                                     cs_info_, d_ws_.ptr) != CUSOLVER_STATUS_SUCCESS) return false;
+    bool solve_cusolver_fp64(T* d_sol) {
+        const unsigned grid_n = grid_for(n_);
+        if (Traits::factor_64(cs_handle_, n_, nnz_work_, cs_descr_,
+                              d_vals64_.ptr, d_wptr_.ptr, d_wcol_.ptr,
+                              cs_info_, d_ws_.ptr) != CUSOLVER_STATUS_SUCCESS) return false;
         int sing = -1;
-        cusolverSpDcsrcholZeroPivot(cs_handle_, cs_info_, 1e-18, &sing);
+        Traits::zero_pivot_64(cs_handle_, cs_info_, 1e-18, &sing);
         if (sing >= 0) return false;
-        if (cusolverSpDcsrcholSolve(cs_handle_, n_, d_prhs64_.ptr, d_psol64_.ptr,
-                                    cs_info_, d_ws_.ptr) != CUSOLVER_STATUS_SUCCESS) return false;
-        k_unpermute_vec_real<<<grid_n, 256>>>(n_, d_perm_.ptr, d_psol64_.ptr, d_sol);
+        if (Traits::solve_64(cs_handle_, n_, d_prhs64_.ptr, d_psol64_.ptr,
+                             cs_info_, d_ws_.ptr) != CUSOLVER_STATUS_SUCCESS) return false;
+        Traits::unpermute_vec(grid_n, n_, d_perm_.ptr, d_psol64_.ptr, d_sol);
         return true;
+    }
+};
+
+}  // namespace detail
+
+// ============================================================================
+// GpuRealSpdSolver: Full-symmetric CSR input (sorted columns per row).
+// Supports cuDSS (upper view extracted automatically), cusolverSp (METIS ND),
+// and low-VRAM FP64 GPU Block-2x2 / Scalar Jacobi PCG (for 6 GB GPUs & large meshes).
+// ============================================================================
+class GpuRealSpdSolver {
+public:
+    GpuRealSpdSolver(int n, const std::vector<int>& h_full_ptr, const std::vector<int>& h_full_col,
+                     int32_t precision_mode, bool is_block2x2 = false,
+                     bool allow_pcg = true, bool accept_inexact_descent = false)
+        : core_(n, h_full_ptr, h_full_col, precision_mode, 4),
+          is_block2x2_(is_block2x2 && (n % 2 == 0)),
+          allow_pcg_(allow_pcg),
+          accept_inexact_descent_(accept_inexact_descent) {
+        bool force_pcg = false;
+        if (allow_pcg_) {
+            if (const char* env = std::getenv("WF_GPU_SLIM_PCG")) {
+                if (std::strcmp(env, "1") == 0) force_pcg = true;
+            }
+        }
+        const auto& cudss = CudssApi::instance();
+        if (force_pcg) {
+            init_pcg();
+        } else if (cudss.available()) {
+            try {
+                core_.init_cudss(h_full_ptr, h_full_col);
+            } catch (...) {
+                core_.cleanup_handles();
+                if (allow_pcg_) init_pcg();
+                else throw;
+            }
+        } else {
+            // Without cuDSS, cusolverSp Cholesky fill-in exceeds 6 GB VRAM and stalls above ~30k verts.
+            if (allow_pcg_ && core_.n_ > 60'000) {
+                init_pcg();
+            } else {
+                try {
+                    core_.init_cusolver(h_full_ptr, h_full_col);
+                } catch (...) {
+                    core_.cleanup_handles();
+                    if (allow_pcg_) init_pcg();
+                    else throw;
+                }
+            }
+        }
+    }
+
+    ~GpuRealSpdSolver() {
+        core_.cleanup_handles();
+    }
+
+    // Factor matrix (full CSR values on GPU) and solve A * x = b (both on GPU).
+    bool factor_and_solve(const double* d_full_vals, const double* d_rhs, double* d_sol,
+                          double rtol = 1e-10) {
+        core_.last_used_mixed_ = false;
+
+        if (use_pcg_) {
+            return solve_pcg(d_full_vals, d_rhs, d_sol, rtol);
+        }
+
+        try {
+            if (core_.use_cudss_) {
+                core_.gather_work_vals(d_full_vals);
+                if (core_.try_mixed_ &&
+                    core_.solve_cudss_mixed(d_full_vals, d_rhs, d_sol, rtol, 6, 10.0)) {
+                    core_.last_used_mixed_ = true;
+                    return true;
+                }
+                return core_.solve_cudss_fp64(d_rhs, d_sol);
+            }
+
+            // cusolverSp path (permuted by METIS Nested Dissection!)
+            core_.gather_work_vals(d_full_vals);
+            core_.permute_rhs(d_rhs);
+
+            if (core_.try_mixed_ &&
+                core_.solve_cusolver_mixed(d_full_vals, d_rhs, d_sol, rtol, 6, 10.0)) {
+                core_.last_used_mixed_ = true;
+                return true;
+            }
+            return core_.solve_cusolver_fp64(d_sol);
+        } catch (...) {
+            if (!allow_pcg_) throw;
+            core_.cleanup_handles();
+            (void)cudaGetLastError();
+            init_pcg();
+            core_.last_used_mixed_ = false;
+            return solve_pcg(d_full_vals, d_rhs, d_sol, rtol);
+        }
+    }
+
+    // Solve an additional RHS reusing the already-computed factors!
+    bool solve_rhs(const double* d_full_vals, const double* d_rhs, double* d_sol,
+                   double rtol = 1e-10) {
+        if (use_pcg_) {
+            return solve_pcg(d_full_vals, d_rhs, d_sol, rtol);
+        }
+        if (core_.use_cudss_) {
+            if (core_.last_used_mixed_) {
+                return core_.refine_cudss_mixed(d_full_vals, d_rhs, d_sol, rtol, 6, 10.0);
+            }
+            cuda_chk(cudaMemcpy(core_.d_prhs64_.ptr, d_rhs, static_cast<size_t>(core_.n_) * sizeof(double), cudaMemcpyDeviceToDevice), "D2D");
+            if (!core_.exec_cudss(core_.c_data64_, core_.c_a64_, core_.c_x64_, core_.c_b64_, CudssApi::kPhaseSolve)) return false;
+            cuda_chk(cudaMemcpy(d_sol, core_.d_psol64_.ptr, static_cast<size_t>(core_.n_) * sizeof(double), cudaMemcpyDeviceToDevice), "D2D");
+            return true;
+        }
+        core_.permute_rhs(d_rhs);
+        if (core_.last_used_mixed_) {
+            return core_.refine_cusolver_mixed(d_full_vals, d_rhs, d_sol, rtol, 6, 10.0);
+        }
+        cusolver_chk(cusolverSpDcsrcholSolve(core_.cs_handle_, core_.n_, core_.d_prhs64_.ptr, core_.d_psol64_.ptr,
+                                             core_.cs_info_, core_.d_ws_.ptr), "DcsrcholSolve");
+        k_unpermute_vec_real<<<core_.grid_for(core_.n_), 256>>>(core_.n_, core_.d_perm_.ptr, core_.d_psol64_.ptr, d_sol);
+        return true;
+    }
+
+    bool used_cudss() const noexcept { return core_.use_cudss_; }
+    bool used_mixed() const noexcept { return core_.last_used_mixed_; }
+
+private:
+    detail::GpuDirectSpdCore<double> core_;
+    bool is_block2x2_ = false;
+    bool allow_pcg_ = true;
+    bool accept_inexact_descent_ = false;
+    bool use_pcg_ = false;
+    GpuBuf<double> d_pcg_inv_, d_pcg_z_, d_pcg_p_;
+
+    void init_pcg() {
+        use_pcg_ = true;
+        core_.use_cudss_ = false;
+        core_.free_direct_buffers();
+        d_pcg_inv_.alloc(is_block2x2_ ? static_cast<size_t>(3 * (core_.n_ / 2)) : static_cast<size_t>(core_.n_));
+        d_pcg_z_.alloc(static_cast<size_t>(core_.n_));
+        d_pcg_p_.alloc(static_cast<size_t>(core_.n_));
+    }
+
+    bool solve_pcg(const double* d_full_vals, const double* d_rhs, double* d_sol, double rtol) {
+        const int n = core_.n_;
+        const unsigned grid_n = core_.grid_for(n);
+        const unsigned grid_blk = is_block2x2_
+                                      ? static_cast<unsigned>(((n / 2) + 255) / 256)
+                                      : grid_n;
+
+        k_build_jacobi_inv<<<grid_blk, 256>>>(n, is_block2x2_, core_.d_full_ptr_.ptr, core_.d_full_col_.ptr,
+                                              d_full_vals, d_pcg_inv_.ptr);
+
+        // d_norms_[0]=rz_cur, [1]=rz_next, [2]=pap, [3]=r2 (and b2 at init)
+        core_.d_norms_.zero(4);
+        k_pcg_init<<<grid_blk, 256>>>(n, is_block2x2_, d_rhs, d_pcg_inv_.ptr, d_sol,
+                                      core_.d_res64_.ptr, d_pcg_z_.ptr, d_pcg_p_.ptr,
+                                      core_.d_norms_.ptr + 0, core_.d_norms_.ptr + 3);
+        double h0[4] = {};
+        core_.d_norms_.download(h0, 4);
+        if (!std::isfinite(h0[0]) || !std::isfinite(h0[3])) return false;
+        if (h0[3] == 0.0) return true;
+        if (!(h0[0] > 0.0)) return false;
+
+        const double eff_rtol = accept_inexact_descent_
+                                    ? std::max(rtol, 5e-4)
+                                    : std::max(rtol, 1e-8);
+        const double target_r2 = h0[3] * eff_rtol * eff_rtol;
+        const int max_iters = accept_inexact_descent_ ? 600 : 2000;
+        const int check_stride = 20;
+        double last_r2 = h0[3];
+
+        for (int it = 0; it < max_iters; ++it) {
+            const int rz_old_idx = (it & 1) ? 1 : 0;
+            const int rz_new_idx = 1 - rz_old_idx;
+            cuda_chk(cudaMemset(core_.d_norms_.ptr + 2, 0, 2 * sizeof(double)), "zero pap/r2");
+            cuda_chk(cudaMemset(core_.d_norms_.ptr + rz_new_idx, 0, sizeof(double)), "zero rz_new");
+
+            k_pcg_spmv_pap_f64<<<grid_n, 256>>>(n, core_.d_full_ptr_.ptr, core_.d_full_col_.ptr,
+                                                d_full_vals, d_pcg_p_.ptr,
+                                                core_.d_ax64_.ptr, core_.d_norms_.ptr + 2);
+            k_pcg_update_xrz<<<grid_blk, 256>>>(n, is_block2x2_, d_pcg_inv_.ptr,
+                                                d_pcg_p_.ptr, core_.d_ax64_.ptr,
+                                                core_.d_norms_.ptr + rz_old_idx, core_.d_norms_.ptr + 2,
+                                                d_sol, core_.d_res64_.ptr, d_pcg_z_.ptr,
+                                                core_.d_norms_.ptr + rz_new_idx, core_.d_norms_.ptr + 3);
+            k_pcg_update_p<<<grid_n, 256>>>(n, d_pcg_z_.ptr, core_.d_norms_.ptr + rz_old_idx,
+                                            core_.d_norms_.ptr + rz_new_idx, d_pcg_p_.ptr);
+
+            if ((it + 1) % check_stride == 0 || it + 1 == max_iters) {
+                double hc[4] = {};
+                core_.d_norms_.download(hc, 4);
+                if (!std::isfinite(hc[3]) || !std::isfinite(hc[2]) || !std::isfinite(hc[rz_new_idx])) {
+                    return false;
+                }
+                last_r2 = hc[3];
+                if (hc[3] <= target_r2) return true;
+                if (!(hc[2] > 0.0) || !(hc[rz_new_idx] > 0.0)) return false;
+            }
+        }
+        if (!accept_inexact_descent_) return false;
+        if (!(std::isfinite(last_r2) && last_r2 < h0[3])) return false;
+        cuda_chk(cudaMemset(core_.d_norms_.ptr + 2, 0, sizeof(double)), "zero dot_xb");
+        k_dot_real<<<grid_n, 256>>>(n, d_sol, d_rhs, core_.d_norms_.ptr + 2);
+        double dot_xb = 0.0;
+        cuda_chk(cudaMemcpy(&dot_xb, core_.d_norms_.ptr + 2, sizeof(double), cudaMemcpyDeviceToHost), "dl dot_xb");
+        return std::isfinite(dot_xb) && dot_xb > 0.0;
     }
 };
 
@@ -1064,367 +1229,74 @@ class GpuHermitianSpdSolver {
 public:
     GpuHermitianSpdSolver(int n, const std::vector<int>& h_full_ptr, const std::vector<int>& h_full_col,
                           int32_t precision_mode)
-        : n_(n), nnz_full_(h_full_ptr.back()),
-          try_mixed_(should_use_mixed_precision(precision_mode)) {
-        d_full_ptr_.upload(h_full_ptr.data(), h_full_ptr.size());
-        d_full_col_.upload(h_full_col.data(), h_full_col.size());
-        d_scale_.alloc(static_cast<size_t>(n_));
-        d_res64_.alloc(static_cast<size_t>(n_));
-        d_ax64_.alloc(static_cast<size_t>(n_));
-        d_norms_.alloc(2);
-
+        : core_(n, h_full_ptr, h_full_col, precision_mode, 2) {
         const auto& cudss = CudssApi::instance();
         try {
             if (cudss.available()) {
-                init_cudss(h_full_ptr, h_full_col);
+                core_.init_cudss(h_full_ptr, h_full_col);
             } else {
-                init_cusolver(h_full_ptr, h_full_col);
+                core_.init_cusolver(h_full_ptr, h_full_col);
             }
         } catch (...) {
-            cleanup_handles();
+            core_.cleanup_handles();
             throw;
         }
     }
 
     ~GpuHermitianSpdSolver() {
-        cleanup_handles();
+        core_.cleanup_handles();
     }
 
     bool factor_and_solve(const cuDoubleComplex* d_full_vals, const cuDoubleComplex* d_rhs,
                           cuDoubleComplex* d_sol, double rtol, double& out_rel_res) {
-        const unsigned grid_n = static_cast<unsigned>((n_ + 255) / 256);
-        last_used_mixed_ = false;
+        core_.last_used_mixed_ = false;
 
-        if (use_cudss_) {
-            const unsigned grid_u = static_cast<unsigned>((nnz_work_ + 255) / 256);
-            k_gather_csr_vals_cmplx<<<grid_u, 256>>>(nnz_work_, d_map_.ptr, d_full_vals, d_vals64_.ptr);
-            if (try_mixed_ && solve_cudss_mixed(d_full_vals, d_rhs, d_sol, rtol, out_rel_res)) {
-                last_used_mixed_ = true;
+        if (core_.use_cudss_) {
+            core_.gather_work_vals(d_full_vals);
+            if (core_.try_mixed_ &&
+                core_.solve_cudss_mixed(d_full_vals, d_rhs, d_sol, rtol, 12, 1.0, &out_rel_res)) {
+                core_.last_used_mixed_ = true;
                 return true;
             }
-            if (!solve_cudss_fp64(d_rhs, d_sol)) return false;
-            out_rel_res = compute_residual_ratio(d_full_vals, d_rhs, d_sol);
+            if (!core_.solve_cudss_fp64(d_rhs, d_sol)) return false;
+            out_rel_res = core_.compute_residual_ratio(d_full_vals, d_rhs, d_sol);
             return std::isfinite(out_rel_res);
         }
 
-        const unsigned grid_nnz = static_cast<unsigned>((nnz_work_ + 255) / 256);
-        k_gather_csr_vals_cmplx<<<grid_nnz, 256>>>(nnz_work_, d_map_.ptr, d_full_vals, d_vals64_.ptr);
-        k_permute_vec_cmplx<<<grid_n, 256>>>(n_, d_perm_.ptr, d_rhs, d_prhs64_.ptr);
+        core_.gather_work_vals(d_full_vals);
+        core_.permute_rhs(d_rhs);
 
-        if (try_mixed_ && solve_cusolver_mixed(d_full_vals, d_rhs, d_sol, rtol, out_rel_res)) {
-            last_used_mixed_ = true;
+        if (core_.try_mixed_ &&
+            core_.solve_cusolver_mixed(d_full_vals, d_rhs, d_sol, rtol, 12, 1.0, &out_rel_res)) {
+            core_.last_used_mixed_ = true;
             return true;
         }
-        if (!solve_cusolver_fp64(d_sol)) return false;
+        if (!core_.solve_cusolver_fp64(d_sol)) return false;
         // Up to 2 FP64 iterative refinement passes for ill-conditioned LSCM meshes!
-        out_rel_res = compute_residual_ratio(d_full_vals, d_rhs, d_sol);
+        const int n = core_.n_;
+        const unsigned grid_n = core_.grid_for(n);
+        out_rel_res = core_.compute_residual_ratio(d_full_vals, d_rhs, d_sol);
         for (int ref = 0; ref < 2 && std::isfinite(out_rel_res) && out_rel_res > rtol; ++ref) {
-            k_permute_vec_cmplx<<<grid_n, 256>>>(n_, d_perm_.ptr, d_res64_.ptr, d_prhs64_.ptr);
-            if (cusolverSpZcsrcholSolve(cs_handle_, n_, d_prhs64_.ptr, d_psol64_.ptr,
-                                        cs_info_, d_ws_.ptr) != CUSOLVER_STATUS_SUCCESS) break;
-            k_unpermute_vec_cmplx<<<grid_n, 256>>>(n_, d_perm_.ptr, d_psol64_.ptr, d_ax64_.ptr);
+            k_permute_vec_cmplx<<<grid_n, 256>>>(n, core_.d_perm_.ptr, core_.d_res64_.ptr, core_.d_prhs64_.ptr);
+            if (cusolverSpZcsrcholSolve(core_.cs_handle_, n, core_.d_prhs64_.ptr, core_.d_psol64_.ptr,
+                                        core_.cs_info_, core_.d_ws_.ptr) != CUSOLVER_STATUS_SUCCESS) break;
+            k_unpermute_vec_cmplx<<<grid_n, 256>>>(n, core_.d_perm_.ptr, core_.d_psol64_.ptr, core_.d_ax64_.ptr);
             // d_sol += d_ax64_
-            std::vector<cuDoubleComplex> hx(static_cast<size_t>(n_)), hdx(static_cast<size_t>(n_));
-            cuda_chk(cudaMemcpy(hx.data(), d_sol, static_cast<size_t>(n_) * sizeof(cuDoubleComplex), cudaMemcpyDeviceToHost), "D2H");
-            d_ax64_.download(hdx.data(), static_cast<size_t>(n_));
-            for (int i = 0; i < n_; ++i) { hx[static_cast<size_t>(i)].x += hdx[static_cast<size_t>(i)].x; hx[static_cast<size_t>(i)].y += hdx[static_cast<size_t>(i)].y; }
-            cuda_chk(cudaMemcpy(d_sol, hx.data(), static_cast<size_t>(n_) * sizeof(cuDoubleComplex), cudaMemcpyHostToDevice), "H2D");
-            out_rel_res = compute_residual_ratio(d_full_vals, d_rhs, d_sol);
+            std::vector<cuDoubleComplex> hx(static_cast<size_t>(n)), hdx(static_cast<size_t>(n));
+            cuda_chk(cudaMemcpy(hx.data(), d_sol, static_cast<size_t>(n) * sizeof(cuDoubleComplex), cudaMemcpyDeviceToHost), "D2H");
+            core_.d_ax64_.download(hdx.data(), static_cast<size_t>(n));
+            for (int i = 0; i < n; ++i) { hx[static_cast<size_t>(i)].x += hdx[static_cast<size_t>(i)].x; hx[static_cast<size_t>(i)].y += hdx[static_cast<size_t>(i)].y; }
+            cuda_chk(cudaMemcpy(d_sol, hx.data(), static_cast<size_t>(n) * sizeof(cuDoubleComplex), cudaMemcpyHostToDevice), "H2D");
+            out_rel_res = core_.compute_residual_ratio(d_full_vals, d_rhs, d_sol);
         }
         return std::isfinite(out_rel_res);
     }
 
-    bool used_cudss() const noexcept { return use_cudss_; }
-    bool used_mixed() const noexcept { return last_used_mixed_; }
+    bool used_cudss() const noexcept { return core_.use_cudss_; }
+    bool used_mixed() const noexcept { return core_.last_used_mixed_; }
 
 private:
-    int n_ = 0;
-    int nnz_full_ = 0;
-    int nnz_work_ = 0;
-    bool try_mixed_ = false;
-    bool use_cudss_ = false;
-    bool last_used_mixed_ = false;
-    bool c_fp64_ready_ = false;
-
-    GpuBuf<int> d_full_ptr_, d_full_col_;
-    GpuBuf<int> d_wptr_, d_wcol_, d_map_, d_perm_;
-    GpuBuf<cuDoubleComplex> d_vals64_, d_prhs64_, d_psol64_, d_res64_, d_ax64_;
-    GpuBuf<cuFloatComplex> d_vals32_, d_rhs32_, d_sol32_;
-    GpuBuf<double> d_scale_, d_norms_;
-    GpuBuf<uint8_t> d_ws_;
-
-    CudssApi::Handle c_handle_ = nullptr;
-    CudssApi::Config c_cfg_ = nullptr;
-    CudssApi::Data c_data64_ = nullptr, c_data32_ = nullptr;
-    CudssApi::Matrix c_a64_ = nullptr, c_x64_ = nullptr, c_b64_ = nullptr;
-    CudssApi::Matrix c_a32_ = nullptr, c_x32_ = nullptr, c_b32_ = nullptr;
-
-    cusolverSpHandle_t cs_handle_ = nullptr;
-    cusparseMatDescr_t cs_descr_ = nullptr;
-    csrcholInfo_t cs_info_ = nullptr;
-
-    void cleanup_handles() {
-        const auto& cudss = CudssApi::instance();
-        if (use_cudss_ && cudss.available()) {
-            if (c_a64_) { cudss.mat_destroy(c_a64_); c_a64_ = nullptr; }
-            if (c_x64_) { cudss.mat_destroy(c_x64_); c_x64_ = nullptr; }
-            if (c_b64_) { cudss.mat_destroy(c_b64_); c_b64_ = nullptr; }
-            if (c_data64_) { cudss.data_destroy(c_handle_, c_data64_); c_data64_ = nullptr; }
-            if (c_a32_) { cudss.mat_destroy(c_a32_); c_a32_ = nullptr; }
-            if (c_x32_) { cudss.mat_destroy(c_x32_); c_x32_ = nullptr; }
-            if (c_b32_) { cudss.mat_destroy(c_b32_); c_b32_ = nullptr; }
-            if (c_data32_) { cudss.data_destroy(c_handle_, c_data32_); c_data32_ = nullptr; }
-            if (c_cfg_) { cudss.config_destroy(c_cfg_); c_cfg_ = nullptr; }
-            if (c_handle_) { cudss.destroy(c_handle_); c_handle_ = nullptr; }
-        }
-        if (cs_info_) { cusolverSpDestroyCsrcholInfo(cs_info_); cs_info_ = nullptr; }
-        if (cs_descr_) { cusparseDestroyMatDescr(cs_descr_); cs_descr_ = nullptr; }
-        if (cs_handle_) { cusolverSpDestroy(cs_handle_); cs_handle_ = nullptr; }
-        use_cudss_ = false;
-        c_fp64_ready_ = false;
-    }
-
-    bool exec_cudss(CudssApi::Data d, CudssApi::Matrix a, CudssApi::Matrix x, CudssApi::Matrix b, int phase) {
-        const auto& cudss = CudssApi::instance();
-        if (phase == CudssApi::kPhaseFactorization) {
-            int zero = 0;
-            if (cudss.data_set(c_handle_, d, CudssApi::kDataInfo, &zero, sizeof(zero)) != CudssApi::kSuccess)
-                return false;
-        }
-        if (cudss.execute(c_handle_, phase, c_cfg_, d, a, x, b) != CudssApi::kSuccess) return false;
-        if (cudaStreamSynchronize(nullptr) != cudaSuccess) return false;
-        int info = -1;
-        size_t wr = 0;
-        if (cudss.data_get(c_handle_, d, CudssApi::kDataInfo, &info, sizeof(info), &wr) != CudssApi::kSuccess)
-            return false;
-        return wr == sizeof(info) && info == 0;
-    }
-
-    void ensure_cudss_fp64() {
-        if (c_fp64_ready_) return;
-        const auto& cudss = CudssApi::instance();
-        if (cudss.data_create(c_handle_, &c_data64_) != CudssApi::kSuccess ||
-            cudss.mat_create_csr(&c_a64_, n_, n_, nnz_work_, d_wptr_.ptr, nullptr, d_wcol_.ptr, d_vals64_.ptr,
-                                 CUDA_R_32I, CUDA_R_32I, CUDA_C_64F, CudssApi::kMtypeHpd,
-                                 CudssApi::kMviewUpper, CudssApi::kBaseZero) != CudssApi::kSuccess ||
-            cudss.mat_create_dn(&c_x64_, n_, 1, n_, d_psol64_.ptr, CUDA_C_64F, CudssApi::kLayoutColMajor) != CudssApi::kSuccess ||
-            cudss.mat_create_dn(&c_b64_, n_, 1, n_, d_prhs64_.ptr, CUDA_C_64F, CudssApi::kLayoutColMajor) != CudssApi::kSuccess) {
-            throw std::runtime_error("cuDSS HPD FP64 handle creation failed");
-        }
-        if (!exec_cudss(c_data64_, c_a64_, c_x64_, c_b64_, CudssApi::kPhaseAnalysis))
-            throw std::runtime_error("cuDSS HPD FP64 analysis failed");
-        c_fp64_ready_ = true;
-    }
-
-    void init_cudss(const std::vector<int>& fptr, const std::vector<int>& fcol) {
-        use_cudss_ = true;
-        std::vector<int> uptr(static_cast<size_t>(n_) + 1, 0), ucol, umap;
-        ucol.reserve(static_cast<size_t>(nnz_full_ / 2 + n_));
-        umap.reserve(static_cast<size_t>(nnz_full_ / 2 + n_));
-        for (int i = 0; i < n_; ++i) {
-            for (int k = fptr[static_cast<size_t>(i)]; k < fptr[static_cast<size_t>(i) + 1]; ++k) {
-                if (fcol[static_cast<size_t>(k)] >= i) {
-                    ucol.push_back(fcol[static_cast<size_t>(k)]);
-                    umap.push_back(k);
-                }
-            }
-            uptr[static_cast<size_t>(i) + 1] = static_cast<int>(ucol.size());
-        }
-        nnz_work_ = uptr.back();
-        d_wptr_.upload(uptr.data(), uptr.size());
-        d_wcol_.upload(ucol.data(), ucol.size());
-        d_map_.upload(umap.data(), umap.size());
-        d_vals64_.alloc(static_cast<size_t>(nnz_work_));
-        d_prhs64_.alloc(static_cast<size_t>(n_));
-        d_psol64_.alloc(static_cast<size_t>(n_));
-
-        const auto& cudss = CudssApi::instance();
-        if (cudss.create(&c_handle_) != CudssApi::kSuccess) throw std::runtime_error("cudssCreate failed");
-        if (cudss.set_stream(c_handle_, nullptr) != CudssApi::kSuccess ||
-            cudss.config_create(&c_cfg_) != CudssApi::kSuccess) {
-            throw std::runtime_error("cuDSS HPD config/stream init failed");
-        }
-        if (const char* env = std::getenv("WF_CUDSS_DETERMINISTIC")) {
-            if (std::strcmp(env, "1") == 0) {
-                int det = 1;
-                (void)cudss.config_set(c_cfg_, CudssApi::kConfigDeterministic, &det, sizeof(det));
-            }
-        }
-
-        if (try_mixed_) {
-            d_vals32_.alloc(static_cast<size_t>(nnz_work_));
-            d_rhs32_.alloc(static_cast<size_t>(n_));
-            d_sol32_.alloc(static_cast<size_t>(n_));
-            const bool created32 =
-                cudss.data_create(c_handle_, &c_data32_) == CudssApi::kSuccess &&
-                cudss.mat_create_csr(&c_a32_, n_, n_, nnz_work_, d_wptr_.ptr, nullptr, d_wcol_.ptr, d_vals32_.ptr,
-                                     CUDA_R_32I, CUDA_R_32I, CUDA_C_32F, CudssApi::kMtypeHpd,
-                                     CudssApi::kMviewUpper, CudssApi::kBaseZero) == CudssApi::kSuccess &&
-                cudss.mat_create_dn(&c_x32_, n_, 1, n_, d_sol32_.ptr, CUDA_C_32F, CudssApi::kLayoutColMajor) == CudssApi::kSuccess &&
-                cudss.mat_create_dn(&c_b32_, n_, 1, n_, d_rhs32_.ptr, CUDA_C_32F, CudssApi::kLayoutColMajor) == CudssApi::kSuccess;
-            if (!created32 || !exec_cudss(c_data32_, c_a32_, c_x32_, c_b32_, CudssApi::kPhaseAnalysis)) {
-                try_mixed_ = false;
-                ensure_cudss_fp64();
-            }
-        } else {
-            ensure_cudss_fp64();
-        }
-    }
-
-    void init_cusolver(const std::vector<int>& fptr, const std::vector<int>& fcol) {
-        use_cudss_ = false;
-        cusolver_chk(cusolverSpCreate(&cs_handle_), "cusolverSpCreate");
-        cusparse_chk(cusparseCreateMatDescr(&cs_descr_), "createMatDescr");
-        cusparseSetMatType(cs_descr_, CUSPARSE_MATRIX_TYPE_GENERAL);
-        cusparseSetMatIndexBase(cs_descr_, CUSPARSE_INDEX_BASE_ZERO);
-
-        std::vector<int> perm(static_cast<size_t>(n_));
-        if (cusolverSpXcsrmetisndHost(cs_handle_, n_, nnz_full_, cs_descr_,
-                                         fptr.data(), fcol.data(), nullptr, perm.data()) != CUSOLVER_STATUS_SUCCESS) {
-            for (int i = 0; i < n_; ++i) perm[static_cast<size_t>(i)] = i;
-        }
-        std::vector<int> inv_p(static_cast<size_t>(n_));
-        for (int i = 0; i < n_; ++i) inv_p[static_cast<size_t>(perm[static_cast<size_t>(i)])] = i;
-
-        std::vector<int> pptr(static_cast<size_t>(n_) + 1, 0);
-        std::vector<int> pcol(static_cast<size_t>(nnz_full_));
-        std::vector<int> pmap(static_cast<size_t>(nnz_full_));
-        std::vector<std::pair<int, int>> tmp;
-        for (int new_i = 0; new_i < n_; ++new_i) {
-            const int old_i = perm[static_cast<size_t>(new_i)];
-            tmp.clear();
-            for (int k = fptr[static_cast<size_t>(old_i)]; k < fptr[static_cast<size_t>(old_i) + 1]; ++k) {
-                tmp.push_back({inv_p[static_cast<size_t>(fcol[static_cast<size_t>(k)])], k});
-            }
-            std::sort(tmp.begin(), tmp.end());
-            int pos = pptr[static_cast<size_t>(new_i)];
-            for (const auto& kv : tmp) {
-                pcol[static_cast<size_t>(pos)] = kv.first;
-                pmap[static_cast<size_t>(pos)] = kv.second;
-                ++pos;
-            }
-            pptr[static_cast<size_t>(new_i) + 1] = pos;
-        }
-        nnz_work_ = nnz_full_;
-        d_perm_.upload(perm.data(), perm.size());
-        d_wptr_.upload(pptr.data(), pptr.size());
-        d_wcol_.upload(pcol.data(), pcol.size());
-        d_map_.upload(pmap.data(), pmap.size());
-        d_vals64_.alloc(static_cast<size_t>(nnz_work_));
-        d_prhs64_.alloc(static_cast<size_t>(n_));
-        d_psol64_.alloc(static_cast<size_t>(n_));
-        if (try_mixed_) {
-            d_vals32_.alloc(static_cast<size_t>(nnz_work_));
-            d_rhs32_.alloc(static_cast<size_t>(n_));
-            d_sol32_.alloc(static_cast<size_t>(n_));
-        }
-
-        cusolver_chk(cusolverSpCreateCsrcholInfo(&cs_info_), "createCsrcholInfo");
-        cusolver_chk(cusolverSpXcsrcholAnalysis(cs_handle_, n_, nnz_work_, cs_descr_,
-                                                d_wptr_.ptr, d_wcol_.ptr, cs_info_), "XcsrcholAnalysis");
-        size_t int_z = 0, ws_z = 0, int_c = 0, ws_c = 0;
-        cusolver_chk(cusolverSpZcsrcholBufferInfo(cs_handle_, n_, nnz_work_, cs_descr_,
-                                                  d_vals64_.ptr, d_wptr_.ptr, d_wcol_.ptr,
-                                                  cs_info_, &int_z, &ws_z), "ZcsrcholBufferInfo");
-        if (try_mixed_) {
-            cusolver_chk(cusolverSpCcsrcholBufferInfo(cs_handle_, n_, nnz_work_, cs_descr_,
-                                                      d_vals32_.ptr, d_wptr_.ptr, d_wcol_.ptr,
-                                                      cs_info_, &int_c, &ws_c), "CcsrcholBufferInfo");
-        }
-        d_ws_.alloc(std::max<size_t>({ws_z, ws_c, 1024}));
-    }
-
-    double compute_residual_ratio(const cuDoubleComplex* d_full_vals, const cuDoubleComplex* d_rhs,
-                                  const cuDoubleComplex* d_sol) {
-        const unsigned grid_n = static_cast<unsigned>((n_ + 255) / 256);
-        k_spmv_full_cmplx<<<grid_n, 256>>>(n_, d_full_ptr_.ptr, d_full_col_.ptr, d_full_vals, d_sol, d_ax64_.ptr);
-        d_norms_.zero(2);
-        k_res_norm_cmplx<<<grid_n, 256>>>(n_, d_rhs, d_ax64_.ptr, d_res64_.ptr, d_norms_.ptr, d_norms_.ptr + 1);
-        double h[2] = {0.0, 0.0};
-        d_norms_.download(h, 2);
-        if (!std::isfinite(h[0]) || !std::isfinite(h[1])) return std::numeric_limits<double>::infinity();
-        if (h[1] == 0.0) return 0.0;
-        return std::sqrt(h[0] / h[1]);
-    }
-
-    bool solve_cudss_mixed(const cuDoubleComplex* d_full_vals, const cuDoubleComplex* d_rhs,
-                           cuDoubleComplex* d_sol, double rtol, double& out_rel) {
-        const unsigned grid_n = static_cast<unsigned>((n_ + 255) / 256);
-        k_extract_diag_cmplx<<<grid_n, 256>>>(n_, d_wptr_.ptr, d_wcol_.ptr, d_vals64_.ptr, d_scale_.ptr);
-        k_scale_cast_csr_cmplx<<<grid_n, 256>>>(n_, d_wptr_.ptr, d_wcol_.ptr, d_vals64_.ptr, d_scale_.ptr, d_vals32_.ptr);
-        if (!exec_cudss(c_data32_, c_a32_, c_x32_, c_b32_, CudssApi::kPhaseFactorization)) return false;
-        k_scale_vec_cmplx_to_f32<<<grid_n, 256>>>(n_, d_rhs, d_scale_.ptr, d_rhs32_.ptr);
-        if (!exec_cudss(c_data32_, c_a32_, c_x32_, c_b32_, CudssApi::kPhaseSolve)) return false;
-        cuda_chk(cudaMemset(d_sol, 0, static_cast<size_t>(n_) * sizeof(cuDoubleComplex)), "zero");
-        k_accum_scaled_cmplx<<<grid_n, 256>>>(n_, d_sol32_.ptr, d_scale_.ptr, d_sol);
-        for (int step = 0; step < 12; ++step) {
-            out_rel = compute_residual_ratio(d_full_vals, d_rhs, d_sol);
-            if (!std::isfinite(out_rel)) return false;
-            if (out_rel <= rtol) return true;
-            k_scale_vec_cmplx_to_f32<<<grid_n, 256>>>(n_, d_res64_.ptr, d_scale_.ptr, d_rhs32_.ptr);
-            if (!exec_cudss(c_data32_, c_a32_, c_x32_, c_b32_, CudssApi::kPhaseSolve)) return false;
-            k_accum_scaled_cmplx<<<grid_n, 256>>>(n_, d_sol32_.ptr, d_scale_.ptr, d_sol);
-        }
-        out_rel = compute_residual_ratio(d_full_vals, d_rhs, d_sol);
-        return std::isfinite(out_rel) && out_rel <= rtol;
-    }
-
-    bool solve_cudss_fp64(const cuDoubleComplex* d_rhs, cuDoubleComplex* d_sol) {
-        ensure_cudss_fp64();
-        cuda_chk(cudaMemcpy(d_prhs64_.ptr, d_rhs, static_cast<size_t>(n_) * sizeof(cuDoubleComplex), cudaMemcpyDeviceToDevice), "D2D");
-        if (!exec_cudss(c_data64_, c_a64_, c_x64_, c_b64_, CudssApi::kPhaseFactorization)) return false;
-        if (!exec_cudss(c_data64_, c_a64_, c_x64_, c_b64_, CudssApi::kPhaseSolve)) return false;
-        cuda_chk(cudaMemcpy(d_sol, d_psol64_.ptr, static_cast<size_t>(n_) * sizeof(cuDoubleComplex), cudaMemcpyDeviceToDevice), "D2D");
-        return true;
-    }
-
-    bool solve_cusolver_mixed(const cuDoubleComplex* d_full_vals, const cuDoubleComplex* d_rhs,
-                              cuDoubleComplex* d_sol, double rtol, double& out_rel) {
-        const unsigned grid_n = static_cast<unsigned>((n_ + 255) / 256);
-        k_extract_diag_cmplx<<<grid_n, 256>>>(n_, d_wptr_.ptr, d_wcol_.ptr, d_vals64_.ptr, d_scale_.ptr);
-        k_scale_cast_csr_cmplx<<<grid_n, 256>>>(n_, d_wptr_.ptr, d_wcol_.ptr, d_vals64_.ptr, d_scale_.ptr, d_vals32_.ptr);
-        if (cusolverSpCcsrcholFactor(cs_handle_, n_, nnz_work_, cs_descr_,
-                                     d_vals32_.ptr, d_wptr_.ptr, d_wcol_.ptr,
-                                     cs_info_, d_ws_.ptr) != CUSOLVER_STATUS_SUCCESS) return false;
-        int sing = -1;
-        cusolverSpCcsrcholZeroPivot(cs_handle_, cs_info_, 1e-12f, &sing);
-        if (sing >= 0) return false;
-
-        k_scale_vec_cmplx_to_f32<<<grid_n, 256>>>(n_, d_prhs64_.ptr, d_scale_.ptr, d_rhs32_.ptr);
-        if (cusolverSpCcsrcholSolve(cs_handle_, n_, d_rhs32_.ptr, d_sol32_.ptr,
-                                    cs_info_, d_ws_.ptr) != CUSOLVER_STATUS_SUCCESS) return false;
-        d_psol64_.zero(static_cast<size_t>(n_));
-        k_accum_scaled_cmplx<<<grid_n, 256>>>(n_, d_sol32_.ptr, d_scale_.ptr, d_psol64_.ptr);
-        k_unpermute_vec_cmplx<<<grid_n, 256>>>(n_, d_perm_.ptr, d_psol64_.ptr, d_sol);
-
-        for (int step = 0; step < 12; ++step) {
-            out_rel = compute_residual_ratio(d_full_vals, d_rhs, d_sol);
-            if (!std::isfinite(out_rel)) return false;
-            if (out_rel <= rtol) return true;
-            k_permute_vec_cmplx<<<grid_n, 256>>>(n_, d_perm_.ptr, d_res64_.ptr, d_prhs64_.ptr);
-            k_scale_vec_cmplx_to_f32<<<grid_n, 256>>>(n_, d_prhs64_.ptr, d_scale_.ptr, d_rhs32_.ptr);
-            if (cusolverSpCcsrcholSolve(cs_handle_, n_, d_rhs32_.ptr, d_sol32_.ptr,
-                                        cs_info_, d_ws_.ptr) != CUSOLVER_STATUS_SUCCESS) return false;
-            k_accum_scaled_cmplx<<<grid_n, 256>>>(n_, d_sol32_.ptr, d_scale_.ptr, d_psol64_.ptr);
-            k_unpermute_vec_cmplx<<<grid_n, 256>>>(n_, d_perm_.ptr, d_psol64_.ptr, d_sol);
-        }
-        out_rel = compute_residual_ratio(d_full_vals, d_rhs, d_sol);
-        return std::isfinite(out_rel) && out_rel <= rtol;
-    }
-
-    bool solve_cusolver_fp64(cuDoubleComplex* d_sol) {
-        const unsigned grid_n = static_cast<unsigned>((n_ + 255) / 256);
-        if (cusolverSpZcsrcholFactor(cs_handle_, n_, nnz_work_, cs_descr_,
-                                     d_vals64_.ptr, d_wptr_.ptr, d_wcol_.ptr,
-                                     cs_info_, d_ws_.ptr) != CUSOLVER_STATUS_SUCCESS) return false;
-        int sing = -1;
-        cusolverSpZcsrcholZeroPivot(cs_handle_, cs_info_, 1e-18, &sing);
-        if (sing >= 0) return false;
-        if (cusolverSpZcsrcholSolve(cs_handle_, n_, d_prhs64_.ptr, d_psol64_.ptr,
-                                    cs_info_, d_ws_.ptr) != CUSOLVER_STATUS_SUCCESS) return false;
-        k_unpermute_vec_cmplx<<<grid_n, 256>>>(n_, d_perm_.ptr, d_psol64_.ptr, d_sol);
-        return true;
-    }
+    detail::GpuDirectSpdCore<cuDoubleComplex> core_;
 };
 
 }  // namespace wf::surface_cuda

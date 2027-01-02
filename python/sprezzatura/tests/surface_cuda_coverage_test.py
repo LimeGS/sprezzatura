@@ -276,7 +276,12 @@ class SurfaceCudaMockTests(unittest.TestCase):
 
     def test_surface_cuda_info_all_precisions_and_error(self) -> None:
         with patch.object(ct, "CDLL", return_value=self.fake):
-            for rec_code, expected in ((0, "auto"), (1, "fp64"), (2, "mixed"), (99, "auto")):
+            for rec_code, expected in (
+                (0, "auto"),
+                (1, "fp64"),
+                (2, "mixed"),
+                (99, "auto"),
+            ):
                 self.fake.info_payload["recommended_precision"] = rec_code
                 info = surface_cuda.surface_cuda_info(device=1, library=self.lib_file)
                 self.assertEqual(info["device"], 1)
@@ -296,7 +301,9 @@ class SurfaceCudaMockTests(unittest.TestCase):
         mask = np.ones((4, 4, 4), dtype=np.float64)
 
         with self.assertRaises(ValueError):
-            surface_cuda.surface_nets_cuda(np.zeros((4, 4)), level=0.5, library=self.lib_file)
+            surface_cuda.surface_nets_cuda(
+                np.zeros((4, 4)), level=0.5, library=self.lib_file
+            )
         with self.assertRaises(ValueError):
             surface_cuda.surface_nets_cuda(
                 field, mask=np.ones((2, 2, 2)), level=0.5, library=self.lib_file
@@ -326,7 +333,9 @@ class SurfaceCudaMockTests(unittest.TestCase):
 
             self.fake.freed.clear()
             self.fake.sn_empty = True
-            empty = surface_cuda.surface_nets_cuda(field, level=0.5, library=self.lib_file)
+            empty = surface_cuda.surface_nets_cuda(
+                field, level=0.5, library=self.lib_file
+            )
             self.assertEqual(empty["vertices"].shape, (0, 3))
             self.assertEqual(empty["faces"].shape, (0, 3))
             self.assertEqual(self.fake.freed, [])
@@ -346,10 +355,14 @@ class SurfaceCudaMockTests(unittest.TestCase):
         prob = np.full((3, 3, 3), 0.7)
 
         with self.assertRaises(ValueError):
-            surface_cuda.sheet_lock_cuda(verts, norms, faces.ravel(), field, library=self.lib_file)
+            surface_cuda.sheet_lock_cuda(
+                verts, norms, faces.ravel(), field, library=self.lib_file
+            )
 
         with patch.object(ct, "CDLL", return_value=self.fake):
-            res1 = surface_cuda.sheet_lock_cuda(verts, norms, faces, field, library=self.lib_file)
+            res1 = surface_cuda.sheet_lock_cuda(
+                verts, norms, faces, field, library=self.lib_file
+            )
             np.testing.assert_allclose(res1["vertices"], verts + 0.1)
             self.assertEqual(res1["ct_hit"].dtype, np.bool_)
             self.assertEqual(res1["clamped"].dtype, np.bool_)
@@ -371,7 +384,9 @@ class SurfaceCudaMockTests(unittest.TestCase):
 
             self.fake.status_override["sheet_lock"] = (4, b"sheet lock failed")
             with self.assertRaisesRegex(EngineError, "sheet lock failed"):
-                surface_cuda.sheet_lock_cuda(verts, norms, faces, field, library=self.lib_file)
+                surface_cuda.sheet_lock_cuda(
+                    verts, norms, faces, field, library=self.lib_file
+                )
 
     def test_rasterize_cuda_and_error(self) -> None:
         verts = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
@@ -446,7 +461,11 @@ class SurfaceCudaMockTests(unittest.TestCase):
             )
 
         with patch.object(ct, "CDLL", return_value=self.fake):
-            for mode, expect_mixed in (("auto", False), ("fp64", False), ("mixed", True)):
+            for mode, expect_mixed in (
+                ("auto", False),
+                ("fp64", False),
+                ("mixed", True),
+            ):
                 res = surface_cuda.lscm_cuda(
                     verts, faces, pins, pin_uv, precision=mode, library=self.lib_file
                 )
@@ -457,7 +476,9 @@ class SurfaceCudaMockTests(unittest.TestCase):
 
             self.fake.status_override["lscm"] = (8, b"lscm singular")
             with self.assertRaisesRegex(EngineError, "lscm singular"):
-                surface_cuda.lscm_cuda(verts, faces, pins, pin_uv, library=self.lib_file)
+                surface_cuda.lscm_cuda(
+                    verts, faces, pins, pin_uv, library=self.lib_file
+                )
 
     def test_fibre_slim_cuda_with_and_without_seed(self) -> None:
         faces = np.array([[0, 1, 2]], dtype=np.int32)

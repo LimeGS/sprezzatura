@@ -120,9 +120,5 @@ extern "C" {
 int wf_accel_abi();
 int wf_accel_kind();
 int wf_cpu_filter(int mode, int n, const double* rows, int8_t* output);
-int wf_cuda_init(int capacity, uint64_t reserve_bytes);
-int wf_cuda_filter(int mode, int n, const double* rows, int8_t* output);
-int wf_cuda_close();
-int wf_cuda_memory(uint64_t* free_bytes, uint64_t* total_bytes);
 }
 #endif

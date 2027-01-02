@@ -127,7 +127,7 @@ services:
       context: .
       dockerfile: deploy/Dockerfile.web
     ports:
-      - target: 80
+      - target: 8080
         published: "${STUDIO_WEB_PORT:-8080}"
         host_ip: 127.0.0.1
     depends_on:

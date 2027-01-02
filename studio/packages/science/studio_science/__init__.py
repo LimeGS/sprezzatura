@@ -21,6 +21,7 @@ REGISTRY = {
     "geometry.zarr_inventory": ("geometry", "zarr_inventory", False),
     "field.range": ("field", "field_range", False),
     "mesh.describe": ("mesh", "describe", False),
+    "mesh.describe_batch": ("mesh", "describe_batch", False),
     "mesh.render": ("mesh", "render", True),
     "probe.runtime": ("probes", "runtime", False),
     "probe.flatten_settings": ("probes", "flatten_settings", False),

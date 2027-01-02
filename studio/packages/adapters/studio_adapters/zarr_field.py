@@ -36,6 +36,7 @@ MAX_CHUNK = 32 << 20
 SCHEMA = "studio-zarr-stream-v1"
 DEFAULT_PREFETCH_WORKERS = 8
 DEFAULT_DNS_TTL_SECONDS = 60.0
+_MAX_HOST_LOCKS = 256
 _CACHE_NAME_RE = re.compile(r"[0-9a-f]{64}-[0-9a-f]{64}")
 
 
@@ -51,13 +52,25 @@ class _DNSCache:
         self._lock = threading.Lock()
         self._host_locks: dict[str, threading.Lock] = {}
         self._verified: dict[str, float] = {}
+        self._generation = 0
 
-    def _lock_for(self, host: str) -> threading.Lock:
+    def _prune_locked(self, now: float) -> None:
+        expired = [h for h, exp in self._verified.items() if now >= exp]
+        for h in expired:
+            self._verified.pop(h, None)
+        if len(self._host_locks) >= _MAX_HOST_LOCKS:
+            for h in list(self._host_locks):
+                if h not in self._verified and not self._host_locks[h].locked():
+                    self._host_locks.pop(h, None)
+
+    def _lock_for(self, host: str, now: float) -> threading.Lock:
         with self._lock:
             lock = self._host_locks.get(host)
             if lock is None:
+                self._prune_locked(now)
                 lock = threading.Lock()
-                self._host_locks[host] = lock
+                if len(self._host_locks) < _MAX_HOST_LOCKS:
+                    self._host_locks[host] = lock
             return lock
 
     def verify(self, host: str, check) -> None:
@@ -66,18 +79,28 @@ class _DNSCache:
             expires_at = self._verified.get(host)
             if expires_at is not None and now < expires_at:
                 return
-        with self._lock_for(host):
+            gen = self._generation
+        host_lock = self._lock_for(host, now)
+        with host_lock:
             now = time.monotonic()
             with self._lock:
                 expires_at = self._verified.get(host)
                 if expires_at is not None and now < expires_at:
                     return
-            check(host)
+            try:
+                check(host)
+            except BaseException:
+                with self._lock:
+                    if host not in self._verified and self._host_locks.get(host) is host_lock:
+                        self._host_locks.pop(host, None)
+                raise
             with self._lock:
-                self._verified[host] = time.monotonic() + self._ttl
+                if self._generation == gen:
+                    self._verified[host] = time.monotonic() + self._ttl
 
     def clear(self) -> None:
         with self._lock:
+            self._generation += 1
             self._verified.clear()
             self._host_locks.clear()
 
@@ -526,7 +549,7 @@ class ZarrFieldSource:
             path = self._root / name
             try:
                 path.unlink()
-                self._cache_bytes_used -= size
+                self._cache_bytes_used = max(0, self._cache_bytes_used - size)
             except FileNotFoundError:
                 if not resynced:
                     resynced = True
@@ -583,12 +606,25 @@ class ZarrFieldSource:
                         raise _PrefetchCancelled()
                     if target.is_symlink():
                         raise ValueError("unsafe stream cache symlink")
-                    existing = self._cache_index.get(target.name, 0)
-                    self._evict_locked(max(0, len(raw) - existing))
-                    pending.replace(target)
-                    if target.name in self._cache_index:
-                        self._cache_bytes_used -= self._cache_index[target.name]
-                        self._cache_index.move_to_end(target.name)
+                    existing = self._cache_index.pop(target.name, None)
+                    if existing is not None:
+                        self._cache_bytes_used = max(0, self._cache_bytes_used - existing)
+                    try:
+                        self._evict_locked(len(raw))
+                        pending.replace(target)
+                    except BaseException:
+                        if (
+                            existing is not None
+                            and target.name not in self._cache_index
+                            and target.exists()
+                            and not target.is_symlink()
+                        ):
+                            self._cache_index[target.name] = existing
+                            self._cache_bytes_used += existing
+                        raise
+                    rescan_existing = self._cache_index.pop(target.name, None)
+                    if rescan_existing is not None:
+                        self._cache_bytes_used = max(0, self._cache_bytes_used - rescan_existing)
                     self._cache_index[target.name] = len(raw)
                     self._cache_bytes_used += len(raw)
             finally:
@@ -618,10 +654,9 @@ class ZarrFieldSource:
                                 pending_future.cancel()
                         break
             finally:
-                if first_error is not None:
-                    cancel.set()
-                    for pending_future in futures:
-                        pending_future.cancel()
+                cancel.set()
+                for pending_future in futures:
+                    pending_future.cancel()
         if first_error is not None:
             raise first_error
 

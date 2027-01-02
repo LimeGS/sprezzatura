@@ -672,3 +672,103 @@ def test_owned_client_configures_connection_pool_limits(tmp_path):
         pool = source._client._transport._pool
         assert pool._max_connections >= zarr_field.DEFAULT_PREFETCH_WORKERS
         assert pool._max_keepalive_connections >= zarr_field.DEFAULT_PREFETCH_WORKERS
+
+
+def test_dns_cache_blocks_private_redirect_and_ttl_expiry_rebinding(tmp_path, monkeypatch):
+    import studio_adapters.zarr_field as zarr_field
+
+    inspect, Source = adapter()
+    objects, base_client, _, _, _ = bundle()
+    descriptor = inspect(URL, client=base_client)
+
+    now = [1000.0]
+    monkeypatch.setattr(zarr_field.time, "monotonic", lambda: now[0])
+    host_ips = {"huggingface.co": "18.1.2.3", "cdn-lfs.hf.co": "10.0.0.1"}
+    redirect_active = [True]
+
+    def fake_getaddrinfo(host, port, *args, **kwargs):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (host_ips[host], port))]
+
+    def handle(request):
+        path = str(request.url)[len(BASE) :]
+        if redirect_active[0] and path.startswith("receipts/"):
+            return httpx.Response(302, headers={"location": "https://cdn-lfs.hf.co/" + path})
+        return httpx.Response(200, content=objects[path]) if path in objects else httpx.Response(404)
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as client:
+        with Source(descriptor, cache_dir=tmp_path / "redir", client=client) as source:
+            # Seed huggingface.co in DNS cache first via a direct allowed fetch.
+            source._dns_cache.verify("huggingface.co", zarr_field._check_public_dns)
+            # Redirect to a *.hf.co CDN hostname resolving to RFC1918 must still be rejected.
+            with pytest.raises(ValueError, match="private"):
+                source.read((0, 0, 0), (1, 1, 1))
+
+            # After TTL expires and huggingface.co rebinds to a private IP, it must be rejected.
+            redirect_active[0] = False
+            now[0] += zarr_field.DEFAULT_DNS_TTL_SECONDS + 1.0
+            host_ips["huggingface.co"] = "10.0.0.1"
+            with pytest.raises(ValueError, match="private"):
+                source.read((0, 0, 0), (1, 1, 1))
+
+
+def test_overwrite_existing_lru_entry_never_exceeds_disk_budget(tmp_path):
+    inspect, Source = adapter()
+    objects, base_client, _, _, _ = bundle()
+    descriptor = inspect(URL, client=base_client)
+
+    target_path = "field.zarr/phi/0/0/0"
+    second_path = "field.zarr/valid/0/0/0"
+    target_size = descriptor["records"][target_path]["bytes"]
+    second_size = descriptor["records"][second_path]["bytes"]
+    budget = target_size + second_size
+    raced = [False]
+    holder = {}
+
+    def handle(request):
+        path = str(request.url)[len(BASE) :]
+        if path == target_path and not raced[0]:
+            raced[0] = True
+            source = holder["source"]
+            target = source._cache_path(target_path)
+            target.write_bytes(objects[target_path])
+            with source._cache_lock:
+                source._cache_index[target.name] = target_size
+                source._cache_index.move_to_end(target.name, last=False)
+                source._cache_bytes_used += target_size
+        return httpx.Response(200, content=objects[path]) if path in objects else httpx.Response(404)
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as client:
+        with Source(descriptor, cache_dir=tmp_path, cache_bytes=budget, client=client) as source:
+            holder["source"] = source
+            source._object(second_path)
+            source._object(target_path)
+            assert raced[0]
+            assert source._cache_bytes_used == budget
+            on_disk = sum(p.stat().st_size for p in tmp_path.iterdir() if p.is_file())
+            assert source._cache_bytes_used == on_disk
+            assert on_disk <= budget
+
+
+def test_dns_cache_clear_prevents_inflight_verify_from_repopulating():
+    import threading
+
+    from studio_adapters.zarr_field import _DNSCache
+
+    cache = _DNSCache(ttl=60.0)
+    entered = threading.Event()
+    release = threading.Event()
+
+    def slow_check(_host):
+        entered.set()
+        release.wait(timeout=5)
+
+    t = threading.Thread(target=cache.verify, args=("huggingface.co", slow_check))
+    t.start()
+    assert entered.wait(timeout=5)
+    cache.clear()
+    release.set()
+    t.join(timeout=5)
+    assert "huggingface.co" not in cache._verified
+    assert not cache._host_locks

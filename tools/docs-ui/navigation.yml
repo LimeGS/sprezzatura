@@ -96,6 +96,7 @@ nav:
           - guides/operations/native-events.md
           - guides/operations/native-isolation.md
           - guides/operations/native-package.md
+          - guides/operations/releases.md
   - Pipeline:
       - pipeline/README.md
       - pipeline/calibration.md

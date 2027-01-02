@@ -64,6 +64,7 @@ import { ToggleGroup, ToggleGroupItem } from "../src/components/ui/toggle-group"
 import {
   Badge,
   Button,
+  ConfirmContext,
   ConfirmDialogProvider,
   Empty,
   ErrorNotice,
@@ -83,6 +84,7 @@ import {
   slugifyProjectName,
   Stat,
   stateTone,
+  StudioViewToggle,
   Textarea,
   useConfirm,
   useFieldControl,
@@ -3081,7 +3083,454 @@ test("NativeRunMonitor exposes Resume and Verify gated by role and metadata, sen
     );
     assert.ok(!viewerHtml.includes(">Resume<"));
     assert.ok(!viewerHtml.includes(">Verify<"));
+    assert.ok(!viewerHtml.includes("Resume and verify options"));
+
+    // showContinueOptions={false} hides the options disclosure while keeping header Resume/Verify
+    const noOptsQc = makeQueryClient();
+    noOptsQc.setQueryData(["projects", "dev"], { projects: [project] });
+    noOptsQc.setQueryData(["engine", "p1", "r1"], {
+      run_id: "r1",
+      attempt_id: "a1",
+      operation: "run",
+      command: "run",
+      status: "PAUSED",
+      binary_sha256: "b".repeat(64),
+      manifest_sha256: "m".repeat(64),
+      products: {},
+    });
+    noOptsQc.setQueryData(["engine-runtime"], {
+      operations: [{ invocation: "run", budget: "iterations", resume: true, resume_stages: true, verify: true }],
+    });
+    const noOptsHtml = renderWithQuery(
+      <ProjectProvider>
+        <NativeRunMonitor projectId="p1" runId="r1" title="Native job" showContinueOptions={false} />
+      </ProjectProvider>,
+      noOptsQc,
+    );
+    assert.ok(noOptsHtml.includes(">Resume<"));
+    assert.ok(noOptsHtml.includes(">Verify<"));
+    assert.ok(!noOptsHtml.includes("Resume and verify options"));
   } finally {
+    fetchStub.restore();
+    env.restore();
+  }
+});
+
+test("NativeRunMonitor submits continuation options, resets fields on success, scopes idempotency keys to options, and displays stop-requested feedback", async () => {
+  const env = installBrowserEnv("http://localhost:5173/engine?run=r1");
+  const prevConfirm = globalThis.window.confirm;
+  globalThis.window.confirm = () => true;
+  const project: Project = {
+    id: "p1",
+    slug: "p1",
+    name: "P1",
+    description: null,
+    created_by: "dev",
+    created_at: "2026-01-01T00:00:00Z",
+    role: "operator",
+  };
+  const runOperation = {
+    invocation: "run",
+    budget: "iterations",
+    stages: true,
+    resume: true,
+    resume_stages: true,
+    keep_sweeps: true,
+    verify: true,
+  };
+
+  let failResumeCount = 2;
+  let currentRunStatus: "PAUSED" | "RUNNING" | "STOP_REQUESTED" = "PAUSED";
+  const fetchStub = stubFetch((input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    if (url.includes("/operations")) {
+      return jsonResponse({ operations: [runOperation], native_operations: [runOperation] });
+    }
+    if (url.includes("/projects") && !url.includes("/engine")) {
+      return jsonResponse({ projects: [project] });
+    }
+    if (url.includes("/report")) {
+      return jsonResponse({ terminal: true, elapsed_s: 30, stages: ["prepare", "field"], warnings: [], errors: [] });
+    }
+    if (url.includes("/events")) {
+      return jsonResponse({ terminal: true, events: [] });
+    }
+    if (url.includes("/attempts")) {
+      return jsonResponse({ attempts: [], next_cursor: null });
+    }
+    if ((url.includes("/r1") || url.includes("/r-err-1")) && init?.method === "POST") {
+      const parsed = JSON.parse(String(init.body ?? "{}")) as { action?: string };
+      if (parsed.action === "resume" && (url.includes("/r-err-1") || failResumeCount > 0)) {
+        if (url.includes("/r1")) failResumeCount -= 1;
+        return new Response(JSON.stringify({ code: "TEMP_ERROR", message: "try again" }), {
+          status: 503,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (parsed.action === "stop") {
+        return jsonResponse({
+          run_id: "r1",
+          attempt_id: "a1",
+          operation: "run",
+          command: "sprezzatura run",
+          status: "STOP_REQUESTED",
+          binary_sha256: "b".repeat(64),
+          manifest_sha256: "m".repeat(64),
+          products: {},
+        });
+      }
+      return jsonResponse({
+        run_id: "r1",
+        attempt_id: "a1",
+        operation: "run",
+        command: "sprezzatura run",
+        status: currentRunStatus,
+        binary_sha256: "b".repeat(64),
+        manifest_sha256: "m".repeat(64),
+        products: {},
+      });
+    }
+    if (url.includes("/r1")) {
+      return jsonResponse({
+        run_id: "r1",
+        attempt_id: "a1",
+        operation: "run",
+        command: "sprezzatura run",
+        status: currentRunStatus,
+        binary_sha256: "b".repeat(64),
+        manifest_sha256: "m".repeat(64),
+        products: {},
+      });
+    }
+    return jsonResponse({});
+  });
+
+  const findByTag = (
+    node: { tagName?: string; childNodes: Array<{ tagName?: string; childNodes: unknown[] }> },
+    tag: string,
+  ): Array<typeof node> => {
+    const out: Array<typeof node> = [];
+    if (node.tagName === tag) out.push(node);
+    for (const child of node.childNodes) {
+      out.push(...findByTag(child as typeof node, tag));
+    }
+    return out;
+  };
+  const getReactProps = (node: unknown): Record<string, unknown> | null => {
+    if (!node || typeof node !== "object") return null;
+    const key = Object.keys(node).find((k) => k.startsWith("__reactProps$"));
+    return key ? ((node as Record<string, Record<string, unknown>>)[key] ?? null) : null;
+  };
+
+  try {
+    const qc = makeQueryClient();
+    qc.setQueryData(["projects", "dev"], { projects: [project] });
+    qc.setQueryData(["engine", "p1", "r1"], {
+      run_id: "r1",
+      attempt_id: "a1",
+      operation: "run",
+      command: "sprezzatura run",
+      status: "PAUSED",
+      binary_sha256: "b".repeat(64),
+      manifest_sha256: "m".repeat(64),
+      products: {},
+    });
+    qc.setQueryData(["engine-runtime"], {
+      operations: [runOperation],
+      native_operations: [runOperation],
+    });
+    qc.setQueryData(["engine-report", "p1", "r1", "a1"], {
+      terminal: true,
+      elapsed_s: 30,
+      stages: ["prepare", "field"],
+      warnings: [],
+      errors: [],
+    });
+    qc.setQueryData(["engine-events-monitor", "p1", "r1", "a1", 0], { terminal: true, events: [] });
+
+    const mounted = await mountWithQuery(
+      <ProjectProvider>
+        <NativeRunMonitor projectId="p1" runId="r1" title="Engine run" />
+      </ProjectProvider>,
+      qc,
+    );
+    try {
+      const inputs = findByTag(mounted.container, "INPUT");
+      const selects = findByTag(mounted.container, "SELECT");
+      assert.equal(selects.length, 1);
+      assert.equal(inputs.length, 3);
+
+      const triggerChange = async (el: unknown, value: string) => {
+        const onChange = getReactProps(el)?.onChange as ((e: { target: { value: string } }) => void) | undefined;
+        await act(async () => {
+          onChange?.({ target: { value } });
+          await Promise.resolve();
+        });
+      };
+      const clickButton = async (label: string) => {
+        const btn = findByTag(mounted.container, "BUTTON").find(
+          (b) => (b as unknown as { textContent: string }).textContent.trim() === label,
+        )!;
+        const onClick = getReactProps(btn)?.onClick as (() => void) | undefined;
+        await act(async () => {
+          onClick?.();
+          await Promise.resolve();
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+      };
+
+      // Populate options: until="field", budget="1500", keep="3"
+      await triggerChange(selects[0], "field");
+      await triggerChange(inputs[0], "1500");
+      await triggerChange(inputs[1], "3");
+
+      // First Resume attempt fails (503) -> second identical retry reuses Idempotency-Key
+      await clickButton("Resume");
+      await clickButton("Resume");
+      // Change budget -> fresh Idempotency-Key and succeeds (failResumeCount is now 0)
+      await triggerChange(inputs[0], "2000");
+      await clickButton("Resume");
+
+      const resumePosts = fetchStub.calls.filter(
+        (c) => c.init?.method === "POST" && String(c.init?.body ?? "").includes('"resume"'),
+      );
+      assert.equal(resumePosts.length, 3);
+      const key1 = new Headers(resumePosts[0].init?.headers).get("Idempotency-Key");
+      const key2 = new Headers(resumePosts[1].init?.headers).get("Idempotency-Key");
+      const key3 = new Headers(resumePosts[2].init?.headers).get("Idempotency-Key");
+      assert.ok(key1 && key2 && key3);
+      assert.equal(key1, key2);
+      assert.notEqual(key2, key3);
+      assert.deepEqual(JSON.parse(String(resumePosts[2].init?.body)), {
+        action: "resume",
+        iterations: 2000,
+        keep_sweeps: 3,
+        until: "field",
+      });
+
+      // Fields reset on success
+      assert.equal((getReactProps(selects[0])?.value as string) ?? "", "");
+      assert.equal((getReactProps(inputs[0])?.value as string) ?? "", "");
+      assert.equal((getReactProps(inputs[1])?.value as string) ?? "", "");
+
+      // Enter verification chunk and click Verify
+      await triggerChange(inputs[2], "32");
+      await clickButton("Verify");
+      const verifyPosts = fetchStub.calls.filter(
+        (c) => c.init?.method === "POST" && String(c.init?.body ?? "").includes('"verify"'),
+      );
+      assert.equal(verifyPosts.length, 1);
+      assert.deepEqual(JSON.parse(String(verifyPosts[0].init?.body)), { action: "verify", chunk: 32 });
+      assert.equal((getReactProps(inputs[2])?.value as string) ?? "", "");
+    } finally {
+      await mounted.unmount();
+    }
+
+    // Stop-requested feedback renders for STOP_REQUESTED status and hides Resume/Verify
+    const stopQc = makeQueryClient();
+    stopQc.setQueryData(["projects", "dev"], { projects: [project] });
+    stopQc.setQueryData(["engine-runtime"], {
+      operations: [runOperation],
+      native_operations: [runOperation],
+    });
+    stopQc.setQueryData(["engine", "p1", "r1"], {
+      run_id: "r1",
+      attempt_id: "a1",
+      operation: "run",
+      command: "sprezzatura run",
+      status: "STOP_REQUESTED",
+      binary_sha256: "b".repeat(64),
+      manifest_sha256: "m".repeat(64),
+      products: {},
+    });
+    const stopReqHtml = renderWithQuery(
+      <ProjectProvider>
+        <NativeRunMonitor projectId="p1" runId="r1" title="Engine run" />
+      </ProjectProvider>,
+      stopQc,
+    );
+    assert.ok(stopReqHtml.includes("Stop requested. Waiting for the worker."));
+    assert.ok(!stopReqHtml.includes("Request stop"));
+    assert.ok(!stopReqHtml.includes(">Resume<"));
+    assert.ok(!stopReqHtml.includes(">Verify<"));
+
+    // Confirming Request stop on RUNNING run displays live stop-requested banner until run leaves active status
+    currentRunStatus = "RUNNING";
+    const liveStopQc = makeQueryClient();
+    liveStopQc.setQueryData(["projects", "dev"], { projects: [project] });
+    liveStopQc.setQueryData(["engine-runtime"], {
+      operations: [runOperation],
+      native_operations: [runOperation],
+    });
+    liveStopQc.setQueryData(["engine", "p1", "r1"], {
+      run_id: "r1",
+      attempt_id: "a1",
+      operation: "run",
+      command: "sprezzatura run",
+      status: "RUNNING",
+      binary_sha256: "b".repeat(64),
+      manifest_sha256: "m".repeat(64),
+      products: {},
+    });
+    liveStopQc.setQueryData(["engine-report", "p1", "r1", "a1"], {
+      terminal: false,
+      elapsed_s: 10,
+      stages: ["field"],
+      warnings: [],
+      errors: [],
+    });
+    liveStopQc.setQueryData(["engine-events-monitor", "p1", "r1", "a1", 0], { terminal: false, events: [] });
+
+    const liveMounted = await mountWithQuery(
+      <ConfirmContext.Provider value={async () => true}>
+        <ProjectProvider>
+          <NativeRunMonitor projectId="p1" runId="r1" title="Engine run" />
+        </ProjectProvider>
+      </ConfirmContext.Provider>,
+      liveStopQc,
+    );
+    try {
+      assert.ok(!liveMounted.container.textContent.includes("Stop requested. Waiting for the worker."));
+      const stopBtn = findByTag(liveMounted.container, "BUTTON").find((b) =>
+        (b as unknown as { textContent: string }).textContent.includes("Request stop"),
+      )!;
+      await act(async () => {
+        (getReactProps(stopBtn)?.onClick as (() => void) | undefined)?.();
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      });
+      assert.ok(liveMounted.container.textContent.includes("Stop requested. Waiting for the worker."));
+
+      // Once run transitions to PAUSED, the stop-requested banner disappears
+      currentRunStatus = "PAUSED";
+      await act(async () => {
+        liveStopQc.setQueryData(["engine", "p1", "r1"], {
+          run_id: "r1",
+          attempt_id: "a1",
+          operation: "run",
+          command: "sprezzatura run",
+          status: "PAUSED",
+          binary_sha256: "b".repeat(64),
+          manifest_sha256: "m".repeat(64),
+          products: {},
+        });
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      });
+      assert.ok(!liveMounted.container.textContent.includes("Stop requested. Waiting for the worker."));
+      assert.ok(liveMounted.container.textContent.includes("Resume"));
+    } finally {
+      await liveMounted.unmount();
+    }
+
+    // Backend stop_requested: true hides Request stop and shows banner after reload
+    const persistedStopQc = makeQueryClient();
+    persistedStopQc.setQueryData(["projects", "dev"], { projects: [project] });
+    persistedStopQc.setQueryData(["engine-runtime"], {
+      operations: [runOperation],
+      native_operations: [runOperation],
+    });
+    persistedStopQc.setQueryData(["engine", "p1", "r-stop"], {
+      run_id: "r-stop",
+      attempt_id: "a1",
+      operation: "run",
+      command: "sprezzatura run",
+      status: "RUNNING",
+      stop_requested: true,
+      binary_sha256: "b".repeat(64),
+      manifest_sha256: "m".repeat(64),
+      products: {},
+    });
+    const persistedStopHtml = renderWithQuery(
+      <ProjectProvider>
+        <NativeRunMonitor projectId="p1" runId="r-stop" title="Engine run" />
+      </ProjectProvider>,
+      persistedStopQc,
+    );
+    assert.ok(persistedStopHtml.includes("Stop requested. Waiting for the worker."));
+    assert.ok(!persistedStopHtml.includes("Request stop"));
+
+    // AUDIT_FAILED remains resumable and verifiable when manifest_sha256 is present
+    const auditQc = makeQueryClient();
+    auditQc.setQueryData(["projects", "dev"], { projects: [project] });
+    auditQc.setQueryData(["engine-runtime"], {
+      operations: [runOperation],
+      native_operations: [runOperation],
+    });
+    auditQc.setQueryData(["engine", "p1", "r-audit"], {
+      run_id: "r-audit",
+      attempt_id: "a1",
+      operation: "run",
+      command: "sprezzatura run",
+      status: "AUDIT_FAILED",
+      binary_sha256: "b".repeat(64),
+      manifest_sha256: "m".repeat(64),
+      products: {},
+    });
+    const auditHtml = renderWithQuery(
+      <ProjectProvider>
+        <NativeRunMonitor projectId="p1" runId="r-audit" title="Engine run" />
+      </ProjectProvider>,
+      auditQc,
+    );
+    assert.ok(auditHtml.includes(">Resume<"));
+    assert.ok(auditHtml.includes(">Verify<"));
+
+    // Switching runId clears a prior continueRun error
+    const switchQc = makeQueryClient();
+    switchQc.setQueryData(["projects", "dev"], { projects: [project] });
+    switchQc.setQueryData(["engine-runtime"], {
+      operations: [runOperation],
+      native_operations: [runOperation],
+    });
+    for (const rid of ["r-err-1", "r-err-2"]) {
+      switchQc.setQueryData(["engine", "p1", rid], {
+        run_id: rid,
+        attempt_id: "a1",
+        operation: "run",
+        command: "sprezzatura run",
+        status: "PAUSED",
+        binary_sha256: "b".repeat(64),
+        manifest_sha256: "m".repeat(64),
+        products: {},
+      });
+      switchQc.setQueryData(["engine-report", "p1", rid, "a1"], {
+        terminal: true,
+        elapsed_s: 5,
+        stages: ["field"],
+        warnings: [],
+        errors: [],
+      });
+      switchQc.setQueryData(["engine-events-monitor", "p1", rid, "a1", 0], { terminal: true, events: [] });
+    }
+    const switchMounted = await mountWithQuery(
+      <ProjectProvider>
+        <NativeRunMonitor projectId="p1" runId="r-err-1" title="Engine run" />
+      </ProjectProvider>,
+      switchQc,
+    );
+    try {
+      const resumeErrBtn = findByTag(switchMounted.container, "BUTTON").find(
+        (b) => (b as unknown as { textContent: string }).textContent.trim() === "Resume",
+      )!;
+      await act(async () => {
+        (getReactProps(resumeErrBtn)?.onClick as (() => void) | undefined)?.();
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      });
+      assert.ok(switchMounted.container.textContent.includes("Studio service is temporarily unavailable"));
+      await switchMounted.rerender(
+        <ProjectProvider>
+          <NativeRunMonitor projectId="p1" runId="r-err-2" title="Engine run" />
+        </ProjectProvider>,
+      );
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+      assert.ok(!switchMounted.container.textContent.includes("Studio service is temporarily unavailable"));
+    } finally {
+      await switchMounted.unmount();
+    }
+  } finally {
+    globalThis.window.confirm = prevConfirm;
     fetchStub.restore();
     env.restore();
   }
@@ -3138,6 +3587,49 @@ test("MeshFlattenerScreen maps FAILED and STOPPED recent C++ runs via nativeStat
     // FAILED uses bad (rose) tone, STOPPED uses warn (amber) tone rather than neutral
     assert.match(html, /rose[^>]*>FAILED</);
     assert.match(html, /amber[^>]*>STOPPED</);
+  } finally {
+    env.restore();
+  }
+});
+
+test("interactive header controls and ObservationRow standardize borders on border-input", () => {
+  const env = installBrowserEnv("http://localhost:5173/resources");
+  const project: Project = {
+    id: "p1",
+    slug: "p1",
+    name: "Default project",
+    description: null,
+    created_by: "dev",
+    created_at: "2026-01-01T00:00:00Z",
+    role: "operator",
+  };
+  const qc = makeQueryClient();
+  qc.setQueryData(["projects", "dev"], { projects: [project] });
+
+  try {
+    const toggleHtml = renderToStaticMarkup(<StudioViewToggle />);
+    assert.match(toggleHtml, /aria-label="Studio view"/);
+    assert.ok(toggleHtml.includes("border-input"), "StudioViewToggle uses border-input");
+    assert.ok(!toggleHtml.includes("border-border"), "StudioViewToggle does not use border-border");
+
+    const shellHtml = renderWithQuery(
+      <ProjectProvider>
+        <Shell>
+          <div>body</div>
+        </Shell>
+      </ProjectProvider>,
+      qc,
+    );
+    assert.match(shellHtml, /inline-flex items-center overflow-hidden rounded-md border border-input bg-card/);
+    assert.match(shellHtml, /h-3\.5 w-px bg-input/);
+
+    const obsHtml = renderToStaticMarkup(
+      <ObservationRow label="Lasagna" detail="Sheet predictions" mode="infer" onMode={() => {}}>
+        <span>reuse</span>
+      </ObservationRow>,
+    );
+    assert.ok(obsHtml.includes("border-white bg-secondary"), "Selected radio card keeps border-white");
+    assert.ok(obsHtml.includes("border-input hover:border-stone-400"), "Unselected radio card uses border-input");
   } finally {
     env.restore();
   }

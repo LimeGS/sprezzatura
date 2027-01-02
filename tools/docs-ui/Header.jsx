@@ -190,6 +190,9 @@ export function Header({ base, section }) {
       localStorage.spzTheme = name;
     } catch {}
   }
+  const isDocs = section !== "Reference" && section !== "Notebooks";
+  const isRef = section === "Reference";
+  const isNotebooks = section === "Notebooks";
   return (
     <>
       <div className="bar">
@@ -206,21 +209,25 @@ export function Header({ base, section }) {
         </button>
         <Logo base={base} />
         <nav aria-label="Main">
-          <a href={base} className={section !== "Reference" && section !== "Notebooks" ? "current" : ""}>
+          <a href={base} className={isDocs ? "current" : ""} aria-current={isDocs ? "page" : undefined}>
             Documentation
           </a>
-          <a href={base + "ref/"} className={section === "Reference" ? "current" : ""}>
+          <a href={base + "ref/"} className={isRef ? "current" : ""} aria-current={isRef ? "page" : undefined}>
             API Reference
           </a>
-          <a href={base + "notebooks/"} className={section === "Notebooks" ? "current" : ""}>
+          <a
+            href={base + "notebooks/"}
+            className={isNotebooks ? "current" : ""}
+            aria-current={isNotebooks ? "page" : undefined}
+          >
             Notebooks
             <ArrowUpRight size={13} aria-hidden="true" />
           </a>
         </nav>
-        <button type="button" className="find" onClick={openSearch} aria-label="Search documentation">
+        <button type="button" className="find" onClick={openSearch} aria-label="Search docs">
           <Search size={16} aria-hidden="true" />
           <span>Search docs…</span>
-          <kbd>⌘ K</kbd>
+          <kbd aria-hidden="true">⌘ K</kbd>
         </button>
         <a className="github" aria-label="Sprezzatura on GitHub" href="https://github.com/LimeGS/sprezzatura">
           <svg width="20" height="20" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">

@@ -6,7 +6,7 @@ inputs:
     default: ''
   cache-dependency-path:
     description: Dependency file path for pip cache keying when python-version is set.
-    default: docs/requirements.txt
+    default: ''
   browser:
     description: Install system libraries required by headless Chromium.
     default: 'false'
@@ -17,18 +17,22 @@ runs:
   using: composite
   steps:
     - name: Install Ubuntu build and verification packages
-      if: inputs.apt == 'true'
+      if: inputs.apt == 'true' || inputs.browser == 'true'
       shell: bash
       env:
+        INSTALL_APT: ${{ inputs.apt }}
         INSTALL_BROWSER: ${{ inputs.browser }}
       run: |
-        packages=(
-          ca-certificates curl git zip unzip xz-utils zstd build-essential ccache cmake ninja-build
-          jq ruby pkg-config libssl-dev libicu-dev libxml2-dev zlib1g-dev liblapack3 libblosc-dev
-          libzstd-dev liblz4-dev libsqlite3-dev libcurl4-openssl-dev nlohmann-json3-dev libboost-dev
-          libtiff-dev libpng-dev libjpeg-dev liblapack-dev liblapacke-dev libminizip-dev doxygen
-          clang-tidy clang-format shellcheck
-        )
+        packages=()
+        if [[ "$INSTALL_APT" == true ]]; then
+          packages+=(
+            ca-certificates curl git zip unzip xz-utils zstd build-essential ccache cmake ninja-build
+            jq ruby pkg-config libssl-dev libicu-dev libxml2-dev zlib1g-dev liblapack3 libblosc-dev
+            libzstd-dev liblz4-dev libsqlite3-dev libcurl4-openssl-dev nlohmann-json3-dev libboost-dev
+            libtiff-dev libpng-dev libjpeg-dev liblapack-dev liblapacke-dev libminizip-dev doxygen
+            clang-tidy clang-format shellcheck
+          )
+        fi
         if [[ "$INSTALL_BROWSER" == true ]]; then
           packages+=(
             libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64
@@ -55,5 +59,5 @@ runs:
       uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
       with:
         python-version: ${{ inputs.python-version }}
-        cache: pip
+        cache: ${{ inputs.cache-dependency-path != '' && 'pip' || '' }}
         cache-dependency-path: ${{ inputs.cache-dependency-path }}

@@ -29,7 +29,9 @@ from .deps import (
     CorrelationId,
     OperatorProject,
     OptionalIdempotencyKey,
+    ViewerArtifact,
     ViewerProject,
+    ViewerRunArtifact,
     next_cursor,
     page_params,
 )
@@ -468,64 +470,39 @@ def list_artifacts(
 
 
 @router.get("/projects/{project_id}/artifacts/{artifact_id}")
-def get_artifact(artifact_id: str, context: ViewerProject, session: DbSession) -> dict:
-    artifact = session.get(Artifact, artifact_id)
-    if artifact is None or artifact.project_id != context.project.id:
-        raise ApiError(404, "ARTIFACT_NOT_FOUND", "artifact not found")
-    return artifacts_service.artifact_dict(session, artifact)
+def get_artifact(context: ViewerArtifact, session: DbSession) -> dict:
+    return artifacts_service.artifact_dict(session, context.artifact)
 
 
 @router.get("/projects/{project_id}/artifacts/{artifact_id}/render")
-def render_artifact(artifact_id: str, context: ViewerProject, session: DbSession) -> Response:
-    artifact = session.get(Artifact, artifact_id)
-    if artifact is None or artifact.project_id != context.project.id:
-        raise ApiError(404, "ARTIFACT_NOT_FOUND", "artifact not found")
-    run = session.get(Run, artifact.run_id) if artifact.run_id else None
-    if run is None:
-        raise ApiError(409, "ARTIFACT_NO_RUN", "artifact is not attached to a run")
-    payload, media_type = artifacts_service.render_artifact(artifact, run)
+def render_artifact(context: ViewerRunArtifact) -> Response:
+    payload, media_type = artifacts_service.render_artifact(context.artifact, context.run)
     return Response(content=payload, media_type=media_type, headers={"X-Content-Type-Options": "nosniff"})
 
 
 @router.get("/projects/{project_id}/artifacts/{artifact_id}/download")
-def download_artifact(artifact_id: str, context: ViewerProject, session: DbSession) -> FileResponse:
-    artifact = session.get(Artifact, artifact_id)
-    if artifact is None or artifact.project_id != context.project.id:
-        raise ApiError(404, "ARTIFACT_NOT_FOUND", "artifact not found")
-    run = session.get(Run, artifact.run_id) if artifact.run_id else None
-    if run is None:
-        raise ApiError(409, "ARTIFACT_NO_RUN", "artifact is not attached to a run")
-    path = artifacts_service.artifact_path(artifact, run)
+def download_artifact(context: ViewerRunArtifact) -> FileResponse:
+    path = artifacts_service.artifact_path(context.artifact, context.run)
     return FileResponse(
         path,
         media_type="application/octet-stream",
-        filename=Path(artifact.relative_path).name,
+        filename=Path(context.artifact.relative_path).name,
         headers={"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'"},
     )
 
 
 @router.get("/projects/{project_id}/artifacts/{artifact_id}/array")
 def artifact_array(
-    artifact_id: str,
-    context: ViewerProject,
-    session: DbSession,
+    context: ViewerRunArtifact,
     level: str = "0",
 ) -> dict:
-    artifact = session.get(Artifact, artifact_id)
-    if artifact is None or artifact.project_id != context.project.id:
-        raise ApiError(404, "ARTIFACT_NOT_FOUND", "artifact not found")
-    run = session.get(Run, artifact.run_id) if artifact.run_id else None
-    if run is None:
-        raise ApiError(409, "ARTIFACT_NO_RUN", "artifact is not attached to a run")
-    path = artifacts_service.artifact_path(artifact, run, allow_directory=True)
+    path = artifacts_service.artifact_path(context.artifact, context.run, allow_directory=True)
     return artifacts_service.array_info(path, level=level)
 
 
 @router.get("/projects/{project_id}/artifacts/{artifact_id}/tiles")
 def artifact_tile(
-    artifact_id: str,
-    context: ViewerProject,
-    session: DbSession,
+    context: ViewerRunArtifact,
     level: str = "0",
     plane: Annotated[str, Query(pattern="^(xy|xz|yz)$")] = "xy",
     index: int = 0,
@@ -536,13 +513,7 @@ def artifact_tile(
     vmin: float | None = None,
     vmax: float | None = None,
 ) -> Response:
-    artifact = session.get(Artifact, artifact_id)
-    if artifact is None or artifact.project_id != context.project.id:
-        raise ApiError(404, "ARTIFACT_NOT_FOUND", "artifact not found")
-    run = session.get(Run, artifact.run_id) if artifact.run_id else None
-    if run is None:
-        raise ApiError(409, "ARTIFACT_NO_RUN", "artifact is not attached to a run")
-    path = artifacts_service.artifact_path(artifact, run, allow_directory=True)
+    path = artifacts_service.artifact_path(context.artifact, context.run, allow_directory=True)
     if not path.is_dir():
         raise ApiError(422, "NOT_A_ZARR_STORE", "tile previews require a Zarr directory artifact")
     payload = artifacts_service.preview_tile(

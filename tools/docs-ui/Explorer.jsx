@@ -69,7 +69,8 @@ function Section({ mode, stage, base, privateSite }) {
         <summary>About this view</summary>
         <p>
           The slider interpolates between shapes. It does not show solver iterations. Color helps you follow the
-          surface. It does not measure distortion. Drag the canvas to rotate and scroll to zoom.
+          surface. It does not measure distortion. Drag the canvas, click the rotation buttons, or press arrow keys to
+          rotate, and scroll or use + and − to zoom.
         </p>
       </details>
     </Suspense>

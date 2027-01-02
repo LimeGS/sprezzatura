@@ -22,7 +22,6 @@ from ..settings import settings
 router = APIRouter(tags=["workers"])
 
 WorkerToken = Annotated[str | None, Header(alias="X-Worker-Token")]
-BootstrapToken = Annotated[str | None, Header(alias="X-Worker-Bootstrap")]
 
 
 def current_worker(

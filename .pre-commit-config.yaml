@@ -9,7 +9,7 @@ repos:
         entry: ruff check
         language: system
         types_or: [python, pyi]
-        files: ^(tools|tests|benchmarks|python/sprezzatura|deploy/native|studio/tools|studio/tests/standalone)/
+        files: ^(tools|tests|benchmarks|python/sprezzatura|deploy/native)/
         exclude: (^|/)vendor/|(^|/)surface_render\.py$
 
       - id: ruff-format-root
@@ -17,7 +17,7 @@ repos:
         entry: ruff format --check
         language: system
         types_or: [python, pyi]
-        files: ^(tools|tests|benchmarks|python/sprezzatura|deploy/native|studio/tools|studio/tests/standalone)/
+        files: ^(tools|tests|benchmarks|python/sprezzatura|deploy/native)/
         exclude: (^|/)vendor/|(^|/)surface_render\.py$
 
       - id: ruff-check-studio
@@ -67,3 +67,10 @@ repos:
         language: system
         pass_filenames: false
         files: ^studio/(services/|packages/|tools/generate_env_reference\.py|docs/ENVIRONMENT\.md)
+
+      - id: ci-workflows-check
+        name: check CI workflow contracts
+        entry: bash tests/integration/ci_workflows.sh
+        language: system
+        pass_filenames: false
+        files: ^(\.github/|tools/ci/locks/|tests/integration/ci_workflows\.(sh|cpp)$)

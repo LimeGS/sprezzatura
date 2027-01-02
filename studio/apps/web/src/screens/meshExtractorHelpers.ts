@@ -1,4 +1,4 @@
-import type { MeshSource, Plan } from "../api/types";
+import type { MeshSource } from "../api/types";
 
 export function numbers(raw: string, label = "Values"): number[] {
   if (!raw.trim() || raw.split(",").some((part) => !part.trim()))
@@ -56,26 +56,6 @@ export function spread(values: number[], count = 10): number[] {
   for (let index = 0; index < count; index++)
     picks.add(values[Math.round((index * (values.length - 1)) / (count - 1))]);
   return [...picks];
-}
-
-export const EXECUTION_DEFAULTS = {
-  tile: "128",
-  level_batch: "4",
-  cache_bytes: "0",
-  mesh_bytes: "536870912",
-  reserve_bytes: "0",
-};
-
-export const EXECUTION_LABELS: Record<keyof typeof EXECUTION_DEFAULTS, string> = {
-  tile: "Tile size",
-  level_batch: "Level batch",
-  cache_bytes: "Field cache bytes",
-  mesh_bytes: "Mesh memory bytes",
-  reserve_bytes: "Disk reserve bytes",
-};
-
-export function expiresAt(plan: Pick<Plan, "expires_at">): number {
-  return Date.parse(/[Zz]|[+-]\d\d:\d\d$/.test(plan.expires_at) ? plan.expires_at : `${plan.expires_at}Z`);
 }
 
 export type NativeFlatteningMode = "cuda-slim" | "fibre-slim" | "slim" | "lscm";

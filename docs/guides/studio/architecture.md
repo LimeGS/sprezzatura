@@ -5,7 +5,9 @@ startup and recovery. The [Studio README](../../../studio/README.md) lists
 the installed services and supported MCP tools.
 
 1. The browser and Streamable HTTP MCP use the authenticated project API.
-   Python services handle control, scheduling and preview.
+   Python services handle control, scheduling and preview. Across archive,
+   import, resource, and storage responses, Studio omits host filesystem paths
+   for `viewer` and `operator` roles and includes them only for `admin` roles.
 2. The API uses the [Python SDK](../../ref/workflow-sdk.md) to validate the
    assignment, recipe, executable and catalogue identity. A project revision
    binds each input. Keep the data volume private.
@@ -20,7 +22,7 @@ the installed services and supported MCP tools.
 
 | Question | Authority |
 | --- | --- |
-| What can this deployment run? | Authenticated `GET /v1/operations` and `GET /v1/capabilities` on the selected build |
+| What can this deployment run? | Unauthenticated read-only catalog `GET /v1/operations` and authenticated `GET /v1/capabilities` on the selected build |
 | How does Compose start services? | [Compose definition](../../../studio/docker-compose.yml) and [worker image](../../migration/image.md) |
 | How does the host start the worker? | [Local launcher](../../../studio/tools/local_stack.sh) |
 | Which evaluations remain open? | [Native release checklist](../../migration/native-studio.md) |

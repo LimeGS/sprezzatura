@@ -407,3 +407,273 @@ test("copy buttons announce status via shared live region and expose updated lab
   await expect(announcer).toHaveText("Code copied");
   await expect(copyCode).toHaveAccessibleName("Copied code");
 });
+
+test("header search button matches visible label across viewports and active nav exposes aria-current", async ({
+  page,
+}) => {
+  for (const [path, section] of [
+    ["./", "Documentation"],
+    ["ref/commands/", "API Reference"],
+    ["notebooks/patch/", "Notebooks"],
+  ]) {
+    await page.goto(path);
+    const currentLinks = page.locator('nav[aria-label="Main"] a[aria-current="page"]');
+    await expect(currentLinks).toHaveCount(1);
+    await expect(currentLinks).toHaveText(section);
+    await expect(currentLinks).toHaveClass(/\bcurrent\b/);
+  }
+
+  for (const viewport of [
+    { width: 1270, height: 790 },
+    { width: 390, height: 820 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await page.goto("./");
+    const searchBtn = page.getByRole("button", { name: "Search docs" });
+    await expect(searchBtn).toBeVisible();
+    await expect(searchBtn.locator("kbd")).toHaveAttribute("aria-hidden", "true");
+    await searchBtn.click();
+    const dialog = page.getByRole("dialog", { name: "Search documentation" });
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(searchBtn).toBeFocused();
+  }
+});
+
+test("3D viewer exposes inset focus ring and overlay rotation buttons across viewports and render paths", async ({
+  page,
+}) => {
+  const readTriad = () =>
+    page.evaluate(() =>
+      Array.from(document.querySelectorAll(".triad line")).map((line) => [
+        Number(line.getAttribute("x2")),
+        Number(line.getAttribute("y2")),
+      ]),
+    );
+  const triadDelta = (a, b) => a.reduce((sum, [x, y], i) => sum + Math.hypot(x - b[i][0], y - b[i][1]), 0);
+  const boxesOverlap = (a, b) =>
+    !(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y);
+
+  await page.setViewportSize({ width: 1024, height: 720 });
+  await page.goto("pipeline/flattening/");
+  const canvas = page.locator(".host[data-ready=true] canvas");
+  await expect(canvas).toBeVisible({ timeout: 10000 });
+
+  // Keyboard focus onto canvas renders an unclipped inset focus ring in dark, light, full-screen, and forced-colors modes.
+  const tabToCanvas = async (fromLocator) => {
+    await fromLocator.focus();
+    for (let i = 0; i < 6; i++) {
+      await page.keyboard.press("Tab");
+      if (await canvas.evaluate((el) => document.activeElement === el)) return;
+    }
+  };
+  const syntheticTab = page.getByRole("tab", { name: "Synthetic", exact: true });
+  await tabToCanvas(syntheticTab);
+  await expect(canvas).toBeFocused();
+  for (const check of [
+    { theme: "dark", fullScreen: false, forcedColors: "none" },
+    { theme: "light", fullScreen: false, forcedColors: "none" },
+    { theme: "dark", fullScreen: true, forcedColors: "none" },
+    { theme: "dark", fullScreen: false, forcedColors: "active" },
+  ]) {
+    await page.emulateMedia({ forcedColors: check.forcedColors });
+    await page.evaluate((theme) => {
+      document.documentElement.dataset.theme = theme;
+    }, check.theme);
+    if (check.fullScreen) {
+      await page.getByRole("button", { name: "Full screen" }).click();
+      await expect(page.locator(".viewer.large")).toBeVisible();
+      await page.getByRole("button", { name: "Exit full screen" }).focus();
+      for (let i = 0; i < 6; i++) {
+        await page.keyboard.press("Shift+Tab");
+        if (await canvas.evaluate((el) => document.activeElement === el)) break;
+      }
+      await expect(canvas).toBeFocused();
+    } else {
+      await tabToCanvas(syntheticTab);
+      await expect(canvas).toBeFocused();
+    }
+    const style = await canvas.evaluate((el) => {
+      const s = getComputedStyle(el);
+      return {
+        outlineStyle: s.outlineStyle,
+        outlineWidth: Number.parseFloat(s.outlineWidth),
+        outlineOffset: Number.parseFloat(s.outlineOffset),
+        boxShadow: s.boxShadow,
+      };
+    });
+    expect(style.outlineStyle).toBe("solid");
+    expect(style.outlineWidth).toBeGreaterThanOrEqual(3);
+    expect(style.outlineOffset).toBeLessThanOrEqual(-6);
+    if (check.forcedColors === "none") {
+      expect(style.boxShadow).toContain("inset");
+    }
+    if (check.fullScreen) {
+      await page.keyboard.press("Escape");
+      await expect(page.locator(".viewer.large")).toHaveCount(0);
+    }
+  }
+  await page.emulateMedia({ forcedColors: "none" });
+
+  // Overlay rotation group exposes four accessible buttons with >= 32x32 desktop targets.
+  const rotateGroup = page.getByRole("group", { name: "Rotate 3D view" });
+  await expect(rotateGroup).toBeVisible();
+  const labels = ["Tilt up", "Rotate left", "Rotate right", "Tilt down"];
+  for (const label of labels) {
+    const btn = rotateGroup.getByRole("button", { name: label });
+    await expect(btn).toBeVisible();
+    const box = await btn.boundingBox();
+    expect(box.width).toBeGreaterThanOrEqual(32);
+    expect(box.height).toBeGreaterThanOrEqual(32);
+  }
+
+  // Clicking and keyboard-activating rotation buttons updates .triad; Reset view restores default orientation.
+  const initialTriad = await readTriad();
+  for (const label of labels) {
+    const before = await readTriad();
+    await rotateGroup.getByRole("button", { name: label }).click();
+    const after = await readTriad();
+    expect(triadDelta(before, after)).toBeGreaterThan(0.5);
+  }
+  const beforeEnter = await readTriad();
+  await rotateGroup.getByRole("button", { name: "Rotate left" }).focus();
+  await page.keyboard.press("Enter");
+  const afterEnter = await readTriad();
+  expect(triadDelta(beforeEnter, afterEnter)).toBeGreaterThan(0.5);
+
+  await page.getByRole("button", { name: "Reset view" }).click();
+  const resetTriad = await readTriad();
+  expect(triadDelta(initialTriad, resetTriad)).toBeLessThan(0.01);
+
+  // Updated hint and legend mention buttons and arrow keys alongside dragging.
+  await expect(page.locator(".hint")).toContainText(/buttons/i);
+  await expect(page.locator(".hint")).toContainText(/arrow keys/i);
+  const legend = page.locator("details.legend");
+  await legend.locator("summary").click();
+  await expect(legend).toContainText(/rotation buttons/i);
+  await expect(legend).toContainText(/arrow keys/i);
+
+  // Desktop 1024px non-overlap check.
+  const rotateBoxDesktop = await rotateGroup.boundingBox();
+  for (const sel of [".chip", ".triad", ".tools", ".zoom", ".hint"]) {
+    const other = await page.locator(sel).boundingBox();
+    expect(boxesOverlap(rotateBoxDesktop, other)).toBe(false);
+  }
+
+  // 320px narrow viewport: >= 29x29 targets, no horizontal overflow, no overlap with other overlays.
+  await page.setViewportSize({ width: 320, height: 640 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  for (const label of labels) {
+    const box = await rotateGroup.getByRole("button", { name: label }).boundingBox();
+    expect(box.width).toBeGreaterThanOrEqual(29);
+    expect(box.height).toBeGreaterThanOrEqual(29);
+  }
+  const rotateBoxMobile = await rotateGroup.boundingBox();
+  for (const sel of [".chip", ".triad", ".tools", ".zoom"]) {
+    const other = await page.locator(sel).boundingBox();
+    expect(boxesOverlap(rotateBoxMobile, other)).toBe(false);
+  }
+
+  // Software 2D canvas path (WebGL2 unavailable) also rotates via buttons and updates .triad.
+  await page.addInitScript(() => {
+    const orig = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (type, ...args) {
+      if (type === "webgl2") return null;
+      return orig.call(this, type, ...args);
+    };
+  });
+  await page.setViewportSize({ width: 1024, height: 720 });
+  await page.goto("pipeline/flattening/");
+  await expect(page.locator(".host[data-ready=true] canvas")).toBeVisible({ timeout: 10000 });
+  const swBefore = await readTriad();
+  await page.getByRole("button", { name: "Rotate right" }).click();
+  const swAfter = await readTriad();
+  expect(triadDelta(swBefore, swAfter)).toBeGreaterThan(0.5);
+  await page.getByRole("button", { name: "Reset view" }).click();
+  expect(triadDelta(swBefore, await readTriad())).toBeLessThan(0.01);
+});
+
+test("inline article links show persistent offset underlines and thicken on hover and keyboard focus", async ({
+  page,
+}) => {
+  const readLinkStyle = (locator) =>
+    locator.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return {
+        line: style.textDecorationLine,
+        thickness: style.textDecorationThickness,
+        offset: style.textUnderlineOffset,
+        outlineWidth: style.outlineWidth,
+        outlineStyle: style.outlineStyle,
+        focusVisible: el.matches(":focus-visible"),
+      };
+    });
+
+  await page.goto("developers/first-workflow/");
+  const inlineLink = page.locator("article p a").first();
+  await expect(inlineLink).toBeVisible();
+
+  for (const theme of ["dark", "light"]) {
+    if (theme === "light") {
+      await page.getByRole("button", { name: "Light mode" }).click();
+    }
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+
+    // Move pointer away and blur to measure rest state cleanly.
+    await page.mouse.move(0, 0);
+    await page.evaluate(() => document.activeElement?.blur());
+
+    const rest = await readLinkStyle(inlineLink);
+    expect(rest.line).toBe("underline");
+    expect(rest.thickness).toBe("1px");
+    expect(rest.offset).toBe("3px");
+
+    // Hover increases underline thickness to 2px.
+    await inlineLink.hover();
+    const hovered = await readLinkStyle(inlineLink);
+    expect(hovered.line).toBe("underline");
+    expect(hovered.thickness).toBe("2px");
+    await page.mouse.move(0, 0);
+
+    // Keyboard focus triggers :focus-visible with both 2px underline and 3px outline.
+    await page.keyboard.press("Tab");
+    await inlineLink.focus();
+    const focused = await readLinkStyle(inlineLink);
+    expect(focused.focusVisible).toBe(true);
+    expect(focused.line).toBe("underline");
+    expect(focused.thickness).toBe("2px");
+    expect(focused.outlineStyle).toBe("solid");
+    expect(focused.outlineWidth).toBe("3px");
+    await page.evaluate(() => document.activeElement?.blur());
+
+    // Heading anchors and chrome navigation links remain un-underlined.
+    const headerlink = page.locator("article a.headerlink").first();
+    await expect(headerlink).toHaveCount(1);
+    expect((await readLinkStyle(headerlink)).line).toBe("none");
+    expect((await readLinkStyle(page.locator("header nav a").first())).line).toBe("none");
+    expect((await readLinkStyle(page.locator(".sidebar nav a").first())).line).toBe("none");
+    expect((await readLinkStyle(page.locator("aside nav a").first())).line).toBe("none");
+    expect((await readLinkStyle(page.locator("footer a").first())).line).toBe("none");
+  }
+
+  // Non-prose button and card links inside article (.start-links, .reader-paths) stay un-underlined.
+  await page.goto("./");
+  for (const selector of ["article .start-links a", "article .reader-paths a"]) {
+    const link = page.locator(selector).first();
+    await expect(link).toBeVisible();
+    expect((await readLinkStyle(link)).line).toBe("none");
+  }
+
+  // Explorer .links action buttons (.primary and secondary) inside article stay un-underlined.
+  if (!privateSite) {
+    await page.goto("pipeline/flattening/");
+    await page.getByRole("tab", { name: "Real CT", exact: true }).click();
+    const primaryLink = page.locator("article .links a.primary").first();
+    const secondaryLink = page.locator("article .links a:not(.primary)").first();
+    await expect(primaryLink).toBeVisible();
+    await expect(secondaryLink).toBeVisible();
+    expect((await readLinkStyle(primaryLink)).line).toBe("none");
+    expect((await readLinkStyle(secondaryLink)).line).toBe("none");
+  }
+});

@@ -251,7 +251,7 @@ test("empty Engine, Viewer, and Explorer screens show contextual CTAs and worker
   await page.goto("/engine");
   await expect(page.getByText("Worker · ONLINE")).toBeVisible();
   await expect(page.getByText("No available project assets yet")).toBeVisible();
-  await page.getByRole("link", { name: "Import assets" }).click();
+  await page.getByRole("link", { name: "Import assets" }).first().click();
   await expect(page).toHaveURL(/\/resources$/);
 
   // Expert view on Engine: EngineHistory renders empty state instead of nothing

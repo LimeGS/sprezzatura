@@ -218,11 +218,11 @@ test("native mode renders two-group sidebar, dedicated NativeRunsScreen, filters
   await expect(nav).toContainText("Workspace");
   await expect(nav).toContainText("System");
   await expect(nav.getByRole("link", { name: "Runs" })).toHaveAttribute("aria-current", "page");
-  await expect(nav.getByRole("link", { name: "C++ engine" })).toBeVisible();
+  await expect(nav.getByRole("link", { name: "Engine" })).toBeVisible();
   await expect(nav.getByRole("link", { name: "Mesh extractor" })).toBeVisible();
   await expect(nav.getByRole("link", { name: "Mesh flattener" })).toBeVisible();
   await expect(nav.getByRole("link", { name: "Mesh viewer" })).toBeVisible();
-  await expect(nav.getByRole("link", { name: "Resources" })).toBeVisible();
+  await expect(nav.getByRole("link", { name: "Assets" })).toBeVisible();
   await expect(nav.getByRole("link", { name: "Explorer" })).toBeVisible();
   await expect(nav.getByRole("link", { name: "Admin & library" })).toBeVisible();
 
@@ -252,8 +252,8 @@ test("native mode renders two-group sidebar, dedicated NativeRunsScreen, filters
   await expect(rows).toHaveCount(1);
   await rows.first().getByRole("link", { name: "extract-sheet" }).click();
   await expect(page).toHaveURL(/\/engine\?run=eng_01j9k1p8$/);
-  await expect(header).toContainText("C++ engine");
-  await expect(nav.getByRole("link", { name: "C++ engine" })).toHaveAttribute("aria-current", "page");
+  await expect(header).toContainText("Engine");
+  await expect(nav.getByRole("link", { name: "Engine" })).toHaveAttribute("aria-current", "page");
 });
 
 test("native mode highlights Explorer and Admin & library with accurate breadcrumbs", async ({ page }) => {
@@ -277,8 +277,8 @@ test("native mode normalizes legacy routes and brand logo clicks to /engine", as
   for (const legacyPath of ["/", "/simple", "/plan", "/experiments"]) {
     await page.goto(legacyPath);
     await expect(page).toHaveURL(/\/engine$/);
-    await expect(page.locator("header")).toContainText("C++ engine");
-    await expect(page.locator("aside nav").getByRole("link", { name: "C++ engine" })).toHaveAttribute(
+    await expect(page.locator("header")).toContainText("Engine");
+    await expect(page.locator("aside nav").getByRole("link", { name: "Engine" })).toHaveAttribute(
       "aria-current",
       "page",
     );
@@ -289,19 +289,19 @@ test("native mode normalizes legacy routes and brand logo clicks to /engine", as
   await expect(page).toHaveURL(/\/runs$/);
   await page.locator("aside a").first().click();
   await expect(page).toHaveURL(/\/engine$/);
-  await expect(page.locator("header")).toContainText("C++ engine");
+  await expect(page.locator("header")).toContainText("Engine");
 });
 
 test("native mode keeps local view toggle on Resources without redirecting away", async ({ page }) => {
   await installNativeApi(page);
   await page.goto("/resources");
 
-  await expect(page.locator("header")).toContainText("Resources");
+  await expect(page.locator("header")).toContainText("Assets");
   await expect(page.locator("header").getByRole("radiogroup", { name: "Studio view" })).toHaveCount(0);
 
   const localToggle = page.locator("main").getByRole("radiogroup", { name: "Studio view" });
   await expect(localToggle).toBeVisible();
   await localToggle.getByRole("radio", { name: "Expert" }).click();
   await expect(page).toHaveURL(/\/resources$/);
-  await expect(page.getByRole("heading", { name: "Measured inputs, with provenance" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Import assets", exact: true })).toBeVisible();
 });

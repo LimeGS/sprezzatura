@@ -301,15 +301,20 @@ void job(const std::string& workflow_name, const std::string& name, const Json& 
         });
     } else if (is_ci_fast && name == "studio-web") {
         require(setup.value("with", Json::object()).value("apt", "true") == "false", "studio-web must set apt=false");
+        require(setup.value("with", Json::object()).value("browser", "false") == "true",
+                "studio-web needs browser deps");
         require(list.back().value("working-directory", "") == "studio/apps/web",
                 "studio-web working-directory");
         check_node_cache(list, "studio/apps/web/package-lock.json");
+        has_cache(list, "PLAYWRIGHT_BROWSERS_PATH",
+                  "playwright-studio-${{ hashFiles('studio/apps/web/package-lock.json') }}");
         includes(commands, {
             "npm ci --no-audit --no-fund",
             "npm run format:check",
             "npm run typecheck",
             "npm run test:unit",
             "npm run build",
+            "npm run test:e2e:smoke",
         });
     } else if (is_ci_fast && name == "studio-backend") {
         has_cache(list, "CCACHE_DIR", "ccache-studio-backend");
@@ -348,8 +353,10 @@ void job(const std::string& workflow_name, const std::string& name, const Json& 
             sanitizers(list);
         } else if (name == "studio-web") {
             check_node_cache(list, "studio/apps/web/package-lock.json");
-            has_cache(list, "PLAYWRIGHT_BROWSERS_PATH", "studio/apps/web/package-lock.json");
-            includes(commands, {"docker build", "-f deploy/Dockerfile.web", "--add-host api:127.0.0.1",
+            has_cache(list, "PLAYWRIGHT_BROWSERS_PATH",
+                      "playwright-studio-${{ hashFiles('studio/apps/web/package-lock.json') }}");
+            includes(commands, {"npm run test:e2e:mocked", "npm run test:e2e:native",
+                                "docker build", "-f deploy/Dockerfile.web", "--add-host api:127.0.0.1",
                                 "/usr/share/nginx/html/index.html", "nginx"});
         } else {
             require(setup.at("with").at("python-version") == "3.12", "unexpected Python version");
@@ -360,10 +367,12 @@ void job(const std::string& workflow_name, const std::string& name, const Json& 
             check_node_cache(list, "studio/apps/web/package-lock.json");
             has_cache(list, "CCACHE_DIR", "ccache-installed-science");
             has_cache(list, "UV_CACHE_DIR", "studio/uv.lock");
-            has_cache(list, "PLAYWRIGHT_BROWSERS_PATH", "studio/apps/web/package-lock.json");
+            has_cache(list, "PLAYWRIGHT_BROWSERS_PATH",
+                      "playwright-studio-${{ hashFiles('studio/apps/web/package-lock.json') }}");
             includes(commands, {"-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_CXX_COMPILER_LAUNCHER=ccache",
                 "-DWF_WORKFLOW=ON", "-DWF_CT=ON",
-                "-DWF_WERROR=ON", "-DWF_FUZZ=ON", "uv sync --frozen", "npm run build", "tools/ci/native_studio.sh",
+                "-DWF_WERROR=ON", "-DWF_FUZZ=ON", "uv sync --frozen", "npm run build",
+                "bash tools/ci/native_studio.sh \"$RUNNER_TEMP/grid/sprezzatura\" --full",
                 "bash tools/ci/run_clang_tidy.sh", "clang-tidy-19", "clang-tidy-17", "ruff check", "ruff format", "pytest",
                 "\nctest --test-dir \"$RUNNER_TEMP/grid\" --output-on-failure --no-tests=error "
                 "--output-junit \"$RUNNER_TEMP/native.xml\"\n"});

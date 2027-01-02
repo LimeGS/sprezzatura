@@ -273,10 +273,11 @@ jobs:
         if: steps.playwright-cache.outputs.cache-hit != 'true'
         working-directory: studio/apps/web
         run: npx --no-install playwright install chromium
-      - name: Exercise browser requests against the reference API fixtures
+      - name: Exercise mocked and native-mode browser suites
         working-directory: studio/apps/web
         run: |
-          npm run test:e2e -- e2e/http-idempotency.spec.ts e2e/native-prepared.spec.ts e2e/mesh-flattener.spec.ts e2e/session-auth.spec.ts e2e/module-inputs.spec.ts
+          npm run test:e2e:mocked
+          npm run test:e2e:native
       - name: Build and smoke-test the non-root Studio web container image
         working-directory: studio
         run: |
@@ -393,7 +394,7 @@ jobs:
         run: |
           (cd studio && .venv/bin/ruff check . && .venv/bin/ruff format --check .)
           (cd studio && STUDIO_TEST_ENGINE="$RUNNER_TEMP/grid/sprezzatura" PYTHONPATH= .venv/bin/python -m pytest -q --tb=short --junitxml="$RUNNER_TEMP/studio.xml")
-          bash tools/ci/native_studio.sh "$RUNNER_TEMP/grid/sprezzatura"
+          bash tools/ci/native_studio.sh "$RUNNER_TEMP/grid/sprezzatura" --full
       - name: Preserve test results
         if: success() || failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

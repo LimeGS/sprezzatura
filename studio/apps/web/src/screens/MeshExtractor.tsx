@@ -411,10 +411,21 @@ export function MeshExtractorScreen() {
   const isMultiLevel = levels.length > 1;
   const isMultiLevelValidationError = Boolean(isMultiLevel && validation && validation.startsWith("Multi-level"));
   const showWSearch = windingCandidates.length > 1;
-  const midpointCandidate =
-    windingCandidates.length > 0 ? windingCandidates[Math.floor((windingCandidates.length - 1) / 2)] : null;
+  const detectedDefaultStride = detectedW && detectedW.hi - detectedW.lo + 1 > 200 ? 5 : 1;
+  const detectedMidpoint = (() => {
+    if (!detectedW || detectedW.hi < detectedW.lo) return null;
+    const all = Array.from(
+      { length: Math.floor((detectedW.hi - detectedW.lo) / detectedDefaultStride) + 1 },
+      (_, index) => detectedW.lo + index * detectedDefaultStride,
+    );
+    return all[Math.floor((all.length - 1) / 2)] ?? null;
+  })();
   const isMidpointOnly =
-    mode === "w" && windings.length === 1 && midpointCandidate !== null && windings[0] === midpointCandidate;
+    mode === "w" &&
+    windings.length === 1 &&
+    detectedMidpoint !== null &&
+    windings[0] === detectedMidpoint &&
+    (windingCandidates.length > 1 || detectedLevels.length <= 1);
 
   const selectDetectedMidpoint = () => {
     if (!detectedW || detectedW.hi < detectedW.lo) return;
@@ -446,14 +457,6 @@ export function MeshExtractorScreen() {
       const midpoint = levels[Math.floor((levels.length - 1) / 2)];
       setMode("list");
       setList(String(midpoint));
-      return;
-    }
-    selectDetectedMidpoint();
-  };
-
-  const selectPresetMidpoint = () => {
-    if (mode === "w" && windingCandidates.length > 0) {
-      selectMidpoint();
       return;
     }
     selectDetectedMidpoint();
@@ -622,7 +625,11 @@ export function MeshExtractorScreen() {
 
           <Panel
             title="CT volume"
-            actions={isMultiLevel ? <Badge tone="warn">Required for multi-layer</Badge> : undefined}
+            actions={
+              isMultiLevel && !singleLevelOnly && !ctRevisionId ? (
+                <Badge tone="warn">Required for multi-layer</Badge>
+              ) : undefined
+            }
           >
             <div className="space-y-3">
               <OptionalCtVolumeField
@@ -705,7 +712,7 @@ export function MeshExtractorScreen() {
                       size="sm"
                       variant={isMidpointOnly ? "primary" : "subtle"}
                       aria-pressed={isMidpointOnly}
-                      onClick={selectPresetMidpoint}
+                      onClick={selectDetectedMidpoint}
                     >
                       Midpoint only
                     </Button>
@@ -718,7 +725,7 @@ export function MeshExtractorScreen() {
                         wStart === String(detectedW.lo) &&
                         wEnd === String(detectedW.hi) &&
                         stride === step &&
-                        omittedW.size === 0;
+                        windings.length === windingCandidates.length;
                       return (
                         <Button
                           key={step}

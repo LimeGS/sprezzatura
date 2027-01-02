@@ -340,6 +340,72 @@ test("MeshExtractorScreen guards presets in sheetLock/Zarr modes, updates CT vol
     } finally {
       await mounted.unmount();
     }
+
+    // Narrow range (1..6): Every 10 (1) highlights itself (not Midpoint only), Midpoint only restores W=3,
+    // and selecting a CT volume hides the amber "Required for multi-layer" badge.
+    const narrowSource: MeshSource = {
+      ...NPY_SOURCE,
+      id: "asset:narrow",
+      name: "Narrow field",
+    };
+    const narrowClient = setupClient([narrowSource], [CT_RESOURCE]);
+    narrowClient.setQueryData(["mesh-field-range", PROJECT.id, narrowSource.id], {
+      available: true,
+      phi_min: 0.5,
+      phi_max: 6.5,
+      shape_zyx: [512, 512, 512],
+    });
+    const narrowMounted = await mountWithQuery(
+      <ProjectProvider>
+        <MeshExtractorScreen />
+      </ProjectProvider>,
+      narrowClient,
+    );
+    try {
+      const root = narrowMounted.container as unknown as TestNode;
+      const sourceSelect = collectNodes(
+        root,
+        (n) => n.tagName === "SELECT" && n.getAttribute?.("aria-label") === "Field source",
+      )[0];
+      await act(async () => {
+        (getReactProps(sourceSelect).onChange as (e: { target: { value: string } }) => void)({
+          target: { value: narrowSource.id },
+        });
+      });
+      const every10Btn = () => collectNodes(root, (n) => n.tagName === "BUTTON" && n.textContent === "Every 10 (1)")[0];
+      const midpointPresetBtn = () =>
+        collectNodes(root, (n) => n.tagName === "BUTTON" && n.textContent === "Midpoint only")[0];
+      const every1Btn = () => collectNodes(root, (n) => n.tagName === "BUTTON" && n.textContent === "Every 1 (6)")[0];
+      await act(async () => {
+        (getReactProps(every10Btn()).onClick as () => void)();
+      });
+      assert.equal(getReactProps(every10Btn())["aria-pressed"], true);
+      assert.equal(getReactProps(midpointPresetBtn())["aria-pressed"], false);
+
+      await act(async () => {
+        (getReactProps(midpointPresetBtn()).onClick as () => void)();
+      });
+      assert.equal(getReactProps(midpointPresetBtn())["aria-pressed"], true);
+      assert.equal(getReactProps(every10Btn())["aria-pressed"], false);
+
+      await act(async () => {
+        (getReactProps(every1Btn()).onClick as () => void)();
+      });
+      assert.ok((root.textContent ?? "").includes("Required for multi-layer"));
+
+      const ctSelect = collectNodes(
+        root,
+        (n) => n.tagName === "SELECT" && n.getAttribute?.("aria-label") === "CT volume",
+      )[0];
+      await act(async () => {
+        (getReactProps(ctSelect).onChange as (e: { target: { value: string } }) => void)({
+          target: { value: CT_RESOURCE.latest_revision_id! },
+        });
+      });
+      assert.ok(!(root.textContent ?? "").includes("Required for multi-layer"));
+    } finally {
+      await narrowMounted.unmount();
+    }
   } finally {
     fetchStub.restore();
     env.restore();

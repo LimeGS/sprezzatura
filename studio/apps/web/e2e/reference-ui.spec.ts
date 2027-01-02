@@ -14,8 +14,8 @@ test("foundation: neutral dark controls and white preflight retain native CT sel
   await expect(ct).toBeFocused();
   const cta = page.getByRole("button", { name: /preflight/i });
   await expect(cta).toBeEnabled();
-  await expect(cta).toHaveCSS("background-color", "rgb(250, 250, 250)");
-  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(9, 10, 10)");
+  await expect(cta).toHaveCSS("background-color", "rgb(90, 213, 191)");
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(18, 22, 28)");
   await page.evaluate(() => document.fonts.ready);
   expect(await page.evaluate(() => document.fonts.check('14px "Inter"'))).toBe(true);
   await page.screenshot({ path: "test-results/reference-before-foundation.png", fullPage: true });

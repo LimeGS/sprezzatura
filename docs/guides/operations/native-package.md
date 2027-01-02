@@ -50,6 +50,9 @@ SDK and configured plugins under a temporary prefix. It checks the installed pub
 headers and catalogue against the source snapshot. Keep a build record.
 Agreement between headers cannot establish binary provenance.
 
+Local archive builds do not produce SLSA build provenance attestations.
+For automated CI releases and SLSA verification, see [releases and artifact verification](releases.md).
+
 ```bash
 bash tools/packaging/package-cpp.sh --build dist/check/build --output dist/release
 (cd dist/release && sha256sum -c SHA256SUMS)

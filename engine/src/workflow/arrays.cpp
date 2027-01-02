@@ -80,8 +80,6 @@ std::size_t resident_values(std::size_t memory_bytes, const char* override_text)
     return std::clamp(memory_bytes / 32, max_values, resident_ceiling);
 }
 
-namespace {
-
 // Physical memory, reduced to the control-group limit when one applies.
 std::size_t usable_memory() {
     std::size_t bytes = 0;
@@ -102,8 +100,6 @@ std::size_t usable_memory() {
     }
     return bytes;
 }
-
-}  // namespace
 
 std::size_t resident_values() {
     static const std::size_t limit = resident_values(usable_memory(), std::getenv("WF_MAX_ARRAY_VALUES"));

@@ -463,12 +463,15 @@ void remove_raw_tiles(const Path& ws_dir) {
 } // namespace
 
 Json compute_observed_field_range(const Path& field_path, const Path& mask_path) {
-    const auto dims = array_shape(field_path);
+    ArrayReader field_reader(field_path);
+    const auto& dims = field_reader.shape();
     require(dims.size() == 3 && dims[0] > 0 && dims[1] > 0 && dims[2] > 0,
             "expected non-empty ZYX field");
     const bool has_mask = !mask_path.empty();
+    std::unique_ptr<ArrayReader> mask_reader;
     if (has_mask) {
-        require(array_shape(mask_path) == dims, "mask shape differs from field");
+        mask_reader = std::make_unique<ArrayReader>(mask_path);
+        require(mask_reader->shape() == dims, "mask shape differs from field");
     }
     const std::size_t nz = dims[0];
     const std::size_t ny = dims[1];
@@ -487,9 +490,9 @@ Json compute_observed_field_range(const Path& field_path, const Path& mask_path)
     samples.reserve(std::min<std::size_t>(approx_total, 1048576ULL));
 
     for (std::size_t z = 0; z < nz; z += step_z) {
-        const Array f = load_crop(field_path, Shape{z, 0, 0}, Shape{z + 1, ny, nx});
+        const Array f = field_reader.crop(Shape{z, 0, 0}, Shape{z + 1, ny, nx});
         Array m;
-        if (has_mask) m = load_crop(mask_path, Shape{z, 0, 0}, Shape{z + 1, ny, nx});
+        if (has_mask) m = mask_reader->crop(Shape{z, 0, 0}, Shape{z + 1, ny, nx});
         for (std::size_t i = 0; i < f.data.size(); ++i) {
             if (has_mask && m.data[i] == 0.0) continue;
             const double v = f.data[i];

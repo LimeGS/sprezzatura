@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstdint>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -663,6 +664,152 @@ void test_zarr_bytes_cached_parallel(const Path& root) {
     }
 }
 
+void test_zarr_cache_budget() {
+    using wf::flow::arrays::zarr_cache_budget;
+    constexpr std::size_t MiB = std::size_t{1} << 20;
+    constexpr std::size_t GiB = std::size_t{1} << 30;
+    const Dims c64{64, 64, 64};
+
+    // 1. Small u8 64x512x512 layer (16 MiB) clamps to 64 MiB floor.
+    check(zarr_cache_budget(Dims{64, 512, 512}, c64, 256u << 10, 8 * GiB, false, nullptr) == 64 * MiB,
+          "small Z-layer must clamp to 64 MiB floor");
+    // 2. f32 64x1024x1024 layer (256 chunks * 1 MiB = 256 MiB) fits one Z-layer.
+    check(zarr_cache_budget(Dims{64, 1024, 1024}, c64, 1 * MiB, 8 * GiB, false, nullptr) == 256 * MiB,
+          "f32 1024x1024 Z-layer must size to 256 MiB");
+    // 3. f64 64x1024x1024 layer (256 chunks * 2 MiB = 512 MiB) hits 512 MiB ceiling.
+    check(zarr_cache_budget(Dims{64, 1024, 1024}, c64, 2 * MiB, 8 * GiB, false, nullptr) == 512 * MiB,
+          "f64 1024x1024 Z-layer must size to 512 MiB");
+    // 4. Huge Z-layer clamps to 512 MiB ceiling.
+    check(zarr_cache_budget(Dims{64, 4096, 4096}, c64, 1 * MiB, 64 * GiB, false, nullptr) == 512 * MiB,
+          "huge Z-layer must clamp to 512 MiB ceiling");
+    // 5. Host/cgroup memory cap (memory_bytes / 8 = 128 MiB for 1 GiB RAM).
+    check(zarr_cache_budget(Dims{64, 1024, 1024}, c64, 1 * MiB, 1 * GiB, false, nullptr) == 128 * MiB,
+          "cache budget must respect usable_memory / 8 ceiling");
+    // 6. Tight RLIMIT_AS preserves 8 MiB ceiling, even with large WF_ZARR_CACHE_MIB.
+    check(zarr_cache_budget(Dims{64, 1024, 1024}, c64, 1 * MiB, 8 * GiB, true, nullptr) == 8 * MiB,
+          "address_constrained must cap cache at 8 MiB");
+    check(zarr_cache_budget(Dims{64, 1024, 1024}, c64, 1 * MiB, 8 * GiB, true, "256") == 8 * MiB,
+          "address_constrained must cap WF_ZARR_CACHE_MIB at 8 MiB");
+    check(zarr_cache_budget(Dims{64, 1024, 1024}, c64, 1 * MiB, 8 * GiB, true, "4") == 4 * MiB,
+          "smaller WF_ZARR_CACHE_MIB under address_constrained must be honored");
+    // 7. Explicit WF_ZARR_CACHE_MIB override when unconstrained, and fallback on invalid text.
+    check(zarr_cache_budget(Dims{64, 512, 512}, c64, 256u << 10, 8 * GiB, false, "192") == 192 * MiB,
+          "WF_ZARR_CACHE_MIB override must be honored");
+    check(zarr_cache_budget(Dims{64, 1024, 1024}, c64, 1 * MiB, 8 * GiB, false, "0") == 256 * MiB,
+          "zero WF_ZARR_CACHE_MIB must fall back to adaptive budget");
+    check(zarr_cache_budget(Dims{64, 1024, 1024}, c64, 1 * MiB, 8 * GiB, false, "invalid") == 256 * MiB,
+          "invalid WF_ZARR_CACHE_MIB must fall back to adaptive budget");
+    // 8. Rank < 3 defaults to 64 MiB floor.
+    check(zarr_cache_budget(Dims{512, 512}, Dims{64, 64}, 16u << 10, 8 * GiB, false, nullptr) == 64 * MiB,
+          "2D Zarr must default to 64 MiB floor");
+}
+
+void test_zarr_crop_cached_parallel(const Path& root) {
+    // Multi-chunk zlib-compressed float32 Zarr v2 volume: 8x128x128 = 131,072 voxels (>= 65,536),
+    // 16 chunks of 2x64x64 so full/overlapping crops exercise parallel_chunks in zarr_read.
+    const auto vol = root / "cached_parallel_crop_f32.zarr";
+    std::filesystem::create_directory(vol);
+    write_bytes(vol / ".zarray",
+        R"({"zarr_format":2,"shape":[8,128,128],"chunks":[2,64,64],)"
+        R"("dtype":"<f4","order":"C","filters":null,"fill_value":0.0,"compressor":{"id":"zlib"}})");
+    std::vector<double> expected(8 * 128 * 128, 0.0);
+    for (std::size_t cz = 0; cz < 4; ++cz) {
+        for (std::size_t cy = 0; cy < 2; ++cy) {
+            for (std::size_t cx = 0; cx < 2; ++cx) {
+                std::string raw(2 * 64 * 64 * sizeof(float), '\0');
+                for (std::size_t lz = 0; lz < 2; ++lz) {
+                    for (std::size_t ly = 0; ly < 64; ++ly) {
+                        for (std::size_t lx = 0; lx < 64; ++lx) {
+                            const std::size_t z = cz * 2 + lz;
+                            const std::size_t y = cy * 64 + ly;
+                            const std::size_t x = cx * 64 + lx;
+                            const float val = static_cast<float>(z * 100 + y) + static_cast<float>(x) * 0.25f;
+                            const std::size_t off = ((lz * 64 + ly) * 64 + lx) * sizeof(float);
+                            std::memcpy(raw.data() + off, &val, sizeof(float));
+                            expected[(z * 128 + y) * 128 + x] = static_cast<double>(val);
+                        }
+                    }
+                }
+                const std::string key = std::to_string(cz) + "." + std::to_string(cy) + "." + std::to_string(cx);
+                write_bytes(vol / key, compress(raw, MAX_WBITS));
+            }
+        }
+    }
+
+    // 1. Single-shot load_crop (cache == nullptr path) matches expected exactly.
+    {
+        const auto single = load_crop(vol, {0, 0, 0}, {8, 128, 128});
+        check(single.data == expected, "single-shot load_crop parallel mismatch");
+    }
+
+    // 2. Deterministic LRU cache-hit check for parallel ArrayReader::crop (>= 65,536 voxels).
+    {
+        ArrayReader reader(vol);
+        const auto warm = reader.crop({0, 0, 0}, {8, 128, 128});
+        check(warm.data == expected, "parallel ArrayReader::crop initial read mismatch");
+
+        const auto saved_chunk = [p = vol / "0.0.0"]() {
+            std::ifstream in(p, std::ios::binary);
+            return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        }();
+        write_bytes(vol / "0.0.0", "corrupt-not-zlib");
+
+        // Multi-chunk parallel crop (6*128*128 = 98,304 >= 65,536 voxels) must serve chunk 0.0.0 from cache.
+        const auto hit_parallel = reader.crop({0, 0, 0}, {6, 128, 128});
+        check(hit_parallel.data.size() == 6 * 128 * 128, "cached parallel crop size mismatch");
+        check(std::equal(hit_parallel.data.begin(), hit_parallel.data.end(), expected.begin()),
+              "cached parallel ArrayReader::crop did not hit LRU cache");
+
+        // Single-chunk serial crop overlapping 0.0.0 also hits cache.
+        const auto hit_serial = reader.crop({0, 0, 0}, {2, 64, 64});
+        for (std::size_t z = 0; z < 2; ++z)
+            for (std::size_t y = 0; y < 64; ++y)
+                for (std::size_t x = 0; x < 64; ++x)
+                    check(hit_serial.data[(z * 64 + y) * 64 + x] == expected[(z * 128 + y) * 128 + x],
+                          "cached serial ArrayReader::crop did not hit LRU cache");
+
+        write_bytes(vol / "0.0.0", saved_chunk);
+    }
+
+    // 3. Concurrent overlapping ArrayReader::crop across 6 threads sharing one reader.
+    {
+        ArrayReader shared_reader(vol);
+        std::atomic<bool> failed{false};
+        std::vector<std::thread> threads;
+        for (std::size_t t = 0; t < 6; ++t) {
+            threads.emplace_back([&, t]() {
+                try {
+                    for (std::size_t rep = 0; rep < 4; ++rep) {
+                        const std::size_t z0 = (t + rep) % 3;
+                        const std::size_t z1 = z0 + 6;
+                        const std::size_t y0 = (t * 7) % 16;
+                        const std::size_t y1 = y0 + 112;
+                        const std::size_t x0 = (rep * 5) % 16;
+                        const std::size_t x1 = x0 + 112;
+                        const auto got = shared_reader.crop({z0, y0, x0}, {z1, y1, x1});
+                        for (std::size_t z = z0; z < z1; ++z) {
+                            for (std::size_t y = y0; y < y1; ++y) {
+                                for (std::size_t x = x0; x < x1; ++x) {
+                                    const std::size_t dst =
+                                        ((z - z0) * (y1 - y0) + (y - y0)) * (x1 - x0) + (x - x0);
+                                    if (got.data[dst] != expected[(z * 128 + y) * 128 + x]) {
+                                        failed.store(true);
+                                        return;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } catch (...) {
+                    failed.store(true);
+                }
+            });
+        }
+        for (auto& th : threads) th.join();
+        check(!failed.load(), "concurrent overlapping ArrayReader::crop reads failed");
+    }
+}
+
 void bench_zarr_u8(const Path& root) {
     const std::size_t nz = 128, ny = 256, nx = 256;
     const std::size_t cz = 64, cy = 64, cx = 64;
@@ -742,6 +889,7 @@ int main(int argc, char** argv) {
         }
         check(argc == 1, "expected --compare ZARR NPY, --bench, or no arguments");
         test_resident_limit();
+        test_zarr_cache_budget();
         Directory test;
         test_npy(test.root);
         test_npz(test.root);
@@ -751,6 +899,7 @@ int main(int argc, char** argv) {
         test_zarr_filters(test.root);
         test_zarr_parallel_multichunk(test.root);
         test_zarr_bytes_cached_parallel(test.root);
+        test_zarr_crop_cached_parallel(test.root);
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         return 1;
